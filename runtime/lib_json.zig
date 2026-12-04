@@ -51,6 +51,7 @@ const Parser = struct {
             p.cap = cap;
         }
         p.stack[p.len] = v;
+        @import("gc.zig").writeBarrier(@intFromPtr(p.stack));
         p.len += 1;
     }
 

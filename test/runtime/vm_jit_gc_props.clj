@@ -6,6 +6,7 @@
 ;;   FBB_GC_BUDGET_KB=64 build/fbb test/runtime/vm_jit_gc_props.clj build/fbb
 (require '[babashka.fs :as fs]
          '[babashka.process :as p]
+         '[cheshire.core :as json]
          '[clojure.string :as str])
 
 (def fbb-bin (or (first *command-line-args*) "build/fbb"))
@@ -132,6 +133,8 @@
         (recur (inc i) {:k (str "junk-" i "-" (rand-int-n r 10000)) :v [i (inc i)]})
         acc))))
 
+(defrecord GcRec [x])
+
 (defn run-gc-transient-props! []
   (let [r (java.util.Random. 101)]
     ;; 2a. Transient vectors + persistent immutability + GC write barriers
@@ -232,7 +235,96 @@
               ds (seq da)]
           (churn! r)
           (check! "long-array-seq-survives-gc" (and (= 1500 (count ls)) (= (+ (bit-shift-left 1 60) 1499) (last ls))) nil)
-          (check! "double-array-seq-survives-gc" (and (= 1500 (count ds)) (= 1499.25 (last ds))) nil))))))
+          (check! "double-array-seq-survives-gc" (and (= 1500 (count ds)) (= 1499.25 (last ds))) nil))))
+
+    ;; 2e. Minor-GC write barriers across seq.toSlice, sort-by, mapN (>16 colls),
+    ;;     chunk-append, JSON/reader buffers, promises, futures, regex Matcher.reset,
+    ;;     records, exceptions and concurrent fibers.
+    (let [xs (sort-by (fn [m] (str "k-" (:i m) "-" (apply str (repeat 80 "a"))))
+                      (map (fn [i] {:i i :s (str "v-" i "-" (apply str (repeat 80 "b")))})
+                           (range 300)))]
+      (churn! r)
+      (check! "sort-by-lazy-survives-gc"
+              (and (= 300 (count xs))
+                   (every? #(and (map? %) (string? (:s %))) xs))
+              (take 2 xs)))
+
+    ;; mapN with >16 collections (heap-allocated firsts/rests)
+    (let [colls (vec (for [c (range 20)]
+                       (map (fn [i] (str "c" c "-" i "-" (apply str (repeat 20 "m")))) (range 40))))
+          res (doall (apply map (fn [& xs] (count xs)) colls))]
+      (churn! r)
+      (check! "map-n-many-colls-survives-gc" (and (= 40 (count res)) (every? #(= 20 %) res)) (take 3 res)))
+
+    ;; chunk-buffer / chunk-append on an old buffer with young values
+    (let [cb (chunk-buffer 64)]
+      (churn! r)
+      (dotimes [i 64]
+        (chunk-append cb (str "ch-" i "-" (apply str (repeat 40 "c"))))
+        (when (zero? (mod i 8)) (churn! r)))
+      (let [ch (chunk cb)]
+        (churn! r)
+        (check! "chunk-append-survives-gc"
+                (and (= 64 (count ch)) (every? string? (seq (chunk-cons ch nil))))
+                nil)))
+
+    ;; JSON array stack & reader Buf / list-meta / split-lines under GC
+    (let [json-str (str "[" (str/join "," (for [i (range 250)]
+                                            (str "{\"id\":" i ",\"s\":\"" (apply str (repeat 32 "j")) "\"}"))) "]")
+          parsed (json/parse-string json-str true)]
+      (churn! r)
+      (check! "json-parse-array-survives-gc"
+              (and (= 250 (count parsed)) (= 249 (:id (last parsed))) (= 32 (count (:s (last parsed)))))
+              (last parsed)))
+    (let [big-text (str/join "\n" (for [i (range 400)] (str "line-" i "-" (apply str (repeat 32 "l")))))
+          lines (str/split-lines big-text)]
+      (churn! r)
+      (check! "split-lines-survives-gc"
+              (and (= 400 (count lines)) (every? string? lines))
+              nil))
+    (let [edn-str (str "'(" (str/join " " (for [i (range 200)] (str "(:k" i " \"" (apply str (repeat 24 "e")) "\")"))) ")")
+          forms (load-string edn-str)]
+      (churn! r)
+      (check! "reader-list-meta-survives-gc"
+              (and (= 200 (count forms)) (map? (meta (first forms))) (every? seq? forms))
+              (meta (first forms))))
+
+    ;; Old promise delivered via callable (p v), cancelled future, Matcher.reset
+    (let [p1 (promise)
+          p2 (promise)
+          m (re-matcher #"v-\d+" "v-0")]
+      (churn! r)
+      (p1 {:payload (str "delivered-" (apply str (repeat 64 "p")))})
+      (let [waiter (future @p2)]
+        (churn! r)
+        (p2 (str "woken-" (apply str (repeat 64 "w"))))
+        (churn! r)
+        (check! "promise-call-unparks-and-survives-gc"
+                (and (string? (:payload @p1)) (= 70 (count (deref waiter 2000 :timeout))))
+                [@p1 @waiter]))
+      (.reset m (str "v-999-" (apply str (repeat 64 "r"))))
+      (churn! r)
+      (check! "matcher-reset-survives-gc" (= "v-999" (re-find m)) nil))
+
+    ;; Exceptions + records + concurrent futures with sort-by under GC churn
+    (let [ex-msgs (vec (for [i (range 60)]
+                         (try
+                           (throw (ex-info (str "boom-" i "-" (apply str (repeat 32 "x"))) {:i i}))
+                           (catch Exception e (ex-message e)))))]
+      (churn! r)
+      (check! "exception-trace-survives-gc" (and (= 60 (count ex-msgs)) (every? string? ex-msgs)) nil))
+    (let [futs (vec (for [t (range 4)]
+                      (future
+                        (let [xs (sort-by #(str t "-" (:i %) "-" (apply str (repeat 40 "f")))
+                                          (map #(assoc (map->GcRec {:x (str t "-" %)})
+                                                       :extra (str "e-" % "-" (apply str (repeat 40 "g"))))
+                                               (range 80)))]
+                          [(count xs) (:extra (first xs))]))))
+          outs (mapv #(deref % 10000 :timeout) futs)]
+      (churn! r)
+      (check! "concurrent-fiber-sort-by-records-survives-gc"
+              (every? #(and (vector? %) (= 80 (first %)) (string? (second %))) outs)
+              outs))))
 
 ;; ---------------------------------------------------------------- 3. HostIC invalidation property
 

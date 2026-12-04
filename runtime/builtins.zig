@@ -29,9 +29,10 @@ pub fn arity(args: []Value, min: usize, max: usize, name: []const u8) E!void {
 }
 
 pub fn makeNative(name: []const u8, f: *const value.NativeFn) E!Value {
+    const name_v = try str.fromBytes(name);
     const n = try heap.alloc(value.Native, 0);
     n.fp = @ptrCast(f);
-    n.name = try str.fromBytes(name);
+    n.name = name_v;
     n.meta = .nil;
     n.data = .nil;
     n.data2 = .nil;
@@ -517,10 +518,11 @@ fn bigdecF(args: []Value) E!Value {
     if (x.is(.bigdec)) return x;
     if (x.is(.string)) return num.bigDecOfString(str.bytesOf(x));
     if (num.isLong(x)) {
+        var buf: [32]u8 = undefined;
+        const text = try str.fromBytes(std.fmt.bufPrint(&buf, "{d}", .{num.longOf(x)}) catch unreachable);
         const o = try heap.alloc(value.BigDec, 0);
         o.v = @floatFromInt(num.longOf(x));
-        var buf: [32]u8 = undefined;
-        o.text = try str.fromBytes(std.fmt.bufPrint(&buf, "{d}", .{num.longOf(x)}) catch unreachable);
+        o.text = text;
         return Value.fromObj(o);
     }
     return num.makeBigDec(try num.toDouble(x));
@@ -991,12 +993,13 @@ fn updateInF(args: []Value) E!Value {
     maps[0] = args[0];
     for (1..n) |i| maps[i] = try rt.get(maps[i - 1], keys[i - 1], .nil);
     const extra = args[3..];
+    const cur_val = try rt.get(maps[n - 1], keys[n - 1], .nil);
     var buf: [17]Value = undefined;
     const call_args: []Value = if (extra.len + 1 <= buf.len) buf[0 .. extra.len + 1] else blk: {
         const p: [*]Value = @ptrCast(@alignCast(try heap.bytes((extra.len + 1) * 8)));
         break :blk p[0 .. extra.len + 1];
     };
-    call_args[0] = try rt.get(maps[n - 1], keys[n - 1], .nil);
+    call_args[0] = cur_val;
     @memcpy(call_args[1..], extra);
     var r = try eval.call(args[2], call_args);
     var i = n;
@@ -1189,8 +1192,9 @@ fn consF(args: []Value) E!Value {
         c.* = .{ .h = .{ .tag = .cons }, .first = args[0], .more = s, .meta = .nil };
         return Value.fromObj(c);
     }
+    const more = try seq.seq(s);
     const c = try heap.alloc(value.Cons, 0);
-    c.* = .{ .h = .{ .tag = .cons }, .first = args[0], .more = try seq.seq(s), .meta = .nil };
+    c.* = .{ .h = .{ .tag = .cons }, .first = args[0], .more = more, .meta = .nil };
     return Value.fromObj(c);
 }
 fn listF(args: []Value) E!Value {
@@ -1275,6 +1279,7 @@ fn keysOrVals(m: Value, which: usize) E!Value {
         const items = try seq.toSlice(m);
         if (items.len == 0) return .nil;
         for (items) |*e| e.* = coll.vecNth(e.*, @intCast(which));
+        @import("gc.zig").writeBarrier(@intFromPtr(items.ptr));
         return seq.arrSeq(items, .nil);
     }
     if (!coll.isMap(m)) {
@@ -1282,6 +1287,7 @@ fn keysOrVals(m: Value, which: usize) E!Value {
         if (s == .nil) return .nil;
         const items = try seq.toSlice(s);
         for (items) |*e| e.* = coll.vecNth(e.*, @intCast(which));
+        @import("gc.zig").writeBarrier(@intFromPtr(items.ptr));
         return seq.arrSeq(items, .nil);
     }
     const kvs = try coll.mapKvs(m);
@@ -1407,17 +1413,15 @@ fn fieldIndex(r: *value.Record, k: Value) ?usize {
 
 fn recordAssoc(c: Value, k: Value, x: Value) E!Value {
     const r = c.as(value.Record);
+    const fi = fieldIndex(r, k);
+    const new_ext = if (fi == null) try coll.mapAssoc(if (r.ext == .nil) coll.empty_map else r.ext, k, x) else r.ext;
     const out = try heap.alloc(value.Record, @as(usize, r.len) * 8);
     out.class = r.class;
-    out.ext = r.ext;
+    out.ext = new_ext;
     out.meta = r.meta;
     out.len = r.len;
     @memcpy(out.fields(), r.fields());
-    if (fieldIndex(r, k)) |i| {
-        out.fields()[i] = x;
-    } else {
-        out.ext = try coll.mapAssoc(if (r.ext == .nil) coll.empty_map else r.ext, k, x);
-    }
+    if (fi) |i| out.fields()[i] = x;
     return Value.fromObj(out);
 }
 
@@ -1435,28 +1439,33 @@ fn recordDissoc(c: Value, k: Value) E!Value {
         return m;
     }
     if (r.ext == .nil) return c;
+    const new_ext = try coll.mapDissoc(r.ext, k);
     const out = try heap.alloc(value.Record, @as(usize, r.len) * 8);
-    out.* = r.*;
+    out.class = r.class;
+    out.ext = new_ext;
+    out.meta = r.meta;
+    out.len = r.len;
     @memcpy(out.fields(), r.fields());
-    out.ext = try coll.mapDissoc(r.ext, k);
     return Value.fromObj(out);
 }
 
 /// (make-record-class* 'ns.Name [fields] record?) -> class
 fn makeRecordClass(args: []Value) E!Value {
     try arity(args, 3, 4, "make-record-class*");
-    const c = try heap.alloc(value.Class, 0);
     const name = if (args[0].is(.symbol)) ns.symName(args[0]) else str.bytesOf(args[0]);
-    c.name = try str.fromBytes(name);
-    c.super = classes.val(.Object);
+    const name_v = try str.fromBytes(name);
     const rec = args[2].truthy();
     var ifs = [_]Value{ classes.val(.IRecord), classes.val(.IPersistentMap), classes.val(.Associative), classes.val(.ILookup), classes.val(.IPersistentCollection), classes.val(.Seqable), classes.val(.Counted), classes.val(.IObj), classes.val(.IMeta), classes.val(.Map), classes.val(.IHashEq) };
     var tifs = [_]Value{classes.val(.IType)};
-    c.ifaces = if (rec) try coll.vectorFrom(&ifs) else try coll.vectorFrom(&tifs);
+    var ifaces = if (rec) try coll.vectorFrom(&ifs) else try coll.vectorFrom(&tifs);
     // The interfaces the deftype or defrecord form names (IDeref, IAtom...).
     if (args.len == 4 and args[3] != .nil) {
-        for (try seq.toSlice(args[3])) |i| c.ifaces = try coll.vecConj(c.ifaces, i);
+        for (try seq.toSlice(args[3])) |i| ifaces = try coll.vecConj(ifaces, i);
     }
+    const c = try heap.alloc(value.Class, 0);
+    c.name = name_v;
+    c.super = classes.val(.Object);
+    c.ifaces = ifaces;
     c.fields = args[1];
     c.methods = .nil;
     c.record = rec;
@@ -1473,8 +1482,9 @@ fn makeRecordClass(args: []Value) E!Value {
 /// to value for Class/member.
 fn hostClassF(args: []Value) E!Value {
     try arity(args, 5, 5, "host-class*");
+    const name_v = try str.fromBytes(str.bytesOf(args[0]));
     const c = try heap.alloc(value.Class, 0);
-    c.name = try str.fromBytes(str.bytesOf(args[0]));
+    c.name = name_v;
     c.super = if (args[1].is(.class)) args[1] else classes.val(.Object);
     c.ifaces = if (args[2] == .nil or coll.vecCount(args[2]) == 0) .nil else args[2];
     c.fields = args[3];
@@ -1519,6 +1529,7 @@ fn hostStaticsF(args: []Value) E!Value {
         s = try seq.next(s);
     }
     c.methods = try coll.mapAssoc(m, k, merged);
+    @import("gc.zig").writeBarrier(@intFromPtr(c));
     return args[0];
 }
 
@@ -1557,12 +1568,14 @@ fn setMethods(args: []Value) E!Value {
 /// Its instances hold their method map in field 0 (kind 2).
 fn makeReifyClass(args: []Value) E!Value {
     try arity(args, 2, 2, "make-reify-class*");
-    const c = try heap.alloc(value.Class, 0);
     const name = if (args[0].is(.symbol)) ns.symName(args[0]) else str.bytesOf(args[0]);
-    c.name = try str.fromBytes(name);
+    const name_v = try str.fromBytes(name);
+    const fields_v = try coll.vectorFrom(&.{try ns.sym("__methods")});
+    const c = try heap.alloc(value.Class, 0);
+    c.name = name_v;
     c.super = classes.val(.Object);
     c.ifaces = if (args[1] == .nil or coll.vecCount(args[1]) == 0) .nil else args[1];
-    c.fields = try coll.vectorFrom(&.{try ns.sym("__methods")});
+    c.fields = fields_v;
     c.methods = .nil;
     c.record = false;
     c.kind = 2;
@@ -1673,9 +1686,13 @@ fn recordFromMap(args: []Value) E!Value {
     while (i < n) : (i += 1) {
         const k = try ns.keyword(.nil, coll.vecNth(c.fields, i).as(value.Symbol).name);
         r.fields()[i] = try rt.get(m, k, .nil);
+        @import("gc.zig").writeBarrier(@intFromPtr(r));
         if (m != .nil) m = try coll.mapDissoc(m, k);
     }
-    if (m != .nil and coll.mapCount(m) > 0) r.ext = m;
+    if (m != .nil and coll.mapCount(m) > 0) {
+        r.ext = m;
+        @import("gc.zig").writeBarrier(@intFromPtr(r));
+    }
     return Value.fromObj(r);
 }
 
@@ -1761,24 +1778,23 @@ pub fn transientGet(t: Value, k: Value, nf: Value) E!Value {
 fn transientF(args: []Value) E!Value {
     try arity(args, 1, 1, "transient");
     const c = args[0];
-    const t = try heap.alloc(value.Transient, 0);
-    t.* = .{ .h = .{ .tag = .transient }, .kind = 0, .live = true, .edit = 0, .coll = c, .buf = null, .len = 0, .cap = 0 };
     if (c.is(.vector)) {
         const items = try seq.toSlice(c);
         const cap: u32 = @intCast(@max(32, items.len * 2));
         const p: [*]Value = @ptrCast(@alignCast(try heap.bytes(@as(usize, cap) * 8)));
         @memcpy(p[0..items.len], items);
-        t.buf = p;
-        t.len = @intCast(items.len);
-        t.cap = cap;
+        const t = try heap.alloc(value.Transient, 0);
+        t.* = .{ .h = .{ .tag = .transient }, .kind = 0, .live = true, .edit = 0, .coll = c, .buf = p, .len = @intCast(items.len), .cap = cap };
+        return Value.fromObj(t);
     } else if (coll.isMap(c)) {
-        t.kind = 1;
-        t.edit = coll.newEdit();
+        const t = try heap.alloc(value.Transient, 0);
+        t.* = .{ .h = .{ .tag = .transient }, .kind = 1, .live = true, .edit = coll.newEdit(), .coll = c, .buf = null, .len = 0, .cap = 0 };
+        return Value.fromObj(t);
     } else if (eq.isSet(c)) {
-        t.kind = 2;
-        t.edit = coll.newEdit();
+        const t = try heap.alloc(value.Transient, 0);
+        t.* = .{ .h = .{ .tag = .transient }, .kind = 2, .live = true, .edit = coll.newEdit(), .coll = c, .buf = null, .len = 0, .cap = 0 };
+        return Value.fromObj(t);
     } else return err.throwf(.ClassCastException, "{s} cannot be cast to clojure.lang.IEditableCollection", .{try className(c)});
-    return Value.fromObj(t);
 }
 
 fn liveTransient(v: Value, name: []const u8) E!*value.Transient {
@@ -1820,7 +1836,10 @@ fn conjBang(args: []Value) E!Value {
                 } else if (coll.isMap(x)) {
                     const kvs = try coll.mapKvs(x);
                     var k: usize = 0;
-                    while (k < kvs.len) : (k += 2) t.coll = try coll.mapAssocEdit(t.coll, kvs[k], kvs[k + 1], t.edit);
+                    while (k < kvs.len) : (k += 2) {
+                        t.coll = try coll.mapAssocEdit(t.coll, kvs[k], kvs[k + 1], t.edit);
+                        @import("gc.zig").writeBarrier(@intFromPtr(t));
+                    }
                 } else t.coll = try conj1(t.coll, x);
                 @import("gc.zig").writeBarrier(@intFromPtr(t));
             },

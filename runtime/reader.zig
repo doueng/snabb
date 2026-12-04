@@ -144,7 +144,9 @@ pub const Reader = struct {
                 const items = try self.readDelimited(')');
                 const l = try coll.listFrom(items);
                 if (items.len > 0 and l.is(.list)) {
-                    l.as(value.List).meta = try coll.mapFromKvs(&.{ try ns.kw("line"), Value.makeFix(at.line), try ns.kw("column"), Value.makeFix(at.col) }, false);
+                    const list = l.as(value.List);
+                    list.meta = try coll.mapFromKvs(&.{ try ns.kw("line"), Value.makeFix(at.line), try ns.kw("column"), Value.makeFix(at.col) }, false);
+                    @import("gc.zig").writeBarrier(@intFromPtr(list));
                 }
                 return l;
             },
@@ -593,6 +595,7 @@ pub const Reader = struct {
                     qs = try ns.intern(null, name);
                 }
                 kvs[i] = if (k.is(.keyword)) try ns.keywordSym(qs) else Value.fromObj(qs);
+                @import("gc.zig").writeBarrier(@intFromPtr(kvs.ptr));
             }
         }
         return coll.mapFromKvs(kvs, kvs.len > 16);
@@ -699,6 +702,7 @@ pub const Buf = struct {
             self.cap = ncap;
         }
         self.items[self.len] = v;
+        @import("gc.zig").writeBarrier(@intFromPtr(self.items));
         self.len += 1;
     }
     pub fn slice(self: *Buf) []Value {
@@ -724,10 +728,10 @@ pub fn parseNumber(t0: []const u8) !Value {
     const is_float = std.mem.indexOfAny(u8, t, ".eE") != null and !(t.len > 1 and t[0] == '0' and (t[1] == 'x' or t[1] == 'X'));
     if (t[t.len - 1] == 'M') {
         const d = try std.fmt.parseFloat(f64, t[0 .. t.len - 1]);
+        const text = try str.fromBytes(if (t0[0] == '+') t0[1 .. t0.len - 1] else t0[0 .. t0.len - 1]);
         const o = try heap.alloc(value.BigDec, 0);
         o.v = if (neg) -d else d;
-        o.text = try str.fromBytes(t0[0 .. t0.len - 1]);
-        if (t0[0] == '+') o.text = try str.fromBytes(t0[1 .. t0.len - 1]);
+        o.text = text;
         return Value.fromObj(o);
     }
     if (is_float) {

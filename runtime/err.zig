@@ -26,12 +26,13 @@ pub fn throwValue(v: Value) Error {
 }
 
 pub fn make(cls: classes.Id, msg: Value, data: Value, cause: Value) Error!Value {
+    const trace = if (cls != .OutOfMemoryError) (@import("eval.zig").captureTrace() catch .nil) else .nil;
     const e = try heap.alloc(value.Exception, 0);
     e.class = classes.get(cls);
     e.msg = msg;
     e.data = data;
     e.cause = cause;
-    e.trace = if (cls != .OutOfMemoryError) (@import("eval.zig").captureTrace() catch .nil) else .nil;
+    e.trace = trace;
     return Value.fromObj(e);
 }
 

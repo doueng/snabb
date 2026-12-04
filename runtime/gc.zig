@@ -37,9 +37,14 @@ var budget_min: usize = limits.gc_budget_bytes_min;
 /// scripts never collect, while allocating workloads reclaim dead young
 /// objects in ~100 us and stay in cache with low RSS.
 var minor_budget_bytes: usize = 8 << 20;
-const remset_cap: usize = 65536;
+const remset_cap: usize = 16384;
+const remset_tab_cap: usize = 32768; // power of 2, <= 50% load factor
 var remset: [*]usize = undefined;
+var remset_tab_addr: [*]usize = undefined;
+var remset_tab_epoch: [*]u32 = undefined;
 var remset_len: usize = 0;
+var remset_last: usize = 0;
+var remset_epoch: u32 = 1;
 /// True when sticky marks from the last collection are valid for a minor GC.
 var gen_minor_ok: bool = false;
 var minor_since_major: u32 = 0;
@@ -56,6 +61,14 @@ var mark_stack: [*]usize = undefined;
 var mark_cap: usize = 0;
 var mark_len: usize = 0;
 var mark_overflowed = false;
+/// FBB_GC_VERIFY=1: after every minor GC mark phase, trace all objects from
+/// roots ignoring sticky marks and panic if minor GC missed any reachable object.
+var verify_on = false;
+var verify_bits: [*]u64 = undefined;
+var verify_stack: [*]usize = undefined;
+var verify_len: usize = 0;
+var verify_overflowed = false;
+var verify_parent: usize = 0;
 /// Rescans of the marked objects after the mark stack filled, for FBB_STATS.
 pub var mark_rescans: u64 = 0;
 
@@ -73,6 +86,13 @@ pub fn init(heap_len: usize) !void {
     }
     mark_stack = try heap.reserveTable(usize, mark_cap);
     remset = try heap.reserveTable(usize, remset_cap);
+    remset_tab_addr = try heap.reserveTable(usize, remset_tab_cap);
+    remset_tab_epoch = try heap.reserveTable(u32, remset_tab_cap);
+    if (std.c.getenv("FBB_GC_VERIFY") != null) {
+        verify_on = true;
+        verify_bits = try heap.reserveTable(u64, heap_len / 8 / 64);
+        verify_stack = try heap.reserveTable(usize, mark_cap);
+    }
     std.debug.assert(mark_cap > 0 and mark_len == 0);
 }
 
@@ -82,18 +102,41 @@ pub fn init(heap_len: usize) !void {
 pub inline fn writeBarrier(obj_addr: usize) void {
     if (!gen_minor_ok) return;
     if (obj_addr < heap.coll_lo or obj_addr >= heap.frontier) return;
+    if (obj_addr == remset_last) return;
     if (heap.testBit(heap.mark_bits, heap.granuleOf(obj_addr))) {
         addRemset(obj_addr);
     }
 }
 
 noinline fn addRemset(obj_addr: usize) void {
+    const mask = remset_tab_cap - 1;
+    var slot: usize = @truncate(((obj_addr >> 3) *% 0x9E37_79B9_7F4A_7C15) >> 49);
+    while (remset_tab_epoch[slot] == remset_epoch) {
+        if (remset_tab_addr[slot] == obj_addr) {
+            remset_last = obj_addr;
+            return;
+        }
+        slot = (slot + 1) & mask;
+    }
     if (remset_len >= remset_cap) {
         gen_minor_ok = false;
         return;
     }
+    remset_tab_epoch[slot] = remset_epoch;
+    remset_tab_addr[slot] = obj_addr;
     remset[remset_len] = obj_addr;
     remset_len += 1;
+    remset_last = obj_addr;
+}
+
+fn clearRemset() void {
+    remset_len = 0;
+    remset_last = 0;
+    remset_epoch +%= 1;
+    if (remset_epoch == 0) {
+        @memset(remset_tab_epoch[0..remset_tab_cap], 0);
+        remset_epoch = 1;
+    }
 }
 
 /// Collect from now on: after boot, with stack_hi set.
@@ -166,9 +209,10 @@ noinline fn collectKind(major: bool) void {
         for (remset[0..remset_len]) |addr| {
             if (find(addr)) |f| scanRange(f.start, f.last + 8);
         }
-        remset_len = 0;
+        clearRemset();
     }
     drain();
+    if (!major and verify_on) verifyMinor(&regs, @frameAddress());
     if (major) {
         const live = sweepMajor();
         old_live_after_major = live;
@@ -314,7 +358,7 @@ fn clearMarks() void {
     const whi = heap.granuleOf(heap.frontier) / 64;
     @memset(heap.mark_bits[wlo..whi], 0);
     @memset(heap.mark_end_bits[wlo..whi], 0);
-    remset_len = 0;
+    clearRemset();
     std.debug.assert(mark_len == 0);
 }
 
@@ -621,4 +665,125 @@ fn sweepMinor() usize {
     std.debug.assert(queued <= hi);
     heap.resetHoles(queued);
     return added_live;
+}
+
+noinline fn verifyMinor(regs: *const [16]usize, fp: usize) void {
+    const wlo = heap.granuleOf(heap.coll_lo) / 64;
+    const whi = heap.granuleOf(heap.frontier) / 64;
+    @memset(verify_bits[wlo..whi], 0);
+    verify_len = 0;
+    verify_overflowed = false;
+    verify_parent = 0;
+
+    verifyScanRange(@intFromPtr(regs), @intFromPtr(regs) + @sizeOf([16]usize));
+    verifyScanRange(fp, stack_hi);
+    for (segments[0..segments_len]) |s| verifyScanRange(s.lo, s.hi);
+    const slots = eval.liveSlots();
+    verifyScanRange(@intFromPtr(slots.ptr), @intFromPtr(slots.ptr + slots.len));
+    @import("lib_fiber.zig").scanParked(&verifyScanRange);
+    verifyScanWritten(heap.code_base, heap.code_image_end);
+    verifyScanRange(heap.code_image_end, heap.code_top);
+    verifyScanWritten(heap.heap_base, heap.image_end);
+    verifyScanRange(heap.image_end, heap.coll_lo);
+    verifyDrain();
+}
+
+fn verifyScanWritten(lo: usize, hi: usize) void {
+    if (hi <= lo) return;
+    const fd = pagemap_fd orelse return verifyScanRange(lo, hi);
+    const page = std.heap.pageSize();
+    var entries: [512]u64 = undefined;
+    var p = std.mem.alignBackward(usize, lo, page);
+    while (p < hi) {
+        const n: usize = @min(entries.len, (hi - p + page - 1) / page);
+        const got = std.posix.pread(fd, std.mem.sliceAsBytes(entries[0..n]), (p / page) * 8) catch return verifyScanRange(p, hi);
+        if (got != n * 8) return verifyScanRange(p, hi);
+        for (entries[0..n], 0..) |e, i| {
+            const present = e >> 63 & 1 == 1;
+            const swapped = e >> 62 & 1 == 1;
+            const file = e >> 61 & 1 == 1;
+            if (swapped or (present and !file)) {
+                const a = p + i * page;
+                verifyScanRange(@max(a, lo), @min(a + page, hi));
+            }
+        }
+        p += n * page;
+    }
+}
+
+fn verifyScanRange(lo: usize, hi: usize) void {
+    if (hi <= lo) return;
+    const a = std.mem.alignForward(usize, lo, 8);
+    const words: [*]const usize = @ptrFromInt(a);
+    const n = (hi - a) / 8;
+    const clo = heap.coll_lo;
+    const span = heap.frontier - clo;
+    for (words[0..n], 0..) |w, idx| {
+        if (w -% clo < span) verifyMarkWord(w, a + idx * 8, lo);
+    }
+}
+
+fn verifyMarkWord(w: usize, slot_addr: usize, range_lo: usize) void {
+    const f = find(w) orelse return;
+    const g = heap.granuleOf(f.start);
+    if (heap.testBit(verify_bits, g)) return;
+    heap.setBit(verify_bits, g);
+    if (!heap.testBit(heap.mark_bits, g)) {
+        const child_hdr: *const u64 = @ptrFromInt(f.start);
+        const child_tag: u8 = @truncate(child_hdr.*);
+        const child_size = f.last + 8 - f.start;
+        const b = (f.start - heap.heap_base) / heap.block_bytes;
+        const sb = heap.testBit(heap.start_bits, g);
+        const yb = heap.young_blocks[b];
+        if (verify_parent == 0) {
+            std.debug.panic("FBB_GC_VERIFY: minor GC missed ROOT (slot=0x{x} off={d} w=0x{x}) -> child 0x{x} (size={d} tag={d} hdr=0x{x} sb={} yb={d})", .{ slot_addr, slot_addr - range_lo, w, f.start, child_size, child_tag, child_hdr.*, sb, yb });
+        } else {
+            const pf = find(verify_parent);
+            const psize: usize = if (pf) |x| x.last + 8 - x.start else 0;
+            const phdr: *const u64 = @ptrFromInt(verify_parent);
+            const ptag: u8 = @truncate(phdr.*);
+            const pmarked = heap.testBit(heap.mark_bits, heap.granuleOf(verify_parent));
+            std.debug.panic("FBB_GC_VERIFY: minor GC missed parent 0x{x} (size={d} tag={d} hdr=0x{x} marked={}) -> child 0x{x} (size={d} tag={d} hdr=0x{x})", .{
+                verify_parent, psize, ptag, phdr.*, pmarked, f.start, child_size, child_tag, child_hdr.*,
+            });
+        }
+    }
+    if (verify_len == mark_cap) {
+        verify_overflowed = true;
+        return;
+    }
+    verify_stack[verify_len] = f.start;
+    verify_len += 1;
+}
+
+fn verifyDrain() void {
+    verifyDrainStack();
+    while (verify_overflowed) {
+        verify_overflowed = false;
+        const lo = heap.granuleOf(heap.coll_lo);
+        const hi = heap.granuleOf(heap.frontier);
+        var wi = lo / 64;
+        while (wi < hi / 64) : (wi += 1) {
+            var m = verify_bits[wi];
+            while (m != 0) {
+                const g = wi * 64 + @ctz(m);
+                m &= m - 1;
+                const s = heap.heap_base + g * 8;
+                const f = find(s) orelse unreachable;
+                verify_parent = s;
+                verifyScanRange(s, f.last + 8);
+                verifyDrainStack();
+            }
+        }
+    }
+}
+
+fn verifyDrainStack() void {
+    while (verify_len > 0) {
+        verify_len -= 1;
+        const s = verify_stack[verify_len];
+        const f = find(s) orelse unreachable;
+        verify_parent = s;
+        verifyScanRange(s, f.last + 8);
+    }
 }

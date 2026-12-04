@@ -36,8 +36,9 @@ fn hostClass(id: classes.Id) E!*value.Class {
 }
 
 fn make(id: classes.Id, x: Value) E!Value {
+    const cls = try hostClass(id);
     const r = try heap.alloc(value.Record, 8);
-    r.class = try hostClass(id);
+    r.class = cls;
     r.ext = .nil;
     r.meta = .nil;
     r.len = 1;

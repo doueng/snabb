@@ -299,18 +299,20 @@ pub fn bigDecOfString(s: []const u8) E!Value {
         if (!ok) return err.throwf(.NumberFormatException, "Character {c} is neither a decimal digit number, decimal point, nor \"e\" notation exponential mark.", .{c});
     }
     const d = std.fmt.parseFloat(f64, s) catch return err.throwf(.NumberFormatException, "No digits found.", .{});
+    const text = try str.fromBytes(if (s.len > 0 and s[0] == '+') s[1..] else s);
     const o = try heap.alloc(value.BigDec, 0);
     o.v = d;
-    o.text = try str.fromBytes(if (s.len > 0 and s[0] == '+') s[1..] else s);
+    o.text = text;
     return Value.fromObj(o);
 }
 
 pub fn makeBigDec(d: f64) E!Value {
-    const o = try heap.alloc(value.BigDec, 0);
-    o.v = d;
     var buf: [64]u8 = undefined;
     const s = std.fmt.bufPrint(&buf, "{d}", .{d}) catch "0";
-    o.text = try str.fromBytes(s);
+    const text = try str.fromBytes(s);
+    const o = try heap.alloc(value.BigDec, 0);
+    o.v = d;
+    o.text = text;
     return Value.fromObj(o);
 }
 

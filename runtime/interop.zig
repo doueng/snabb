@@ -230,12 +230,13 @@ pub fn construct(class: Value, args: []Value) E!Value {
                 if (args.len < 2) return err.throwf(.IllegalArgumentException, "No matching ctor found for class clojure.lang.ExceptionInfo", .{});
                 return builtins.exInfo(args);
             }
+            const trace = eval.captureTrace() catch .nil;
             const e = try heap.alloc(value.Exception, 0);
             e.class = c;
             e.msg = msg;
             e.data = .nil;
             e.cause = cause;
-            e.trace = eval.captureTrace() catch .nil;
+            e.trace = trace;
             return Value.fromObj(e);
         }
         if (c == classes.get(.String)) return newString(args);

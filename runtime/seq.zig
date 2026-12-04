@@ -537,6 +537,7 @@ pub fn toSlice(v: Value) E![]Value {
                 cap = ncap;
             }
             @memcpy(p[n .. n + vals.len], vals);
+            @import("gc.zig").writeBarrier(@intFromPtr(p));
             n += vals.len;
             s = try seq(s.as(value.ChunkedCons).more);
             continue;
@@ -548,6 +549,7 @@ pub fn toSlice(v: Value) E![]Value {
             cap *= 2;
         }
         p[n] = try first(s);
+        @import("gc.zig").writeBarrier(@intFromPtr(p));
         n += 1;
         s = try next(s);
     }

@@ -63,6 +63,10 @@ fn mapNStep(ls: *value.LazySeq) E!Value {
         if (s == .nil) return .nil;
         firsts[i] = try seq.first(s);
         rests[i] = try seq.rest(s);
+        if (n > 16) {
+            @import("gc.zig").writeBarrier(@intFromPtr(firsts));
+            @import("gc.zig").writeBarrier(@intFromPtr(rests));
+        }
     }
     const x = try eval.call(f, firsts[0..n]);
     return coll.cons(x, try seq.lazy(mapNStep, f, try coll.vectorFrom(rests[0..n]), .nil));
@@ -570,7 +574,10 @@ fn sortByF(args: []Value) E!Value {
     const items = try seq.toSlice(args[args.len - 1]);
     if (items.len == 0) return coll.empty_list;
     const pairs: [*]KeyPair = @ptrCast(@alignCast(try heap.bytes(items.len * 16)));
-    for (items, 0..) |x, i| pairs[i] = .{ .k = try eval.call(keyfn, &.{x}), .v = x };
+    for (items, 0..) |x, i| {
+        pairs[i] = .{ .k = try eval.call(keyfn, &.{x}), .v = x };
+        @import("gc.zig").writeBarrier(@intFromPtr(pairs));
+    }
     var ctx = SortCtx{ .cmp = cmp, .keyfn = keyfn };
     std.sort.block(KeyPair, pairs[0..items.len], &ctx, sortLessKeyed);
     if (ctx.failed) return sort_err.?;
@@ -593,23 +600,28 @@ fn shuffleF(args: []Value) E!Value {
 fn chunkBuffer(args: []Value) E!Value {
     try arity(args, 1, 1, "chunk-buffer");
     const cap: u32 = @intCast(try num.toLong(args[0]));
-    const t = try heap.alloc(value.Transient, 0);
     const p: [*]Value = @ptrCast(@alignCast(try heap.bytes(@as(usize, @max(cap, 1)) * 8)));
+    const t = try heap.alloc(value.Transient, 0);
     t.* = .{ .h = .{ .tag = .transient }, .kind = 3, .live = true, .coll = .nil, .buf = p, .len = 0, .cap = @max(cap, 1) };
     return Value.fromObj(t);
 }
 
 fn chunkAppend(args: []Value) E!Value {
     try arity(args, 2, 2, "chunk-append");
+    if (!args[0].is(.transient) or args[0].as(value.Transient).kind != 3)
+        return err.throwf(.ClassCastException, "cannot be cast to clojure.lang.ChunkBuffer", .{});
     const t = args[0].as(value.Transient);
     if (t.len >= t.cap) return err.throwf(.IndexOutOfBoundsException, "", .{});
     t.buf.?[t.len] = args[1];
+    @import("gc.zig").writeBarrier(@intFromPtr(t.buf.?));
     t.len += 1;
     return .nil;
 }
 
 fn chunkF(args: []Value) E!Value {
     try arity(args, 1, 1, "chunk");
+    if (!args[0].is(.transient) or args[0].as(value.Transient).kind != 3)
+        return err.throwf(.ClassCastException, "cannot be cast to clojure.lang.ChunkBuffer", .{});
     const t = args[0].as(value.Transient);
     return seq.chunkOwned(t.buf.?[0..t.len]);
 }

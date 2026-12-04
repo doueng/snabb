@@ -52,8 +52,9 @@ fn alloc(id: classes.Id, nfields: u32) E!*value.Record {
 /// already read. A line or a character pulls only what it needs, so a
 /// reader over a socket or a pipe answers before the far end closes.
 pub fn source(id: classes.Id, body: Value) E!Value {
+    const s = if (body == .nil) try str.fromBytes("") else body;
     const r = try alloc(id, 4);
-    r.fields()[0] = if (body == .nil) try str.fromBytes("") else body;
+    r.fields()[0] = s;
     r.fields()[1] = Value.makeFix(0);
     r.fields()[2] = if (body == .nil) Value.makeFix(0) else .nil;
     r.fields()[3] = Value.makeFix(0);

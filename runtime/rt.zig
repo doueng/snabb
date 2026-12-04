@@ -541,15 +541,18 @@ fn unboundInvoke(args: []Value) E!Value {
 pub fn unboundMarker(v: *value.Var) E!Value {
     const builtins = @import("builtins.zig");
     const cls = unbound_cls orelse blk: {
-        const c = try heap.alloc(value.Class, 0);
-        c.name = try str.fromBytes("sci.impl.vars.SciUnbound");
-        c.super = classes.val(.Object);
-        c.ifaces = .nil;
-        c.fields = try coll.vectorFrom(&.{try ns.sym("v")});
-        c.methods = try coll.mapFromKvs(&.{
+        const name_v = try str.fromBytes("sci.impl.vars.SciUnbound");
+        const fields_v = try coll.vectorFrom(&.{try ns.sym("v")});
+        const methods_v = try coll.mapFromKvs(&.{
             try ns.kw("toString"), try builtins.makeNative("toString", unboundToString),
             try ns.kw("invoke"),   try builtins.makeNative("invoke", unboundInvoke),
         }, false);
+        const c = try heap.alloc(value.Class, 0);
+        c.name = name_v;
+        c.super = classes.val(.Object);
+        c.ifaces = .nil;
+        c.fields = fields_v;
+        c.methods = methods_v;
         c.record = false;
         c.kind = 1;
         unbound_cls = c;
@@ -618,7 +621,9 @@ pub fn invokeOther(f: Value, args: []Value) E!Value {
             if (d.kind == 2 and args.len == 1) {
                 if (!d.done) {
                     d.val = args[0];
+                    @import("gc.zig").writeBarrier(@intFromPtr(d));
                     d.done = true;
+                    _ = @import("lib_fiber.zig").unpark(@intFromPtr(d));
                     return f;
                 }
                 return .nil;

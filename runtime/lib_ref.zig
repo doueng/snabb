@@ -273,6 +273,7 @@ fn futureCancel(args: []Value) E!Value {
     const fiber = @import("lib_fiber.zig");
     const runner = fiber.fiberOfDelay(d);
     d.err = try err.make(.CancellationException, .nil, .nil, .nil);
+    @import("gc.zig").writeBarrier(@intFromPtr(d));
     d.done = true;
     d.h.aux = cancelled_aux;
     _ = fiber.unpark(@intFromPtr(d));
@@ -487,7 +488,10 @@ fn internF(args: []Value) E!Value {
     const n = try theNs(args[0]);
     const s = args[1].as(value.Symbol);
     const v = try ns.internVar(n, try ns.intern(null, ns.symName(args[1])));
-    if (s.meta != .nil) v.meta = s.meta;
+    if (s.meta != .nil) {
+        v.meta = s.meta;
+        @import("gc.zig").writeBarrier(@intFromPtr(v));
+    }
     if (args.len == 3) {
         eval.varChanged(v);
         v.root = args[2];

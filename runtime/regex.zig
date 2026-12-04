@@ -805,7 +805,11 @@ pub fn method(target: Value, name: []const u8, args: []Value) E!?Value {
             return try matcherIndex(m, g, isM(name, "end"));
         }
         if (isM(name, "reset")) {
-            if (args.len == 1) m.s = args[0];
+            if (args.len == 1) {
+                if (!args[0].is(.string)) return err.throwf(.ClassCastException, "Matcher.reset expects a String", .{});
+                m.s = args[0];
+                @import("gc.zig").writeBarrier(@intFromPtr(m));
+            }
             m.from = 0;
             m.spans = .nil;
             return target;

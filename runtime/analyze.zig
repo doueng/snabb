@@ -351,8 +351,9 @@ fn classValueMember(nsname: []const u8, member: []const u8) E!?Value {
         if (prim != null) @memcpy(buf[dims .. dims + tail.len], tail);
         const jname = buf[0 .. dims + tail.len];
         if (classes.byName(jname)) |c| return Value.fromObj(c);
+        const name_val = try str.fromBytes(jname);
         const c = try heap.alloc(value.Class, 0);
-        c.name = try str.fromBytes(jname);
+        c.name = name_val;
         c.super = classes.val(.Object);
         c.ifaces = .nil;
         c.fields = .nil;

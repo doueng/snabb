@@ -282,6 +282,7 @@ pub fn defNative(n: *value.Namespace, name: []const u8, root: Value) E!*value.Va
     const v = try internVar(n, try intern(null, name));
     if (v.root != .unbound) @import("eval.zig").varChanged(v);
     v.root = root;
+    @import("gc.zig").writeBarrier(@intFromPtr(v));
     return v;
 }
 
