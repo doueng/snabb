@@ -1,7 +1,10 @@
-//! java.util.zip's streams (clj/jdk.clj) on whole byte arrays: inflate with
-//! Zig's flate decompressor; deflate with zlib (build.zig, addZlib), since
-//! Zig 0.15 has no compressor, at Java's default level, so the bytes are
-//! the ones Java's Deflater and GZIPOutputStream write.
+//! java.util.zip's streams (clj/jdk.clj) on whole byte arrays, with zlib
+//! (build.zig, addZlib) as Java's own Inflater and Deflater are: inflate
+//! gives Java's results and messages, deflate at Java's default level gives
+//! the bytes Java's Deflater and GZIPOutputStream write. Not Zig 0.15's
+//! flate decompressor: a fixed-Huffman block whose match crosses its
+//! window's end panics there (reached unreachable code), which some web
+//! servers' gzip responses do (T316: Ashby's job boards).
 const std = @import("std");
 const value = @import("value.zig");
 const err = @import("err.zig");
@@ -11,7 +14,6 @@ const ns = @import("ns.zig");
 const Entry = @import("builtins.zig").Entry;
 const Value = value.Value;
 const E = err.Error;
-const flate = std.compress.flate;
 const z = @cImport(@cInclude("zlib.h"));
 
 const gpa = std.heap.page_allocator;
@@ -20,7 +22,9 @@ fn arity(args: []Value, n: usize, name: []const u8) E!void {
     if (args.len != n) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: fastbb.impl/{s}", .{ args.len, name });
 }
 
-fn container(v: Value) E!flate.Container {
+pub const Container = enum { gzip, zlib, raw };
+
+fn container(v: Value) E!Container {
     if (v.is(.keyword)) {
         const n = ns.symName(Value.fromObj(v.as(value.Keyword).sym));
         if (std.mem.eql(u8, n, "gzip")) return .gzip;
@@ -30,28 +34,185 @@ fn container(v: Value) E!flate.Container {
     return err.throwf(.IllegalArgumentException, "container must be :gzip, :zlib or :raw", .{});
 }
 
+/// Why an inflate failed, as Java reports it: an EOFException with or
+/// without a message, or a ZipException with zlib's.
+pub const Fail = union(enum) {
+    eof: ?[]const u8,
+    zip: []const u8,
+    too_long,
+    oom,
+};
+
+const unexpected_end = "Unexpected end of ZLIB input stream";
+
+/// Inflates the one zlib (bits 15) or raw (bits -15) stream at input[pos..]
+/// onto out, as Java's Inflater does, and moves pos past it; bytes after
+/// the stream's end are left, as InflaterInputStream leaves them.
+fn zinflate(input: []const u8, pos: *usize, bits: c_int, out: *std.ArrayList(u8), fail: *Fail) error{Failed}!void {
+    var s = std.mem.zeroes(z.z_stream);
+    if (z.inflateInit2(&s, bits) != z.Z_OK) {
+        fail.* = .oom;
+        return error.Failed;
+    }
+    defer _ = z.inflateEnd(&s);
+    const rest = input[pos.*..];
+    var fed: usize = 0;
+    defer pos.* += fed - s.avail_in;
+    while (true) {
+        if (s.avail_in == 0 and fed < rest.len) {
+            const n = @min(rest.len - fed, std.math.maxInt(u32));
+            s.next_in = @constCast(rest[fed..].ptr);
+            s.avail_in = @intCast(n);
+            fed += n;
+        }
+        out.ensureUnusedCapacity(gpa, 64 << 10) catch {
+            fail.* = .oom;
+            return error.Failed;
+        };
+        const room = out.unusedCapacitySlice();
+        const avail: c_uint = @intCast(@min(room.len, std.math.maxInt(u32)));
+        s.next_out = room.ptr;
+        s.avail_out = avail;
+        const rc = z.inflate(&s, z.Z_NO_FLUSH);
+        out.items.len += avail - s.avail_out;
+        if (out.items.len > limits.http_body_max) {
+            fail.* = .too_long;
+            return error.Failed;
+        }
+        switch (rc) {
+            z.Z_STREAM_END => return,
+            z.Z_OK => {},
+            // No progress: output has room, so the input ran out.
+            z.Z_BUF_ERROR => if (s.avail_in == 0 and fed == rest.len) {
+                fail.* = .{ .eof = unexpected_end };
+                return error.Failed;
+            },
+            // Java's InflaterInputStream ends where a dictionary is wanted.
+            z.Z_NEED_DICT => return,
+            z.Z_MEM_ERROR => {
+                fail.* = .oom;
+                return error.Failed;
+            },
+            else => {
+                fail.* = .{ .zip = if (s.msg != null) std.mem.span(s.msg) else "Invalid ZLIB data format" };
+                return error.Failed;
+            },
+        }
+    }
+}
+
+/// Moves pos past the gzip member header at input[pos..], checked as
+/// GZIPInputStream's readHeader checks it.
+fn gzipHeader(input: []const u8, pos: *usize, fail: *Fail) error{Failed}!void {
+    const h = input[pos.*..];
+    const eof: Fail = .{ .eof = null };
+    if (h.len < 2) {
+        fail.* = eof;
+        return error.Failed;
+    }
+    if (h[0] != 0x1f or h[1] != 0x8b) {
+        fail.* = .{ .zip = "Not in GZIP format" };
+        return error.Failed;
+    }
+    if (h.len < 3) {
+        fail.* = eof;
+        return error.Failed;
+    }
+    if (h[2] != 8) {
+        fail.* = .{ .zip = "Unsupported compression method" };
+        return error.Failed;
+    }
+    if (h.len < 10) {
+        fail.* = eof;
+        return error.Failed;
+    }
+    const flg = h[3];
+    var i: usize = 10;
+    if (flg & 4 != 0) { // FEXTRA
+        if (h.len < i + 2) {
+            fail.* = eof;
+            return error.Failed;
+        }
+        i += 2 + @as(usize, std.mem.readInt(u16, h[i..][0..2], .little));
+        if (h.len < i) {
+            fail.* = eof;
+            return error.Failed;
+        }
+    }
+    inline for (.{ 8, 16 }) |bit| { // FNAME, FCOMMENT: zero-terminated
+        if (flg & bit != 0) {
+            const nul = std.mem.indexOfScalarPos(u8, h, i, 0) orelse {
+                fail.* = eof;
+                return error.Failed;
+            };
+            i = nul + 1;
+        }
+    }
+    if (flg & 2 != 0) { // FHCRC
+        if (h.len < i + 2) {
+            fail.* = eof;
+            return error.Failed;
+        }
+        if (@as(u16, @truncate(std.hash.Crc32.hash(h[0..i]))) != std.mem.readInt(u16, h[i..][0..2], .little)) {
+            fail.* = .{ .zip = "Corrupt GZIP header" };
+            return error.Failed;
+        }
+        i += 2;
+    }
+    pos.* += i;
+}
+
+/// Inflates input, framed as c, onto out with Java's semantics: a gzip
+/// stream's later members are read too, and bytes after its last member
+/// that are no member's header are ignored.
+pub fn inflateInto(input: []const u8, c: Container, out: *std.ArrayList(u8), fail: *Fail) error{Failed}!void {
+    var pos: usize = 0;
+    switch (c) {
+        .zlib => return zinflate(input, &pos, 15, out, fail),
+        .raw => return zinflate(input, &pos, -15, out, fail),
+        .gzip => {},
+    }
+    try gzipHeader(input, &pos, fail);
+    while (true) {
+        const start = out.items.len;
+        try zinflate(input, &pos, -15, out, fail);
+        if (input.len - pos < 8) {
+            fail.* = .{ .eof = null };
+            return error.Failed;
+        }
+        const t = input[pos..][0..8];
+        const data = out.items[start..];
+        if (std.mem.readInt(u32, t[0..4], .little) != std.hash.Crc32.hash(data) or
+            std.mem.readInt(u32, t[4..8], .little) != @as(u32, @truncate(data.len)))
+        {
+            fail.* = .{ .zip = "Corrupt GZIP trailer" };
+            return error.Failed;
+        }
+        pos += 8;
+        if (pos == input.len) return;
+        var next = pos;
+        var ignored: Fail = undefined;
+        gzipHeader(input, &next, &ignored) catch return;
+        pos = next;
+    }
+}
+
 /// (zip-inflate* bytes container) -> the inflated bytes; ZipException on
-/// bad data, EOFException when it ends early.
+/// bad data, EOFException when it ends early, with Java's messages.
 fn inflate(args: []Value) E!Value {
     try arity(args, 2, "zip-inflate*");
     const input = try lib_str.bytesArg(args[0]);
     const c = try container(args[1]);
-    var in: std.Io.Reader = .fixed(input);
-    const window = gpa.alloc(u8, flate.max_window_len) catch return err.throwf(.OutOfMemoryError, "inflate window", .{});
-    defer gpa.free(window);
-    var d: flate.Decompress = .init(&in, c, window);
-    const out = d.reader.allocRemaining(gpa, .limited(limits.http_body_max)) catch |e| switch (e) {
-        error.ReadFailed => return switch (d.err orelse error.ReadFailed) {
-            error.EndOfStream => err.throwf(.EOFException, "Unexpected end of ZLIB input stream", .{}),
-            error.BadGzipHeader => err.throwf(.ZipException, "Not in GZIP format", .{}),
-            error.BadZlibHeader => err.throwf(.ZipException, "incorrect header check", .{}),
-            else => |x| err.throwf(.ZipException, "{s}", .{@errorName(x)}),
-        },
-        error.StreamTooLong => return err.throwf(.ZipException, "inflated data over limits.http_body_max", .{}),
-        error.OutOfMemory => return err.throwf(.OutOfMemoryError, "inflate", .{}),
+    var out = std.ArrayList(u8).empty;
+    defer out.deinit(gpa);
+    var fail: Fail = undefined;
+    inflateInto(input, c, &out, &fail) catch return switch (fail) {
+        .eof => |m| if (m) |s| err.throwf(.EOFException, "{s}", .{s}) else err.throwf(.EOFException, "", .{}),
+        .zip => |m| err.throwf(.ZipException, "{s}", .{m}),
+        .too_long => err.throwf(.ZipException, "inflated data over limits.http_body_max", .{}),
+        .oom => err.throwf(.OutOfMemoryError, "inflate", .{}),
     };
-    defer gpa.free(out);
-    return lib_str.byteArray(out);
+    return lib_str.byteArray(out.items);
 }
 
 /// Raw deflate of input (zlib framing too when zlib_frame), as Java's
