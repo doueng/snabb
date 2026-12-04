@@ -201,8 +201,8 @@ pub fn init() !void {
 
 pub fn isSpecial(s: *value.Symbol) bool {
     const b = s.base;
-    inline for (std.meta.fields(@TypeOf(syms))) |f| {
-        if (@field(syms, f.name) == b) return true;
+    inline for (@typeInfo(@TypeOf(syms)).@"struct".field_names) |name| {
+        if (@field(syms, name) == b) return true;
     }
     return false;
 }

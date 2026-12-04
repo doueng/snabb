@@ -461,14 +461,14 @@ const defs = [_]Def{
 };
 
 comptime {
-    std.debug.assert(defs.len == @typeInfo(Id).@"enum".fields.len);
-    for (defs, 0..) |d, i| std.debug.assert(@intFromEnum(d.id) == i);
+    std.debug.assert(defs.len == @typeInfo(Id).@"enum".field_names.len);
+    for (defs, 0..) |d, i| std.debug.assert(@backingInt(d.id) == i);
 }
 
 pub var table: [defs.len]*value.Class = undefined;
 
 pub fn get(id: Id) *value.Class {
-    return table[@intFromEnum(id)];
+    return table[@backingInt(id)];
 }
 
 pub fn val(id: Id) Value {

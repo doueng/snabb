@@ -18,10 +18,12 @@
              (gnu packages compression)
              (gnu packages pcre)
              (gnu packages sqlite)
-             (gnu packages zig)
              (ice-9 match))
 
 (define %source-dir (dirname (current-filename)))
+
+;; Zig 0.17.1, which Guix does not package yet (zig.scm).
+(define zig-0.17 (load (string-append %source-dir "/zig.scm")))
 
 ;; zig-build-system, but built here, never offloaded: the build runs fbb to
 ;; dump its core image, and an fbb compiled for the M1 (-Dcpu=apple_m1) died
@@ -100,7 +102,7 @@
     (build-system local-zig-build-system)
     (arguments
      (list
-      #:zig zig-0.15
+      #:zig zig-0.17
       #:zig-build-target "aarch64-linux-musl"
       #:zig-release-type "safe"
       #:install-source? #f

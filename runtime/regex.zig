@@ -23,11 +23,7 @@ const Regex = value.Regex;
 const E = err.Error;
 const B = str.Builder;
 
-const c = @cImport({
-    @cDefine("PCRE2_CODE_UNIT_WIDTH", "8");
-    @cDefine("PCRE2_STATIC", "1");
-    @cInclude("pcre2.h");
-});
+const c = @import("pcre2_c");
 
 const unset: usize = std.math.maxInt(usize);
 
@@ -117,12 +113,12 @@ fn matchContext() E!*c.pcre2_match_context_8 {
 
 const Posix = struct { java: []const u8, pcre: []const u8 };
 const posix = [_]Posix{
-    .{ .java = "Lower", .pcre = "lower" },   .{ .java = "Upper", .pcre = "upper" },
-    .{ .java = "ASCII", .pcre = "ascii" },   .{ .java = "Alpha", .pcre = "alpha" },
-    .{ .java = "Digit", .pcre = "digit" },   .{ .java = "Alnum", .pcre = "alnum" },
-    .{ .java = "Punct", .pcre = "punct" },   .{ .java = "Graph", .pcre = "graph" },
-    .{ .java = "Print", .pcre = "print" },   .{ .java = "Blank", .pcre = "blank" },
-    .{ .java = "Cntrl", .pcre = "cntrl" },   .{ .java = "XDigit", .pcre = "xdigit" },
+    .{ .java = "Lower", .pcre = "lower" }, .{ .java = "Upper", .pcre = "upper" },
+    .{ .java = "ASCII", .pcre = "ascii" }, .{ .java = "Alpha", .pcre = "alpha" },
+    .{ .java = "Digit", .pcre = "digit" }, .{ .java = "Alnum", .pcre = "alnum" },
+    .{ .java = "Punct", .pcre = "punct" }, .{ .java = "Graph", .pcre = "graph" },
+    .{ .java = "Print", .pcre = "print" }, .{ .java = "Blank", .pcre = "blank" },
+    .{ .java = "Cntrl", .pcre = "cntrl" }, .{ .java = "XDigit", .pcre = "xdigit" },
     .{ .java = "Space", .pcre = "space" },
 };
 
@@ -848,10 +844,11 @@ pub fn staticMember(member: []const u8) E!?Value {
     if (isM(member, "quote")) return try builtins.nativeByName("regex-quote*");
     if (isM(member, "matches")) return try builtins.nativeByName("regex-matches*");
     const flags = [_]struct { n: []const u8, v: u32 }{
-        .{ .n = "UNIX_LINES", .v = flag.unix_lines },             .{ .n = "CASE_INSENSITIVE", .v = flag.case_insensitive },
-        .{ .n = "COMMENTS", .v = flag.comments },                 .{ .n = "MULTILINE", .v = flag.multiline },
-        .{ .n = "LITERAL", .v = flag.literal },                   .{ .n = "DOTALL", .v = flag.dotall },
-        .{ .n = "UNICODE_CASE", .v = flag.unicode_case },         .{ .n = "CANON_EQ", .v = flag.canon_eq },         .{ .n = "UNICODE_CHARACTER_CLASS", .v = flag.unicode_character_class },
+        .{ .n = "UNIX_LINES", .v = flag.unix_lines },                           .{ .n = "CASE_INSENSITIVE", .v = flag.case_insensitive },
+        .{ .n = "COMMENTS", .v = flag.comments },                               .{ .n = "MULTILINE", .v = flag.multiline },
+        .{ .n = "LITERAL", .v = flag.literal },                                 .{ .n = "DOTALL", .v = flag.dotall },
+        .{ .n = "UNICODE_CASE", .v = flag.unicode_case },                       .{ .n = "CANON_EQ", .v = flag.canon_eq },
+        .{ .n = "UNICODE_CHARACTER_CLASS", .v = flag.unicode_character_class },
     };
     for (flags) |f| if (isM(member, f.n)) return Value.makeFix(f.v);
     return null;

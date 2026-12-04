@@ -14,7 +14,7 @@ const ns = @import("ns.zig");
 const Entry = @import("builtins.zig").Entry;
 const Value = value.Value;
 const E = err.Error;
-const z = @cImport(@cInclude("zlib.h"));
+const z = @import("zlib_c");
 
 const gpa = std.heap.page_allocator;
 

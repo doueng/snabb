@@ -3,6 +3,7 @@
 //! the canonical string for a UUID and epoch milliseconds for a Date, so
 //! equality and hashing come from the record machinery.
 const std = @import("std");
+const sys = @import("sys.zig");
 const value = @import("value.zig");
 const heap = @import("heap.zig");
 const err = @import("err.zig");
@@ -83,7 +84,7 @@ pub fn parseUuid(s: []const u8) E!?Value {
 
 pub fn randomUuid() E!Value {
     var bytes: [16]u8 = undefined;
-    std.crypto.random.bytes(&bytes);
+    sys.io().random(&bytes);
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     return uuidOfBytes(bytes);
@@ -387,7 +388,7 @@ fn instMs(args: []Value) E!Value {
 
 /// (java.util.Date.) or (java.util.Date. ms)
 pub fn newDate(args: []Value) E!Value {
-    if (args.len == 0) return makeDate(std.time.milliTimestamp());
+    if (args.len == 0) return makeDate(sys.milliTimestamp());
     return makeDate(try num.toLong(args[0]));
 }
 
@@ -413,7 +414,7 @@ fn randomBytes(args: []Value) E!Value {
     const a = try heap.alloc(value.Array, @as(usize, @intCast(n)));
     a.kind = 2;
     a.len = @intCast(n);
-    std.crypto.random.bytes(a.bytes());
+    sys.io().random(a.bytes());
     return Value.fromObj(a);
 }
 

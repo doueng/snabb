@@ -2,6 +2,7 @@
 //! each native is one system call on a path string, and the classes around
 //! them are Clojure. Names are fastbb.impl/file-*.
 const std = @import("std");
+const sys = @import("sys.zig");
 const value = @import("value.zig");
 const err = @import("err.zig");
 const limits = @import("limits.zig");
@@ -36,7 +37,7 @@ fn statF(args: []Value) E!Value {
     const p = try cpath(args[0], &buf);
     @import("ns_image.zig").inputPath(p, args[1].truthy());
     const flags: u32 = if (args[1].truthy()) 0 else posix.AT.SYMLINK_NOFOLLOW;
-    const st = posix.fstatatZ(posix.AT.FDCWD, p, flags) catch return .nil;
+    const st = sys.fstatatZ(posix.AT.FDCWD, p, flags) catch return .nil;
     const kind: []const u8 = switch (st.mode & posix.S.IFMT) {
         posix.S.IFREG => "file",
         posix.S.IFDIR => "dir",
@@ -58,7 +59,7 @@ fn accessF(args: []Value) E!Value {
     const p = try cpath(args[0], &buf);
     @import("ns_image.zig").inputPath(p, true);
     const mode: u32 = @intCast(try num.toLong(args[1]));
-    posix.accessZ(p, mode) catch return .false;
+    sys.accessZ(p, mode) catch return .false;
     return .true;
 }
 
@@ -66,12 +67,12 @@ fn accessF(args: []Value) E!Value {
 fn listF(args: []Value) E!Value {
     try arity(args, 1, "file-list*");
     const path = str.bytesOf(args[0]);
-    var d = std.fs.cwd().openDir(if (path.len == 0) "." else path, .{ .iterate = true }) catch return .nil;
-    defer d.close();
+    var d = std.Io.Dir.cwd().openDir(sys.io(), if (path.len == 0) "." else path, .{ .iterate = true }) catch return .nil;
+    defer d.close(sys.io());
     var out = coll.empty_vector;
     var it = d.iterate();
     var n: u32 = 0;
-    while (it.next() catch return .nil) |e| : (n += 1) {
+    while (it.next(sys.io()) catch return .nil) |e| : (n += 1) {
         if (n >= 1 << 24) return err.throwf(.IOException, "directory too large: {s}", .{path});
         out = try coll.vecConj(out, try str.fromBytes(e.name));
     }
@@ -83,7 +84,7 @@ fn mkdirF(args: []Value) E!Value {
     try arity(args, 1, "file-mkdir*");
     var buf: [posix.PATH_MAX + 1]u8 = undefined;
     const p = try cpath(args[0], &buf);
-    posix.mkdirZ(p, 0o777) catch return .false;
+    sys.mkdirZ(p, 0o777) catch return .false;
     return .true;
 }
 
@@ -92,8 +93,8 @@ fn deleteF(args: []Value) E!Value {
     try arity(args, 1, "file-delete*");
     var buf: [posix.PATH_MAX + 1]u8 = undefined;
     const p = try cpath(args[0], &buf);
-    posix.unlinkZ(p) catch {
-        posix.rmdirZ(p) catch return .false;
+    sys.unlinkZ(p) catch {
+        sys.rmdirZ(p) catch return .false;
     };
     return .true;
 }
@@ -103,7 +104,7 @@ fn renameF(args: []Value) E!Value {
     try arity(args, 2, "file-rename*");
     var a: [posix.PATH_MAX + 1]u8 = undefined;
     var b: [posix.PATH_MAX + 1]u8 = undefined;
-    posix.renameZ(try cpath(args[0], &a), try cpath(args[1], &b)) catch return .false;
+    sys.renameZ(try cpath(args[0], &a), try cpath(args[1], &b)) catch return .false;
     return .true;
 }
 
@@ -112,11 +113,11 @@ fn createF(args: []Value) E!Value {
     try arity(args, 1, "file-create*");
     var buf: [posix.PATH_MAX + 1]u8 = undefined;
     const p = try cpath(args[0], &buf);
-    const fd = posix.openZ(p, .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true, .CLOEXEC = true }, 0o666) catch |e| switch (e) {
+    const fd = sys.openZ(p, .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true, .CLOEXEC = true }, 0o666) catch |e| switch (e) {
         error.PathAlreadyExists => return .false,
         else => return err.throwf(.IOException, "{s}", .{@errorName(e)}),
     };
-    posix.close(fd);
+    sys.close(fd);
     return .true;
 }
 
@@ -127,7 +128,7 @@ fn realpathF(args: []Value) E!Value {
     const p = try cpath(args[0], &buf);
     @import("ns_image.zig").inputPath(p, true);
     var out: [posix.PATH_MAX]u8 = undefined;
-    const r = posix.realpathZ(p, &out) catch return .nil;
+    const r = sys.realpathZ(p, &out) catch return .nil;
     return str.fromBytes(r);
 }
 
@@ -136,7 +137,7 @@ fn writerF(args: []Value) E!Value {
     try arity(args, 2, "file-writer*");
     var buf: [posix.PATH_MAX + 1]u8 = undefined;
     const p = try cpath(args[0], &buf);
-    const fd = posix.openZ(p, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = !args[1].truthy(), .APPEND = args[1].truthy(), .CLOEXEC = true }, 0o666) catch |e| {
+    const fd = sys.openZ(p, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = !args[1].truthy(), .APPEND = args[1].truthy(), .CLOEXEC = true }, 0o666) catch |e| {
         const why = switch (e) {
             error.FileNotFound => "No such file or directory",
             error.AccessDenied, error.PermissionDenied => "Permission denied",
@@ -146,7 +147,7 @@ fn writerF(args: []Value) E!Value {
         return err.throwf(.FileNotFoundException, "{s} ({s})", .{ str.bytesOf(args[0]), why });
     };
     if (fd < 3 or fd >= @import("lib_str.zig").closed_writer) {
-        posix.close(fd);
+        sys.close(fd);
         return err.throwf(.IOException, "too many open files", .{});
     }
     return @import("lib_str.zig").makeWriter(@intCast(fd));
@@ -193,7 +194,7 @@ var user_dir: ?[]const u8 = null;
 /// first thing), fixed from then on as the JVM's is, so a chdir through
 /// babashka.ffi, or the directory's removal, leaves it be.
 pub fn userDir() ?[]const u8 {
-    if (user_dir == null) user_dir = posix.getcwd(&user_dir_buf) catch null;
+    if (user_dir == null) user_dir = sys.getcwd(&user_dir_buf) catch null;
     return user_dir;
 }
 
@@ -247,7 +248,7 @@ fn chmodF(args: []Value) E!Value {
     var buf: [posix.PATH_MAX + 1]u8 = undefined;
     const p = try cpath(args[0], &buf);
     const mode: posix.mode_t = @intCast(try num.toLong(args[1]));
-    posix.fchmodat(posix.AT.FDCWD, p, mode, 0) catch return .false;
+    sys.fchmodat(posix.AT.FDCWD, p, mode, 0) catch return .false;
     return .true;
 }
 
@@ -268,12 +269,12 @@ fn writeBytesF(args: []Value) E!Value {
     const p = try cpath(args[0], &buf);
     const bytes = try @import("lib_str.zig").bytesArg(args[1]);
     const flags: posix.O = .{ .ACCMODE = .WRONLY, .CREAT = true, .APPEND = args[2].truthy(), .TRUNC = !args[2].truthy(), .CLOEXEC = true };
-    const fd = posix.openZ(p, flags, mode) catch return err.throwf(.FileNotFoundException, "{s} (No such file or directory)", .{p});
-    defer posix.close(fd);
+    const fd = sys.openZ(p, flags, mode) catch return err.throwf(.FileNotFoundException, "{s} (No such file or directory)", .{p});
+    defer sys.close(fd);
     var off: usize = 0;
     var tries: u32 = 0;
     while (off < bytes.len and tries < 1 << 20) : (tries += 1) {
-        off += posix.write(fd, bytes[off..]) catch return err.throwf(.IOException, "write failed: {s}", .{p});
+        off += sys.write(fd, bytes[off..]) catch return err.throwf(.IOException, "write failed: {s}", .{p});
     }
     return .true;
 }
@@ -287,9 +288,9 @@ fn truncateF(args: []Value) E!Value {
     const p = try cpath(args[0], &buf);
     const len = try num.toLong(args[1]);
     if (len < 0) return err.throwf(.IOException, "Negative seek offset", .{});
-    const fd = posix.openZ(p, .{ .ACCMODE = .WRONLY, .CREAT = true, .CLOEXEC = true }, 0o666) catch return err.throwf(.FileNotFoundException, "{s} (No such file or directory)", .{p});
-    defer posix.close(fd);
-    posix.ftruncate(fd, @intCast(len)) catch |e| return err.throwf(.IOException, "{s}: {s}", .{ p, @errorName(e) });
+    const fd = sys.openZ(p, .{ .ACCMODE = .WRONLY, .CREAT = true, .CLOEXEC = true }, 0o666) catch return err.throwf(.FileNotFoundException, "{s} (No such file or directory)", .{p});
+    defer sys.close(fd);
+    sys.ftruncate(fd, @intCast(len)) catch |e| return err.throwf(.IOException, "{s}: {s}", .{ p, @errorName(e) });
     return .true;
 }
 
@@ -298,7 +299,7 @@ fn symlinkF(args: []Value) E!Value {
     try arity(args, 2, "file-symlink*");
     var a: [posix.PATH_MAX + 1]u8 = undefined;
     var b: [posix.PATH_MAX + 1]u8 = undefined;
-    posix.symlinkZ(try cpath(args[0], &a), try cpath(args[1], &b)) catch |e| return str.fromBytes(@errorName(e));
+    sys.symlinkZ(try cpath(args[0], &a), try cpath(args[1], &b)) catch |e| return str.fromBytes(@errorName(e));
     return .nil;
 }
 
@@ -307,7 +308,7 @@ fn linkF(args: []Value) E!Value {
     try arity(args, 2, "file-link*");
     var a: [posix.PATH_MAX + 1]u8 = undefined;
     var b: [posix.PATH_MAX + 1]u8 = undefined;
-    posix.linkZ(try cpath(args[0], &a), try cpath(args[1], &b)) catch |e| return str.fromBytes(@errorName(e));
+    sys.linkZ(try cpath(args[0], &a), try cpath(args[1], &b)) catch |e| return str.fromBytes(@errorName(e));
     return .nil;
 }
 
@@ -318,7 +319,7 @@ fn readlinkF(args: []Value) E!Value {
     const p = try cpath(args[0], &buf);
     @import("ns_image.zig").inputPath(p, false);
     var out: [posix.PATH_MAX]u8 = undefined;
-    const r = posix.readlinkZ(p, &out) catch return .nil;
+    const r = sys.readlinkZ(p, &out) catch return .nil;
     return str.fromBytes(r);
 }
 
@@ -357,21 +358,21 @@ const Glob = struct {
     fn walk(g: *Glob, depth: i64) E!void {
         if (depth > limits.fs_walk_depth_max) return err.throwf(.IOException, "directory tree deeper than {d} levels: {s}", .{ limits.fs_walk_depth_max, g.path() });
         g.buf[g.len] = 0;
-        const st = posix.fstatatZ(posix.AT.FDCWD, g.buf[0..g.len :0], posix.AT.SYMLINK_NOFOLLOW) catch return;
+        const st = sys.fstatatZ(posix.AT.FDCWD, g.buf[0..g.len :0], posix.AT.SYMLINK_NOFOLLOW) catch return;
         const is_dir = (st.mode & posix.S.IFMT) == posix.S.IFDIR;
         if (!is_dir or depth >= g.max_depth) {
             if (g.hidden or !hiddenName(g.path())) try g.match();
             return;
         }
-        var d = std.fs.cwd().openDir(g.path(), .{ .iterate = true }) catch return;
-        defer d.close();
+        var d = std.Io.Dir.cwd().openDir(sys.io(), g.path(), .{ .iterate = true }) catch return;
+        defer d.close(sys.io());
         if (depth > 0) {
             if (!g.hidden and hiddenName(g.path())) return;
             try g.match();
         }
         var names: std.ArrayList([]const u8) = .empty;
         var it = d.iterate();
-        while (it.next() catch null) |e| {
+        while (it.next(sys.io()) catch null) |e| {
             if (names.items.len >= 1 << 24) return err.throwf(.IOException, "directory too large: {s}", .{g.path()});
             names.append(g.arena, g.arena.dupe(u8, e.name) catch return err.outOfMemory()) catch return err.outOfMemory();
         }

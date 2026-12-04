@@ -6,6 +6,7 @@
 //! emits direct tagged-fixnum arithmetic with hardware overflow checks (b.vs),
 //! and emits direct native `bl` calls for self-recursion.
 const std = @import("std");
+const sys = @import("sys.zig");
 const builtin = @import("builtin");
 const posix = std.posix;
 const value = @import("value.zig");
@@ -29,7 +30,7 @@ pub fn enabled() bool {
     if (builtin.cpu.arch != .aarch64) return false;
     if (process_gen == 0) {
         const pid: u64 = @intCast(std.os.linux.getpid());
-        const ns: u64 = @truncate(@as(u128, @bitCast(std.time.nanoTimestamp())));
+        const ns: u64 = @truncate(@as(u128, @bitCast(sys.nanoTimestamp())));
         const g: u32 = @truncate((pid *% 0x9E37_79B9) ^ ns ^ (ns >> 32));
         process_gen = if (g == 0) 1 else g;
     }
@@ -44,7 +45,7 @@ pub fn enabled() bool {
 const slab_bytes: usize = 256 << 10; // 256 KB per slab (memcap-friendly)
 const max_slabs = 32;
 
-var slabs: [max_slabs]?[]align(std.heap.page_size_min) u8 = [_]?[]align(std.heap.page_size_min) u8{null} ** max_slabs;
+var slabs: [max_slabs]?[]align(std.heap.page_size_min) u8 = @splat(null);
 var cur_slab: usize = 0;
 var cur_off: usize = 0;
 
@@ -87,7 +88,7 @@ fn installCode(words: []const u32) ?JitFn {
         const mem = posix.mmap(
             null,
             slab_bytes,
-            posix.PROT.READ | posix.PROT.WRITE,
+            .{ .READ = true, .WRITE = true },
             .{ .TYPE = .PRIVATE, .ANONYMOUS = true },
             -1,
             0,
@@ -97,11 +98,11 @@ fn installCode(words: []const u32) ?JitFn {
     }
     const slab = slabs[cur_slab].?;
     // W^X: make RW while writing, then RX after icache flush.
-    posix.mprotect(slab, posix.PROT.READ | posix.PROT.WRITE) catch return null;
+    sys.mprotect(slab, .{ .READ = true, .WRITE = true }) catch return null;
     const dst = slab[cur_off .. cur_off + words.len * 4];
     @memcpy(dst, std.mem.sliceAsBytes(words));
     flushIcache(@intFromPtr(dst.ptr), words.len * 4);
-    posix.mprotect(slab, posix.PROT.READ | posix.PROT.EXEC) catch return null;
+    sys.mprotect(slab, .{ .READ = true, .EXEC = true }) catch return null;
     cur_off += byte_len;
     return @ptrCast(@alignCast(dst.ptr));
 }
@@ -400,7 +401,7 @@ const Asm = struct {
     }
     fn bCond(self: *Asm, cond: Cond, rel_words: i32) u32 {
         const imm19: u32 = @bitCast(rel_words);
-        return self.emit(0x5400_0000 | ((imm19 & 0x7FFFF) << 5) | @intFromEnum(cond));
+        return self.emit(0x5400_0000 | ((imm19 & 0x7FFFF) << 5) | @backingInt(cond));
     }
     fn cbz(self: *Asm, reg: u5, rel_words: i32) u32 {
         const imm19: u32 = @bitCast(rel_words);

@@ -3,6 +3,7 @@
 //! their creation), vars and namespaces (vars.qnt), eval and require, and
 //! the java.lang statics the core needs.
 const std = @import("std");
+const sys = @import("sys.zig");
 const value = @import("value.zig");
 const heap = @import("heap.zig");
 const err = @import("err.zig");
@@ -338,10 +339,10 @@ pub fn derefValue(x: Value, timeout_ms: ?Value, timeout: ?Value) E!Value {
             if (d.kind == 2) try @import("lib_fiber.zig").throwIfInterrupted();
             if (!d.done and (d.kind == 2 or (d.kind == 1 and (d.h.aux == 1 or d.fn_ == .nil)))) {
                 const limit: i64 = if (timeout_ms) |m| try num.toLong(m) else -1;
-                const deadline: i64 = std.time.milliTimestamp() + limit;
+                const deadline: i64 = sys.milliTimestamp() + limit;
                 var rounds: u64 = 0;
                 while (!d.done and rounds < std.math.maxInt(u64)) : (rounds += 1) {
-                    const left: i64 = if (limit < 0) -1 else deadline - std.time.milliTimestamp();
+                    const left: i64 = if (limit < 0) -1 else deadline - sys.milliTimestamp();
                     if (limit >= 0 and left <= 0) break;
                     _ = try @import("lib_fiber.zig").parkInterruptibly(@intFromPtr(d), left, "");
                 }
@@ -944,7 +945,7 @@ fn openError(path: []const u8) E {
     if (path.len <= std.posix.PATH_MAX) {
         @memcpy(buf[0..path.len], path);
         buf[path.len] = 0;
-        if (std.posix.fstatatZ(std.posix.AT.FDCWD, buf[0..path.len :0], 0)) |st| {
+        if (sys.fstatatZ(std.posix.AT.FDCWD, buf[0..path.len :0], 0)) |st| {
             if (st.mode & std.posix.S.IFMT == std.posix.S.IFDIR) return err.throwf(.FileNotFoundException, "{s} (Is a directory)", .{path});
             return err.throwf(.FileNotFoundException, "{s} (Permission denied)", .{path});
         } else |_| {}
@@ -967,10 +968,10 @@ fn spitF(args: []Value) E!Value {
     }
     var b = str.Builder{};
     try printer.strOf(&b, args[1]);
-    const f = std.fs.cwd().createFile(path, .{ .truncate = !append }) catch return openError(path);
-    defer f.close();
-    if (append) f.seekFromEnd(0) catch {};
-    f.writeAll(b.slice()) catch return err.throwf(.IOException, "write failed: {s}", .{path});
+    const f = std.Io.Dir.cwd().createFile(sys.io(), path, .{ .truncate = !append }) catch return openError(path);
+    defer f.close(sys.io());
+    const end: u64 = if (append) f.length(sys.io()) catch 0 else 0;
+    f.writePositionalAll(sys.io(), b.slice(), end) catch return err.throwf(.IOException, "write failed: {s}", .{path});
     return .nil;
 }
 
@@ -978,7 +979,7 @@ fn sysGetenv(args: []Value) E!Value {
     if (args.len == 0) {
         @import("ns_image.zig").effect();
         var m = coll.empty_map;
-        for (std.os.environ) |entry| {
+        for (sys.environ()) |entry| {
             const e = std.mem.span(entry);
             const i = std.mem.indexOfScalar(u8, e, '=') orelse continue;
             m = try coll.mapAssoc(m, try str.fromBytes(e[0..i]), try str.fromBytes(e[i + 1 ..]));
@@ -987,23 +988,23 @@ fn sysGetenv(args: []Value) E!Value {
     }
     const name = str.bytesOf(args[0]);
     @import("ns_image.zig").inputEnv(name);
-    const v = std.posix.getenv(name) orelse return .nil;
+    const v = sys.getenv(name) orelse return .nil;
     return str.fromBytes(v);
 }
 fn sysMillis(args: []Value) E!Value {
     _ = args;
-    return num.makeLong(std.time.milliTimestamp());
+    return num.makeLong(sys.milliTimestamp());
 }
 fn sysNanos(args: []Value) E!Value {
     _ = args;
-    return num.makeLong(@truncate(std.time.nanoTimestamp()));
+    return num.makeLong(@truncate(sys.nanoTimestamp()));
 }
 fn sysExit(args: []Value) E!Value {
     rt.runShutdownHooks();
     lib_str.flushStdout();
     @import("ns_image.zig").request();
     const code: u8 = if (args.len > 0) @truncate(@as(u64, @bitCast(try num.toLong(args[0])))) else 0;
-    std.posix.exit(code);
+    sys.exit(code);
 }
 /// Field i of this process's uid's line in /etc/passwd (0 the name, 5
 /// the home directory), or null.
@@ -1030,7 +1031,7 @@ fn passwdField(i: usize) ?[]const u8 {
 /// still see the user's own configs through user.home, as on bb.
 fn userHome() E!Value {
     if (passwdField(5)) |h| if (h.len > 0) return str.fromBytes(h);
-    return if (std.posix.getenv("HOME")) |h| str.fromBytes(h) else .nil;
+    return if (sys.getenv("HOME")) |h| str.fromBytes(h) else .nil;
 }
 
 /// user.name as Java has it: the name of this process's uid in
@@ -1049,7 +1050,7 @@ fn userName() E!Value {
             if (id == uid) return str.fromBytes(name);
         }
     }
-    return if (std.posix.getenv("USER")) |u| str.fromBytes(u) else .nil;
+    return if (sys.getenv("USER")) |u| str.fromBytes(u) else .nil;
 }
 
 /// babashka.file and babashka.config, set by main.zig as absolute paths.
@@ -1085,7 +1086,7 @@ fn isattyF(args: []Value) E!Value {
     try arity(args, 1, 1, "isatty*");
     const fd = try num.toLong(args[0]);
     if (fd < 0 or fd > std.math.maxInt(i32)) return .false;
-    const tty = std.posix.isatty(@intCast(fd));
+    const tty = sys.isatty(@intCast(fd));
     @import("ns_image.zig").inputTty(@intCast(fd), tty);
     return Value.bool_(tty);
 }

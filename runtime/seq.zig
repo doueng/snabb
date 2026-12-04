@@ -223,9 +223,8 @@ fn recordSeq(v: Value) E!Value {
     const r = v.as(value.Record);
     const names = r.class.fields;
     const n = coll.vecCount(names);
-    var items: std.ArrayListUnmanaged(Value) = .{};
     var buf: [64]Value = undefined;
-    items = .{ .items = buf[0..0], .capacity = buf.len };
+    var items: std.ArrayListUnmanaged(Value) = .initBuffer(&buf);
     var i: u32 = 0;
     while (i < n) : (i += 1) {
         if (items.items.len == items.capacity) break;

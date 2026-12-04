@@ -10,6 +10,7 @@
 //! core, no preemption: between two waits a fiber runs alone, so a check
 //! followed by a park loses no wakeup.
 const std = @import("std");
+const sys = @import("sys.zig");
 const builtin = @import("builtin");
 const posix = std.posix;
 const limits = @import("limits.zig");
@@ -64,7 +65,7 @@ const Fiber = struct {
 /// The table lives in zeroed .bss, not .data: Fiber's defaults are not all
 /// zero, and an initialized table would cost idle private memory. All zero
 /// is a free slot (spawn writes the whole struct).
-var fiber_bytes: [limits.fibers_max * @sizeOf(Fiber)]u8 align(@alignOf(Fiber)) = [_]u8{0} ** (limits.fibers_max * @sizeOf(Fiber));
+var fiber_bytes: [limits.fibers_max * @sizeOf(Fiber)]u8 align(@alignOf(Fiber)) = @splat(0);
 const fibers: *[limits.fibers_max]Fiber = @ptrCast(&fiber_bytes);
 /// One past the highest slot ever used: loops look no further, so the
 /// table's pages past it are never read.
@@ -166,7 +167,7 @@ fn switchTo(next: usize) void {
     gc.stack_hi = to.stack_hi;
     eval.native_floor = to.stack_lo + limits.stack_guard_bytes;
     to.status = .running;
-    slice_start = std.time.milliTimestamp();
+    slice_start = sys.milliTimestamp();
     fbb_swap_context(&from.sp, to.sp);
 }
 
@@ -200,13 +201,13 @@ fn fiberMain(i: usize) callconv(.c) noreturn {
 
 fn mapStacks(f: *Fiber) E!void {
     if (f.mapped) return;
-    const prot = posix.PROT.READ | posix.PROT.WRITE;
+    const prot: posix.PROT = .{ .READ = true, .WRITE = true };
     const flags: posix.MAP = .{ .TYPE = .PRIVATE, .ANONYMOUS = true, .NORESERVE = true };
     const stack_len = memcap.sizes.fiber_stack;
     std.debug.assert(stack_len > limits.stack_guard_bytes);
     const native = posix.mmap(null, stack_len, prot, flags, -1, 0) catch return err.throwf(.OutOfMemoryError, "no memory for a thread's stack", .{});
     // The lowest page stays unmapped: a fiber that overflows faults.
-    posix.mprotect(native[0..std.heap.pageSize()], posix.PROT.NONE) catch {};
+    sys.mprotect(native[0..std.heap.pageSize()], .{}) catch {};
     const vlen = @as(usize, memcap.sizes.fiber_value_slots) * 8;
     const vs = posix.mmap(null, vlen, prot, flags, -1, 0) catch return err.throwf(.OutOfMemoryError, "no memory for a thread's stack", .{});
     heap.noHugePages(vs.ptr, vlen);
@@ -369,7 +370,7 @@ pub fn releaseSlice(s: i64) void {
 pub var deadline_ms: i64 = 0;
 
 fn checkDeadline() E!void {
-    if (std.time.milliTimestamp() <= deadline_ms) return;
+    if (sys.milliTimestamp() <= deadline_ms) return;
     deadline_ms = 0;
     return err.throwf(.InterruptedException, "deadline", .{});
 }
@@ -394,7 +395,7 @@ fn pinned() bool {
 pub fn preempt() E!void {
     if (deadline_ms != 0) try checkDeadline();
     if (high <= 1 or pinned()) return;
-    const now = std.time.milliTimestamp();
+    const now = sys.milliTimestamp();
     if (now - slice_start < limits.fiber_slice_ms) return;
     slice_start = now;
     try pollParkedFor(true);
@@ -417,7 +418,7 @@ fn pollParkedFor(now_only: bool) E!void {
         }
         if (f.deadline >= 0 and (nearest < 0 or f.deadline < nearest)) nearest = f.deadline;
     }
-    const now = std.time.milliTimestamp();
+    const now = sys.milliTimestamp();
     const ms: i32 = if (now_only) 0 else if (nearest < 0) -1 else @intCast(@min(std.math.maxInt(i32), @max(0, nearest - now)));
     const lp = @import("lib_proc.zig");
     if (n == 0 and ms < 0 and !lp.hasWork()) return deadlock();
@@ -437,7 +438,7 @@ fn pollParkedFor(now_only: bool) E!void {
         fibers[i].woke = .fd;
         fibers[i].revents = p.revents;
     };
-    const t = std.time.milliTimestamp();
+    const t = sys.milliTimestamp();
     for (fibers[0..high]) |*f| if (f.status == .parked and f.deadline >= 0 and f.deadline <= t) {
         f.status = .ready;
         f.woke = .timeout;
@@ -471,7 +472,7 @@ pub fn park(obj: usize, fd: posix.fd_t, events: i16, ms: i64) E!Wake {
     f.fd = fd;
     f.events = events;
     f.revents = 0;
-    f.deadline = if (ms < 0) -1 else std.time.milliTimestamp() + ms;
+    f.deadline = if (ms < 0) -1 else sys.milliTimestamp() + ms;
     f.woke = .none;
     f.status = .parked;
     if (pinned()) {
@@ -549,7 +550,7 @@ pub fn fiberOfDelay(d: *value.Delay) ?usize {
 
 fn pollOwn(f: *Fiber) E!void {
     var fds = [1]posix.pollfd{.{ .fd = f.fd, .events = f.events, .revents = 0 }};
-    const now = std.time.milliTimestamp();
+    const now = sys.milliTimestamp();
     const ms: i32 = if (f.deadline < 0) -1 else @intCast(@min(std.math.maxInt(i32), @max(0, f.deadline - now)));
     const lp = @import("lib_proc.zig");
     if (f.fd < 0 and ms < 0 and !lp.hasWork()) return deadlockError();
@@ -558,7 +559,7 @@ fn pollOwn(f: *Fiber) E!void {
         f.status = .ready;
         f.woke = .fd;
         f.revents = fds[0].revents;
-    } else if (f.deadline >= 0 and std.time.milliTimestamp() >= f.deadline) {
+    } else if (f.deadline >= 0 and sys.milliTimestamp() >= f.deadline) {
         f.status = .ready;
         f.woke = .timeout;
     }
@@ -644,14 +645,14 @@ fn aliveF(args: []Value) E!Value {
 fn joinF(args: []Value) E!Value {
     try arity(args, 2, "fiber-join*");
     const ms = try num.toLong(args[1]);
-    const deadline: i64 = if (ms < 0) -1 else std.time.milliTimestamp() + ms;
+    const deadline: i64 = if (ms < 0) -1 else sys.milliTimestamp() + ms;
     var rounds: u64 = 0;
     while (rounds < std.math.maxInt(u64)) : (rounds += 1) {
         const i = slotOf(try num.toLong(args[0])) orelse return Value.bool_(true);
         const s = fibers[i].status;
         if (s == .done or s == .free) return Value.bool_(true);
         if (i == cur) return err.throwf(.IllegalStateException, "a thread cannot join itself", .{});
-        const left: i64 = if (deadline < 0) -1 else deadline - std.time.milliTimestamp();
+        const left: i64 = if (deadline < 0) -1 else deadline - sys.milliTimestamp();
         if (deadline >= 0 and left <= 0) return Value.bool_(false);
         _ = try park(@intFromPtr(&fibers[i]), -1, 0, left);
     }
@@ -662,7 +663,7 @@ fn joinF(args: []Value) E!Value {
 // locking: the object's monitor, held by one fiber at a time, reentrant.
 
 const Monitor = struct { obj: usize = 0, owner: usize = 0, holds: u32 = 0 };
-var monitors: [limits.monitors_max]Monitor = [_]Monitor{.{}} ** limits.monitors_max;
+var monitors: [limits.monitors_max]Monitor = @splat(.{});
 
 fn monitorOf(obj: usize) ?*Monitor {
     for (&monitors) |*m| if (m.holds > 0 and m.obj == obj) return m;

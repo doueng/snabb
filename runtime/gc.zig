@@ -17,6 +17,7 @@
 //! allocated, so collecting costs about one scanned word per allocated
 //! word, plus sweeping the side tables (1/64 of the heap's bytes).
 const std = @import("std");
+const sys = @import("sys.zig");
 const builtin = @import("builtin");
 const heap = @import("heap.zig");
 const limits = @import("limits.zig");
@@ -154,7 +155,7 @@ pub fn enable() void {
     heap.budget_bytes = budget_min;
     // Close on exec: a child that inherited it would read its own pagemap
     // with it only by chance, and each generation of fbb kept one more.
-    pagemap_fd = std.posix.open("/proc/self/pagemap", .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0) catch null;
+    pagemap_fd = sys.open("/proc/self/pagemap", .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0) catch null;
     on = true;
 }
 
@@ -176,10 +177,10 @@ fn segmentFound(info: *std.posix.dl_phdr_info, size: usize, _: void) error{Segme
     _ = size;
     const phdrs = info.phdr[0..info.phnum];
     for (phdrs) |ph| {
-        if (ph.p_type != std.elf.PT_LOAD or ph.p_flags & std.elf.PF_W == 0) continue;
+        if (ph.type != .LOAD or !ph.flags.W) continue;
         if (segments_len == segments.len) return error.SegmentsFull;
-        const lo = info.addr + ph.p_vaddr;
-        segments[segments_len] = .{ .lo = lo, .hi = lo + ph.p_memsz };
+        const lo = info.addr + ph.vaddr;
+        segments[segments_len] = .{ .lo = lo, .hi = lo + ph.memsz };
         segments_len += 1;
     }
 }
@@ -197,8 +198,8 @@ pub noinline fn collectMajor() void {
 
 noinline fn collectKind(major: bool) void {
     std.debug.assert(on);
-    const t0 = std.time.Instant.now() catch null;
-    var regs: [16]usize = [_]usize{0} ** 16;
+    const t0 = sys.monotonicNs();
+    var regs: [16]usize = @splat(0);
     spillRegisters(&regs);
     if (major) clearMarks();
     const sp = @intFromPtr(&regs);
@@ -239,9 +240,7 @@ noinline fn collectKind(major: bool) void {
         }
     }
     collections += 1;
-    if (t0) |t| if (std.time.Instant.now() catch null) |t1| {
-        collect_ns += t1.since(t);
-    };
+    collect_ns += sys.monotonicNs() -| t0;
     std.mem.doNotOptimizeAway(&regs);
 }
 
@@ -383,7 +382,7 @@ fn scanWritten(lo: usize, hi: usize) void {
     var p = std.mem.alignBackward(usize, lo, page);
     while (p < hi) {
         const n: usize = @min(entries.len, (hi - p + page - 1) / page);
-        const got = std.posix.pread(fd, std.mem.sliceAsBytes(entries[0..n]), (p / page) * 8) catch return scanRange(p, hi);
+        const got = sys.pread(fd, std.mem.sliceAsBytes(entries[0..n]), (p / page) * 8) catch return scanRange(p, hi);
         if (got != n * 8) return scanRange(p, hi);
         for (entries[0..n], 0..) |e, i| {
             const present = e >> 63 & 1 == 1;
@@ -617,7 +616,7 @@ fn sweepMinor() usize {
             .small => {
                 if (is_young) {
                     const w0 = b * words_per_block;
-                    for (w0 .. w0 + words_per_block) |i| {
+                    for (w0..w0 + words_per_block) |i| {
                         const survived = heap.mark_bits[i] & ~heap.start_bits[i];
                         _ = survived;
                         heap.start_bits[i] = heap.mark_bits[i];
@@ -696,7 +695,7 @@ fn verifyScanWritten(lo: usize, hi: usize) void {
     var p = std.mem.alignBackward(usize, lo, page);
     while (p < hi) {
         const n: usize = @min(entries.len, (hi - p + page - 1) / page);
-        const got = std.posix.pread(fd, std.mem.sliceAsBytes(entries[0..n]), (p / page) * 8) catch return verifyScanRange(p, hi);
+        const got = sys.pread(fd, std.mem.sliceAsBytes(entries[0..n]), (p / page) * 8) catch return verifyScanRange(p, hi);
         if (got != n * 8) return verifyScanRange(p, hi);
         for (entries[0..n], 0..) |e, i| {
             const present = e >> 63 & 1 == 1;

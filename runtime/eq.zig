@@ -364,6 +364,9 @@ pub fn compareWith(cmp: Value, a: Value, b: Value) E!i32 {
         const x = r.fix();
         return if (x < 0) -1 else if (x > 0) 1 else 0;
     }
-    if (num.isNumber(r)) return @intFromFloat(std.math.sign(try num.toDouble(r)));
+    if (num.isNumber(r)) {
+        const s: f64 = std.math.sign(try num.toDouble(r));
+        return @intFromFloat(s);
+    }
     return castFail(r, "java.lang.Number");
 }

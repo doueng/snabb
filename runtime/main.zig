@@ -3,6 +3,7 @@
 //! and loads clojure.core's Clojure part (core.clj, embedded), then runs
 //! the script on a thread with a stack sized for limits.call_depth_max.
 const std = @import("std");
+const sys = @import("sys.zig");
 const value = @import("value.zig");
 const heap = @import("heap.zig");
 const gc = @import("gc.zig");
@@ -150,7 +151,7 @@ const preloaded = [_][]const u8{ "clojure.java.io", "babashka.fs", "babashka.pro
 var exit_code: u8 = 0;
 /// --dump-image PATH: boot from source and save the core image.
 var dumping = false;
-var argv: [][:0]u8 = &.{};
+var argv: []const [:0]const u8 = &.{};
 
 fn dynVar(n: *value.Namespace, name: []const u8, root: Value) !*value.Var {
     const v = try ns.defNative(n, name, root);
@@ -264,7 +265,7 @@ fn reportUncaught() u8 {
                     b.byte('\n') catch return 1;
                 }
                 lib_str.flushStdout();
-                _ = std.posix.write(2, b.slice()) catch {};
+                _ = sys.write(2, b.slice()) catch {};
                 return @truncate(@as(u64, @bitCast(code.fix())));
             }
         }
@@ -312,7 +313,7 @@ fn reportUncaught() u8 {
     }
     b.byte('\n') catch return 1;
     lib_str.flushStdout();
-    _ = std.posix.write(2, b.slice()) catch {};
+    _ = sys.write(2, b.slice()) catch {};
     return 1;
 }
 
@@ -348,12 +349,12 @@ fn run() void {
 /// bb --version: the bb version fastbb follows (babashka.version).
 fn version() void {
     lib_str.flushStdout();
-    _ = std.posix.write(1, "babashka v1.13.229\n") catch {};
+    _ = sys.write(1, "babashka v1.13.229\n") catch {};
 }
 
 fn usage() noreturn {
     std.debug.print("usage: fbb [-cp PATH] [-e EXPR | FILE] [ARGS...]\n", .{});
-    std.posix.exit(2);
+    sys.exit(2);
 }
 
 /// FBB_STATS=1: heap and code use on stderr, after boot and at exit.
@@ -485,7 +486,7 @@ fn runChecked() !void {
     const lr = @import("lib_ref.zig");
     if (config) |c| {
         lr.config_file = absolute(&config_buf, c);
-    } else if (std.fs.cwd().access("bb.edn", .{})) |_| {
+    } else if (std.Io.Dir.cwd().access(sys.io(), "bb.edn", .{})) |_| {
         lr.config_file = absolute(&config_buf, "bb.edn");
     } else |_| {}
     if (lr.config_file) |c| _ = try cli("config!", &.{try str.fromBytes(c)});
@@ -507,7 +508,7 @@ fn runChecked() !void {
     }
     if (file) |f| {
         // bb's NAME that is no file: a task, `tasks` or `run TASK`.
-        const is_file = if (std.fs.cwd().statFile(f)) |st| st.kind != .directory else |_| false;
+        const is_file = if (std.Io.Dir.cwd().statFile(sys.io(), f, .{})) |st| st.kind != .directory else |_| false;
         if (!is_file) {
             if (try cli("task!", &.{ try str.fromBytes(f), try @import("seq.zig").seq(rest) }) == .true) return;
         }
@@ -543,23 +544,24 @@ fn noFaultAround() void {
     std.posix.madvise(@ptrFromInt(start), len, std.posix.MADV.RANDOM) catch {};
 }
 
-pub fn main() !void {
+pub fn main(init: std.process.Init.Minimal) !void {
+    sys.setEnviron(init.environ);
     thpOnlyAdvised();
     noFaultAround();
     memcap.init() catch {
         memcap.reportTooSmall("sizing the heap");
-        std.posix.exit(1);
+        sys.exit(1);
     };
-    argv = std.process.argsAlloc(std.heap.page_allocator) catch {
+    argv = init.args.toSlice(std.heap.page_allocator) catch {
         memcap.reportTooSmall("reading the arguments");
-        std.posix.exit(1);
+        sys.exit(1);
     };
     const t = std.Thread.spawn(.{ .stack_size = memcap.sizes.eval_stack }, run, .{}) catch {
         memcap.reportTooSmall("starting the evaluator's thread");
-        std.posix.exit(1);
+        sys.exit(1);
     };
     t.join();
-    std.posix.exit(exit_code);
+    sys.exit(exit_code);
 }
 
 test {

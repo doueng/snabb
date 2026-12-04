@@ -10,6 +10,7 @@
 //! Also supports zero-copy IPC over pipes/memfds (write-fd, read-fd, memfd)
 //! and explicit unmapping (unmap!, mapped-bytes) for long-lived shells/daemons.
 const std = @import("std");
+const sys = @import("sys.zig");
 const value = @import("value.zig");
 const err = @import("err.zig");
 const num = @import("num.zig");
@@ -48,7 +49,7 @@ const MappedRegion = struct {
     data_hi: usize,
 };
 
-var mapped_regions: std.ArrayListUnmanaged(MappedRegion) = .{};
+var mapped_regions: std.ArrayListUnmanaged(MappedRegion) = .empty;
 var mapped_total_bytes: usize = 0;
 
 fn trackMapping(mem: []align(std.heap.page_size_min) u8, data_lo: usize, data_hi: usize) void {
@@ -62,14 +63,14 @@ fn trackMapping(mem: []align(std.heap.page_size_min) u8, data_lo: usize, data_hi
 }
 
 const Writer = struct {
-    data: std.ArrayListUnmanaged(u8) = .{},
-    leaves: std.ArrayListUnmanaged(u8) = .{},
-    relocs: std.ArrayListUnmanaged(u64) = .{},
-    syms: std.ArrayListUnmanaged(u8) = .{},
+    data: std.ArrayListUnmanaged(u8) = .empty,
+    leaves: std.ArrayListUnmanaged(u8) = .empty,
+    relocs: std.ArrayListUnmanaged(u64) = .empty,
+    syms: std.ArrayListUnmanaged(u8) = .empty,
     syms_n: u32 = 0,
     sym_index: std.AutoHashMapUnmanaged(usize, u32) = .{},
     copied: std.AutoHashMapUnmanaged(usize, u64) = .{},
-    work: std.ArrayListUnmanaged(Pending) = .{},
+    work: std.ArrayListUnmanaged(Pending) = .empty,
 
     fn deinit(w: *Writer) void {
         w.data.deinit(gpa);
@@ -291,13 +292,13 @@ fn cpath(v: Value, buf: *[posix.PATH_MAX + 1]u8) E![:0]const u8 {
 fn writeAll(fd: posix.fd_t, part: []const u8, label: []const u8) E!void {
     var done: usize = 0;
     while (done < part.len) {
-        done += posix.write(fd, part[done..]) catch |e| return err.throwf(.IOException, "{s}: {s}", .{ label, @errorName(e) });
+        done += sys.write(fd, part[done..]) catch |e| return err.throwf(.IOException, "{s}: {s}", .{ label, @errorName(e) });
     }
 }
 
 fn writeEncoded(fd: posix.fd_t, w: *const Writer, framed: bool, label: []const u8) E!usize {
     const h = Header{ .magic = magic, .data_len = w.data.items.len, .relocs_n = w.relocs.items.len, .syms_len = w.syms.items.len, .syms_n = w.syms_n };
-    var head: [header_bytes]u8 = [_]u8{0} ** header_bytes;
+    var head: [header_bytes]u8 = @splat(0);
     @memcpy(head[0..@sizeOf(Header)], std.mem.asBytes(&h));
     const reloc_bytes = std.mem.sliceAsBytes(w.relocs.items);
     const body_len: u64 = head.len + w.data.items.len + reloc_bytes.len + w.syms.items.len;
@@ -358,8 +359,8 @@ fn writeF(args: []Value) E!Value {
     var w: Writer = .{};
     defer w.deinit();
     try w.encode(args[1]);
-    const fd = posix.openZ(p, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644) catch |e| return err.throwf(.IOException, "{s}: {s}", .{ p, @errorName(e) });
-    defer posix.close(fd);
+    const fd = sys.openZ(p, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644) catch |e| return err.throwf(.IOException, "{s}: {s}", .{ p, @errorName(e) });
+    defer sys.close(fd);
     return num.makeLong(@intCast(try writeEncoded(fd, &w, false, p)));
 }
 
@@ -368,15 +369,15 @@ fn readF(args: []Value) E!Value {
     if (args.len != 1) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: fastbb.flat/read", .{args.len});
     var pbuf: [posix.PATH_MAX + 1]u8 = undefined;
     const p = try cpath(args[0], &pbuf);
-    const fd = posix.openZ(p, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0) catch |e| switch (e) {
+    const fd = sys.openZ(p, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0) catch |e| switch (e) {
         error.FileNotFound => return err.throwf(.FileNotFoundException, "{s} (No such file or directory)", .{p}),
         else => return err.throwf(.IOException, "{s}: {s}", .{ p, @errorName(e) }),
     };
-    defer posix.close(fd);
-    const st = posix.fstat(fd) catch |e| return err.throwf(.IOException, "{s}: {s}", .{ p, @errorName(e) });
+    defer sys.close(fd);
+    const st = sys.fstat(fd) catch |e| return err.throwf(.IOException, "{s}: {s}", .{ p, @errorName(e) });
     const len: usize = @intCast(st.size);
     if (len < header_bytes + 8) return bad(p);
-    const mem = posix.mmap(null, len, posix.PROT.READ | posix.PROT.WRITE, .{ .TYPE = .PRIVATE }, fd, 0) catch |e| return err.throwf(.IOException, "{s}: {s}", .{ p, @errorName(e) });
+    const mem = posix.mmap(null, len, .{ .READ = true, .WRITE = true }, .{ .TYPE = .PRIVATE }, fd, 0) catch |e| return err.throwf(.IOException, "{s}: {s}", .{ p, @errorName(e) });
     errdefer posix.munmap(mem);
     return relocateAndReturn(mem, len, p);
 }
@@ -388,14 +389,14 @@ fn memfdF(args: []Value) E!Value {
     const cloexec = args.len == 2 and args[1].truthy();
     const flags: u32 = if (cloexec) linux.MFD.CLOEXEC else 0;
     const rc = linux.memfd_create("fbbflat", flags);
-    if (linux.E.init(rc) != .SUCCESS) return err.throwf(.IOException, "memfd_create failed", .{});
+    if (linux.errno(rc) != .SUCCESS) return err.throwf(.IOException, "memfd_create failed", .{});
     const fd: posix.fd_t = @intCast(rc);
-    errdefer posix.close(fd);
+    errdefer sys.close(fd);
     var w: Writer = .{};
     defer w.deinit();
     try w.encode(args[0]);
     _ = try writeEncoded(fd, &w, false, "memfd");
-    posix.lseek_SET(fd, 0) catch {};
+    sys.lseek_SET(fd, 0) catch {};
     return num.makeLong(fd);
 }
 
@@ -445,13 +446,13 @@ fn readExact(fd: posix.fd_t, dst: []u8) E!usize {
 fn readFdF(args: []Value) E!Value {
     if (args.len != 1) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: fastbb.flat/read-fd", .{args.len});
     const fd = try fdOf(args[0]);
-    const st = posix.fstat(fd) catch |e| return err.throwf(.IOException, "read-fd: {s}", .{@errorName(e)});
+    const st = sys.fstat(fd) catch |e| return err.throwf(.IOException, "read-fd: {s}", .{@errorName(e)});
     if ((st.mode & posix.S.IFMT) == posix.S.IFREG and st.size >= header_bytes + 8) {
         var peek: [8]u8 = undefined;
-        const pn = posix.pread(fd, &peek, 0) catch 0;
+        const pn = sys.pread(fd, &peek, 0) catch 0;
         if (pn == 8 and std.mem.eql(u8, &peek, &magic)) {
             const len: usize = @intCast(st.size);
-            const mem = posix.mmap(null, len, posix.PROT.READ | posix.PROT.WRITE, .{ .TYPE = .PRIVATE }, fd, 0) catch |e| return err.throwf(.IOException, "read-fd: {s}", .{@errorName(e)});
+            const mem = posix.mmap(null, len, .{ .READ = true, .WRITE = true }, .{ .TYPE = .PRIVATE }, fd, 0) catch |e| return err.throwf(.IOException, "read-fd: {s}", .{@errorName(e)});
             errdefer posix.munmap(mem);
             return relocateAndReturn(mem, len, "memfd");
         }
@@ -463,7 +464,7 @@ fn readFdF(args: []Value) E!Value {
     const frame_len: usize = @intCast(std.mem.readInt(u64, &len_buf, .little));
     if (frame_len < header_bytes + 8 or frame_len > (512 << 20)) return bad("pipe");
     const map_len = std.mem.alignForward(usize, frame_len, std.heap.pageSize());
-    const mem = posix.mmap(null, map_len, posix.PROT.READ | posix.PROT.WRITE, .{ .TYPE = .PRIVATE, .ANONYMOUS = true }, -1, 0) catch return oom();
+    const mem = posix.mmap(null, map_len, .{ .READ = true, .WRITE = true }, .{ .TYPE = .PRIVATE, .ANONYMOUS = true }, -1, 0) catch return oom();
     errdefer posix.munmap(mem);
     if ((try readExact(fd, mem[0..frame_len])) != frame_len) return bad("pipe");
     return relocateAndReturn(mem, frame_len, "pipe");

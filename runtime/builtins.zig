@@ -2,6 +2,7 @@
 //! predicates, collections. The rest of clojure.core is Clojure in
 //! core.clj. Every native checks its argument count with SCI's message.
 const std = @import("std");
+const sys = @import("sys.zig");
 const value = @import("value.zig");
 const heap = @import("heap.zig");
 const err = @import("err.zig");
@@ -550,7 +551,7 @@ var rng_seeded = false;
 fn random() std.Random {
     if (!rng_seeded) {
         rng_seeded = true;
-        rng.seed(@truncate(@as(u128, @bitCast(std.time.nanoTimestamp()))));
+        rng.seed(@truncate(@as(u128, @bitCast(sys.nanoTimestamp()))));
     }
     return rng.random();
 }

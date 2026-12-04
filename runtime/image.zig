@@ -13,6 +13,7 @@
 //! The trailer (the image's length and a magic) ends the file, so the
 //! image is found from the end of /proc/self/exe.
 const std = @import("std");
+const sys = @import("sys.zig");
 const heap = @import("heap.zig");
 const ns = @import("ns.zig");
 const rt = @import("rt.zig");
@@ -39,29 +40,25 @@ const alignment: u64 = 64 << 10;
 /// Every global the runtime holds after boot. A new global that outlives
 /// boot must be listed here, or an image start loses it.
 const roots = .{
-    &analyze.syms,          &builtins.impl_ns,        &classes.table,
-    &coll.empty_list,       &coll.empty_vector,       &coll.empty_map,
-    &coll.empty_set,        &coll.empty_hash_map,     &coll.empty_vnode,
-    &coll.next_edit,
-    &err.oom_exception,     &lib_host.payload_fields, &lib_host.tagged_fields,
-    &lib_host.conditional_fields,
-    &lib_io.in_var,         &ns.syms,                 &ns.syms_count,
-    &ns.kws,                &ns.kws_count,            &ns.nss,
-    &ns.ns_count,           &ns.core,                 &ns.user,
-    &reader.gensym_counter, &rt.ns_var,               &rt.print_length_var,
-    &rt.print_level_var,    &rt.out_var,              &rt.file_var,
-    &rt.print_ns_maps_var,  &rt.print_meta_var,       &rt.print_readably_var,
-    &rt.flush_on_newline_var,
-    &rt.unbound_class,      &rt.data_readers_var,     &rt.default_reader_var,
-    &rt.builtin_meta,       &rt.record_classes,       &rt.record_count,
-    &rt.unbound_cls,        &rt.loaded,               &classes.hosts,
-    &classes.host_count,    &interop.builtin_methods, &ns.var_serial,
-    &num.byte_boxes,        &num.short_boxes,
-    &classes.host_full_hash, &classes.host_short_hash,
-    &printer.print_hook,    &printer.print_hook_classes,
+    &analyze.syms,                       &builtins.impl_ns,            &classes.table,
+    &coll.empty_list,                    &coll.empty_vector,           &coll.empty_map,
+    &coll.empty_set,                     &coll.empty_hash_map,         &coll.empty_vnode,
+    &coll.next_edit,                     &err.oom_exception,           &lib_host.payload_fields,
+    &lib_host.tagged_fields,             &lib_host.conditional_fields, &lib_io.in_var,
+    &ns.syms,                            &ns.syms_count,               &ns.kws,
+    &ns.kws_count,                       &ns.nss,                      &ns.ns_count,
+    &ns.core,                            &ns.user,                     &reader.gensym_counter,
+    &rt.ns_var,                          &rt.print_length_var,         &rt.print_level_var,
+    &rt.out_var,                         &rt.file_var,                 &rt.print_ns_maps_var,
+    &rt.print_meta_var,                  &rt.print_readably_var,       &rt.flush_on_newline_var,
+    &rt.unbound_class,                   &rt.data_readers_var,         &rt.default_reader_var,
+    &rt.builtin_meta,                    &rt.record_classes,           &rt.record_count,
+    &rt.unbound_cls,                     &rt.loaded,                   &classes.hosts,
+    &classes.host_count,                 &interop.builtin_methods,     &ns.var_serial,
+    &num.byte_boxes,                     &num.short_boxes,             &classes.host_full_hash,
+    &classes.host_short_hash,            &printer.print_hook,          &printer.print_hook_classes,
     // fastbb.watch sets it as it loads (ns_image.zig).
-    &@import("lib_proc.zig").watch_hook,
-    &eval.prims_intact,
+    &@import("lib_proc.zig").watch_hook, &eval.prims_intact,
 };
 
 pub fn globalsLen() usize {
@@ -110,14 +107,14 @@ pub fn save(path: []const u8) !void {
     const code_off = alignUp(heap_off + heap_bytes.len);
     const end = alignUp(code_off + code_bytes.len);
     const h = Header{ .magic = magic, .check = checkValue(), .globals_len = g, .heap_off = heap_off, .heap_len = heap_bytes.len, .code_off = code_off, .code_len = code_bytes.len };
-    const f = try std.fs.cwd().createFile(path, .{});
-    defer f.close();
-    try f.writeAll(std.mem.asBytes(&h));
-    inline for (roots) |r| try f.writeAll(std.mem.asBytes(r));
-    try f.pwriteAll(heap_bytes, heap_off);
-    try f.pwriteAll(code_bytes, code_off);
+    const f = try std.Io.Dir.cwd().createFile(sys.io(), path, .{});
+    defer f.close(sys.io());
+    try f.writeStreamingAll(sys.io(), std.mem.asBytes(&h));
+    inline for (roots) |r| try f.writeStreamingAll(sys.io(), std.mem.asBytes(r));
+    try f.writePositionalAll(sys.io(), heap_bytes, heap_off);
+    try f.writePositionalAll(sys.io(), code_bytes, code_off);
     const t = Trailer{ .image_len = end + @sizeOf(Trailer), .magic = trailer_magic };
-    try f.pwriteAll(std.mem.asBytes(&t), end);
+    try f.writePositionalAll(sys.io(), std.mem.asBytes(&t), end);
 }
 
 /// Map the image appended to this binary, if there is one that fits it;
@@ -126,20 +123,20 @@ pub fn save(path: []const u8) !void {
 pub fn load() bool {
     std.debug.assert(heap.used() == 0 and heap.codeUsed() == 0);
     if (std.c.getenv("FBB_NO_IMAGE") != null) return false;
-    const f = std.fs.openFileAbsolute("/proc/self/exe", .{}) catch return false;
-    defer f.close();
-    const size = f.getEndPos() catch return false;
+    const f = std.Io.Dir.openFileAbsolute(sys.io(), "/proc/self/exe", .{}) catch return false;
+    defer f.close(sys.io());
+    const size = f.length(sys.io()) catch return false;
     if (size < @sizeOf(Trailer)) return false;
     var t: Trailer = undefined;
-    if ((f.preadAll(std.mem.asBytes(&t), size - @sizeOf(Trailer)) catch return false) != @sizeOf(Trailer)) return false;
+    if ((f.readPositionalAll(sys.io(), std.mem.asBytes(&t), size - @sizeOf(Trailer)) catch return false) != @sizeOf(Trailer)) return false;
     if (!std.mem.eql(u8, &t.magic, &trailer_magic) or t.image_len > size) return false;
     const base = size - t.image_len;
     if (base % alignment != 0) return false;
     var h: Header = undefined;
-    if ((f.preadAll(std.mem.asBytes(&h), base) catch return false) != @sizeOf(Header)) return false;
+    if ((f.readPositionalAll(sys.io(), std.mem.asBytes(&h), base) catch return false) != @sizeOf(Header)) return false;
     if (!std.mem.eql(u8, &h.magic, &magic) or h.check != checkValue() or h.globals_len != globalsLen()) return false;
     var g: [globalsLen()]u8 = undefined;
-    if ((f.preadAll(&g, base + @sizeOf(Header)) catch return false) != g.len) return false;
+    if ((f.readPositionalAll(sys.io(), &g, base + @sizeOf(Header)) catch return false) != g.len) return false;
     heap.mapImage(f.handle, base + h.heap_off, h.heap_len, base + h.code_off, h.code_len) catch return false;
     restoreGlobals(&g);
     return true;
@@ -155,9 +152,9 @@ pub fn restoreGlobals(g: *const [globalsLen()]u8) void {
     }
 }
 
-pub fn writeGlobals(f: std.fs.File, off: *u64) !void {
+pub fn writeGlobals(f: std.Io.File, off: *u64) !void {
     inline for (roots) |r| {
-        try f.pwriteAll(std.mem.asBytes(r), off.*);
+        try f.writePositionalAll(sys.io(), std.mem.asBytes(r), off.*);
         off.* += @sizeOf(@TypeOf(r.*));
     }
 }

@@ -19,6 +19,7 @@
 //! The heap and the code arena sit at fixed addresses, so the core image
 //! (image.zig) maps back where it was saved with no pointer fix-ups.
 const std = @import("std");
+const sys = @import("sys.zig");
 const limits = @import("limits.zig");
 const value = @import("value.zig");
 const err = @import("err.zig");
@@ -92,7 +93,7 @@ pub var budget_bytes: usize = limits.gc_budget_bytes_min;
 
 /// Reserve len bytes of address space at addr: reserved, not committed.
 fn reserveAt(addr: usize, len: usize) !void {
-    const p = try std.posix.mmap(@ptrFromInt(addr), len, std.posix.PROT.READ | std.posix.PROT.WRITE, .{ .TYPE = .PRIVATE, .ANONYMOUS = true, .NORESERVE = true, .FIXED_NOREPLACE = true }, -1, 0);
+    const p = try std.posix.mmap(@ptrFromInt(addr), len, .{ .READ = true, .WRITE = true }, .{ .TYPE = .PRIVATE, .ANONYMOUS = true, .NORESERVE = true, .FIXED_NOREPLACE = true }, -1, 0);
     if (@intFromPtr(p.ptr) != addr) return error.AddressInUse;
     noHugePages(p.ptr, len);
 }
@@ -100,7 +101,7 @@ fn reserveAt(addr: usize, len: usize) !void {
 /// A side table anywhere: reserved, so only the part used costs memory.
 pub fn reserveTable(comptime T: type, n: usize) ![*]T {
     const len = std.mem.alignForward(usize, n * @sizeOf(T), std.heap.page_size_min);
-    const p = try std.posix.mmap(null, len, std.posix.PROT.READ | std.posix.PROT.WRITE, .{ .TYPE = .PRIVATE, .ANONYMOUS = true, .NORESERVE = true }, -1, 0);
+    const p = try std.posix.mmap(null, len, .{ .READ = true, .WRITE = true }, .{ .TYPE = .PRIVATE, .ANONYMOUS = true, .NORESERVE = true }, -1, 0);
     noHugePages(p.ptr, len);
     return @ptrCast(@alignCast(p.ptr));
 }
@@ -159,8 +160,8 @@ pub fn blocksCount() usize {
 pub fn mapImage(fd: std.posix.fd_t, off: u64, heap_used: usize, code_off: u64, code_used: usize) !void {
     std.debug.assert(heap_len > 0 and code_len > 0);
     if (heap_used > end - heap_base or code_used > code_len) return error.ImageTooBig;
-    if (heap_used > 0) _ = try std.posix.mmap(@ptrFromInt(heap_base), heap_used, std.posix.PROT.READ | std.posix.PROT.WRITE, .{ .TYPE = .PRIVATE, .FIXED = true }, fd, off);
-    if (code_used > 0) _ = try std.posix.mmap(@ptrFromInt(code_base), code_used, std.posix.PROT.READ | std.posix.PROT.WRITE, .{ .TYPE = .PRIVATE, .FIXED = true }, fd, code_off);
+    if (heap_used > 0) _ = try std.posix.mmap(@ptrFromInt(heap_base), heap_used, .{ .READ = true, .WRITE = true }, .{ .TYPE = .PRIVATE, .FIXED = true }, fd, off);
+    if (code_used > 0) _ = try std.posix.mmap(@ptrFromInt(code_base), code_used, .{ .READ = true, .WRITE = true }, .{ .TYPE = .PRIVATE, .FIXED = true }, fd, code_off);
     if (heap_used > 0) std.posix.madvise(@ptrFromInt(heap_base), heap_used, std.posix.MADV.RANDOM) catch {};
     image_end = heap_base + heap_used;
     frontier = std.mem.alignForward(usize, image_end, block_bytes);
@@ -413,7 +414,7 @@ fn outOfMemory() err.Error {
         return err.outOfMemory();
     }
     std.debug.print("fbb: out of memory: the heap's {d} MB are used (FBB_HEAP_MB sets its size)\n", .{heap_len >> 20});
-    std.posix.exit(1);
+    sys.exit(1);
 }
 
 /// The arena's one hole is spent: its reserve joins the hole once, for

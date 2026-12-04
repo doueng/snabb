@@ -37,8 +37,8 @@ const Parser = struct {
     // Array elements in progress, nested arrays stacked on top.
     stack: [*]Value = undefined,
     // Keyword keys by text, direct-mapped: JSON objects repeat their keys.
-    kw_text: [64][]const u8 = [_][]const u8{""} ** 64,
-    kw_val: [64]Value = [_]Value{.nil} ** 64,
+    kw_text: [64][]const u8 = @splat(""),
+    kw_val: [64]Value = @splat(.nil),
     len: usize = 0,
     cap: usize = 0,
 

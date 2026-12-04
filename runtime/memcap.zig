@@ -15,6 +15,7 @@
 //! overflow. Estimate: one getrlimit and two or three small file reads at
 //! start, about 20 us.
 const std = @import("std");
+const sys = @import("sys.zig");
 const limits = @import("limits.zig");
 
 pub const Sizes = struct {
@@ -155,7 +156,7 @@ fn memCap() ?usize {
         if (std.mem.startsWith(u8, l, "0::")) break l[3..];
     } else return null;
     var low: ?usize = null;
-    var dir = std.mem.trimRight(u8, rel, "/");
+    var dir = std.mem.trimEnd(u8, rel, "/");
     var steps: u32 = 0;
     while (steps < limits.cgroup_depth_max) : (steps += 1) {
         var pbuf: [1024]u8 = undefined;
@@ -174,9 +175,9 @@ fn memCap() ?usize {
 }
 
 fn readSmall(path: []const u8, buf: []u8) ?[]const u8 {
-    const f = std.fs.openFileAbsolute(path, .{}) catch return null;
-    defer f.close();
-    const n = f.readAll(buf) catch return null;
+    const f = std.Io.Dir.openFileAbsolute(sys.io(), path, .{}) catch return null;
+    defer f.close(sys.io());
+    const n = f.readPositionalAll(sys.io(), buf, 0) catch return null;
     return buf[0..n];
 }
 

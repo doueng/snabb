@@ -7,6 +7,7 @@
 //! an I/O path, not a hot one, and every allocation is freed by the call
 //! that made it except the client's CA bundle and connection pool.
 const std = @import("std");
+const sys = @import("sys.zig");
 const value = @import("value.zig");
 const err = @import("err.zig");
 const coll = @import("coll.zig");
@@ -33,11 +34,14 @@ fn strArg(v: Value, what: []const u8) E![]const u8 {
 
 fn theClient() *std.http.Client {
     if (client == null) {
-        client = .{ .allocator = gpa };
-        // SSL_CERT_FILE names the bundle where the system's is elsewhere.
-        if (std.posix.getenv("SSL_CERT_FILE")) |p| {
-            client.?.ca_bundle.addCertsFromFilePathAbsolute(gpa, p) catch {};
-            if (client.?.ca_bundle.map.count() > 0) client.?.next_https_rescan_certs = false;
+        const io = sys.threadedIo();
+        client = .{ .allocator = gpa, .io = io };
+        // SSL_CERT_FILE names the bundle where the system's is elsewhere;
+        // a client with `now` set does not rescan the system's.
+        if (sys.getenv("SSL_CERT_FILE")) |p| {
+            const now = std.Io.Clock.real.now(io);
+            client.?.ca_bundle.addCertsFromFilePathAbsolute(gpa, io, now, p) catch {};
+            if (client.?.ca_bundle.map.count() > 0) client.?.now = now;
         }
     }
     return &client.?;
@@ -68,17 +72,17 @@ fn netError(e: anyerror, host: []const u8) E {
 fn offThread(comptime f: anytype, job: anytype) E!void {
     const fiber = @import("lib_fiber.zig");
     _ = theClient();
-    const fds = posix.pipe2(.{ .CLOEXEC = true }) catch return err.throwf(.IOException, "pipe failed", .{});
-    defer posix.close(fds[0]);
+    const fds = sys.pipe2(.{ .CLOEXEC = true }) catch return err.throwf(.IOException, "pipe failed", .{});
+    defer sys.close(fds[0]);
     const Run = struct {
         fn run(j: @TypeOf(job), w: posix.fd_t) void {
             f(j);
-            _ = posix.write(w, "x") catch {};
-            posix.close(w);
+            _ = sys.write(w, "x") catch {};
+            sys.close(w);
         }
     };
     const t = std.Thread.spawn(.{}, Run.run, .{ job, fds[1] }) catch {
-        posix.close(fds[1]);
+        sys.close(fds[1]);
         return err.throwf(.OutOfMemoryError, "unable to create native thread", .{});
     };
     // Parked until the thread is done; the exchange cannot be abandoned
@@ -193,7 +197,7 @@ fn exchangeOr(j: *Exchange) !void {
         if (j.head.items.len == limits.http_headers_max) break;
         try j.head.append(a, .{ .name = try a.dupe(u8, h.name), .value = try a.dupe(u8, h.value) });
     }
-    j.status = @intFromEnum(response.head.status);
+    j.status = @backingInt(response.head.status);
     j.version = response.head.version;
     var transfer: [64]u8 = undefined;
     const rd = bodyReader(&response, &transfer);
@@ -247,8 +251,9 @@ fn httpSend(args: []Value) E!Value {
     const a = j.arena.allocator();
     const url = a.dupe(u8, try strArg(args[1], "url")) catch return oom();
     j.uri = std.Uri.parse(url) catch return err.throwf(.IllegalArgumentException, "invalid URI: {s}", .{url});
-    var host_buf: [std.Uri.host_name_max]u8 = undefined;
-    j.host = a.dupe(u8, j.uri.getHost(&host_buf) catch "") catch return oom();
+    var host_buf: [std.Io.net.HostName.max_len]u8 = undefined;
+    const host_name: []const u8 = if (std.Io.net.HostName.fromUri(j.uri, &host_buf)) |h| h.bytes else |_| "";
+    j.host = a.dupe(u8, host_name) catch return oom();
 
     var hdrs: [limits.http_headers_max]std.http.Header = undefined;
     var nh: usize = 0;
@@ -293,10 +298,10 @@ fn httpSend(args: []Value) E!Value {
     return coll.vectorFrom(&.{ try num.makeLong(j.status), try str.fromBytes(version), hv, try lib_str.byteArray(j.resp) });
 }
 
-/// A connection to uri's host: IPv4 first, as Java prefers, since a host's
-/// IPv6 address may be unreachable and a blocking connect to it hangs. TLS
-/// verifies the certificate against the host name, not the address. On the
-/// exchange's thread, so its errors are plain.
+/// A connection to uri's host. std connects to each of the host's
+/// addresses at once and keeps the first to answer, so an unreachable IPv6
+/// address no longer hangs it. TLS verifies the certificate against the
+/// host name. On the exchange's thread, so its errors are plain.
 fn connect(c: *std.http.Client, uri: std.Uri, host: []const u8) !*std.http.Client.Connection {
     const protocol = std.http.Client.Protocol.fromUri(uri) orelse return error.UnsupportedUriScheme;
     const port: u16 = uri.port orelse switch (protocol) {
@@ -304,30 +309,8 @@ fn connect(c: *std.http.Client, uri: std.Uri, host: []const u8) !*std.http.Clien
         .tls => 443,
     };
     if (host.len == 0) return error.UriMissingHost;
-    if (protocol == .tls and @atomicLoad(bool, &c.next_https_rescan_certs, .acquire)) {
-        c.ca_bundle_mutex.lock();
-        defer c.ca_bundle_mutex.unlock();
-        if (c.next_https_rescan_certs) {
-            c.ca_bundle.rescan(gpa) catch return error.CertificateBundleLoadFailure;
-            @atomicStore(bool, &c.next_https_rescan_certs, false, .release);
-        }
-    }
-    const list = try std.net.getAddressList(gpa, host, port);
-    defer list.deinit();
-    var pick: ?std.net.Address = null;
-    for (list.addrs) |a| if (a.any.family == std.posix.AF.INET) {
-        pick = a;
-        break;
-    };
-    if (pick == null and list.addrs.len > 0) pick = list.addrs[0];
-    const addr = pick orelse return error.HostLacksNetworkAddresses;
-    var buf: [64]u8 = undefined;
-    var w = std.Io.Writer.fixed(&buf);
-    addr.format(&w) catch return error.HostLacksNetworkAddresses;
-    var ip = w.buffered();
-    if (std.mem.lastIndexOfScalar(u8, ip, ':')) |i| ip = ip[0..i];
-    if (ip.len > 1 and ip[0] == '[') ip = ip[1 .. ip.len - 1];
-    return c.connectTcpOptions(.{ .host = ip, .port = port, .protocol = protocol, .proxied_host = host, .proxied_port = port });
+    const name = std.Io.net.HostName.init(host) catch return error.UnknownHostName;
+    return c.connectTcpOptions(.{ .host = name, .port = port, .protocol = protocol });
 }
 
 /// (net-resolve* host) -> the host's addresses as strings, IPv4 first, or
@@ -335,7 +318,7 @@ fn connect(c: *std.http.Client, uri: std.Uri, host: []const u8) !*std.http.Clien
 fn resolve(args: []Value) E!Value {
     try arity(args, 1, "net-resolve*");
     const host = try strArg(args[0], "host");
-    const list = std.net.getAddressList(gpa, host, 0) catch
+    const list = getAddressList(gpa, host, 0) catch
         return err.throwf(.UnknownHostException, "{s}: Name or service not known", .{host});
     defer list.deinit();
     var out = coll.empty_vector;
@@ -367,6 +350,103 @@ fn hostname(args: []Value) E!Value {
 // a socket is its descriptor, a long.
 
 const posix = std.posix;
+const IpAddress = std.Io.net.IpAddress;
+
+/// A socket address as the socket calls take it (Address before Zig
+/// 0.16 moved networking into std.Io).
+const Address = extern union {
+    any: posix.sockaddr,
+    in: posix.sockaddr.in,
+    in6: posix.sockaddr.in6,
+    un: posix.sockaddr.un,
+
+    fn initUnix(path: []const u8) error{NameTooLong}!Address {
+        var a: Address = .{ .un = .{ .family = posix.AF.UNIX, .path = @splat(0) } };
+        if (path.len >= a.un.path.len) return error.NameTooLong;
+        @memcpy(a.un.path[0..path.len], path);
+        return a;
+    }
+
+    fn fromIp(ip: IpAddress) Address {
+        return switch (ip) {
+            .ip4 => |v| .{ .in = .{ .port = std.mem.nativeToBig(u16, v.port), .addr = @bitCast(v.bytes) } },
+            .ip6 => |v| .{ .in6 = .{ .port = std.mem.nativeToBig(u16, v.port), .flowinfo = v.flow, .addr = v.bytes, .scope_id = v.interface.index } },
+        };
+    }
+
+    fn toIp(a: *const Address) IpAddress {
+        return switch (a.any.family) {
+            posix.AF.INET6 => .{ .ip6 = .{ .port = std.mem.bigToNative(u16, a.in6.port), .bytes = a.in6.addr, .flow = a.in6.flowinfo, .interface = .{ .index = a.in6.scope_id } } },
+            else => .{ .ip4 = .{ .port = std.mem.bigToNative(u16, a.in.port), .bytes = @bitCast(a.in.addr) } },
+        };
+    }
+
+    fn parseIp(host: []const u8, port: u16) !Address {
+        return fromIp(try IpAddress.parse(host, port));
+    }
+
+    fn initPosix(p: *const posix.sockaddr) Address {
+        var a: Address = undefined;
+        switch (p.family) {
+            posix.AF.INET => a.in = @as(*const posix.sockaddr.in, @ptrCast(@alignCast(p))).*,
+            posix.AF.INET6 => a.in6 = @as(*const posix.sockaddr.in6, @ptrCast(@alignCast(p))).*,
+            else => a.un = @as(*const posix.sockaddr.un, @ptrCast(@alignCast(p))).*,
+        }
+        return a;
+    }
+
+    fn getPort(a: *const Address) u16 {
+        return switch (a.any.family) {
+            posix.AF.INET, posix.AF.INET6 => a.toIp().getPort(),
+            else => 0,
+        };
+    }
+
+    fn getOsSockLen(a: *const Address) posix.socklen_t {
+        return switch (a.any.family) {
+            posix.AF.INET => @sizeOf(posix.sockaddr.in),
+            posix.AF.INET6 => @sizeOf(posix.sockaddr.in6),
+            else => @sizeOf(posix.sockaddr.un),
+        };
+    }
+
+    /// The address and port, [IPv6]:port as Java prints them.
+    pub fn format(a: *const Address, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        try a.toIp().format(w);
+    }
+};
+
+const AddressList = struct {
+    addrs: []Address,
+
+    fn deinit(l: AddressList) void {
+        gpa.free(l.addrs);
+    }
+};
+
+/// The host's addresses with port, by std's resolver (/etc/hosts, then DNS).
+fn getAddressList(a: std.mem.Allocator, host: []const u8, port: u16) !AddressList {
+    var out: std.ArrayList(Address) = .empty;
+    errdefer out.deinit(a);
+    if (IpAddress.parse(host, port)) |ip| {
+        try out.append(a, .fromIp(ip));
+        return .{ .addrs = try out.toOwnedSlice(a) };
+    } else |_| {}
+    const io = sys.threadedIo();
+    const name = std.Io.net.HostName.init(host) catch return error.UnknownHostName;
+    var results: [32]std.Io.net.HostName.LookupResult = undefined;
+    var queue: std.Io.Queue(std.Io.net.HostName.LookupResult) = .init(&results);
+    try name.lookup(io, &queue, .{ .port = port });
+    while (queue.getOne(io)) |r| switch (r) {
+        .address => |ip| try out.append(a, .fromIp(ip)),
+        .canonical_name => {},
+    } else |e| switch (e) {
+        error.Closed => {},
+        error.Canceled => return e,
+    }
+    if (out.items.len == 0) return error.UnknownHostName;
+    return .{ .addrs = try out.toOwnedSlice(a) };
+}
 
 fn fdArg(v: Value) E!posix.fd_t {
     const n = try num.toLong(v);
@@ -405,10 +485,10 @@ fn sockConnect(args: []Value) E!Value {
     const port_l = try num.toLong(args[1]);
     if (port_l < 0 or port_l > 65535) return err.throwf(.IllegalArgumentException, "port out of range:{d}", .{port_l});
     const ms = try msArg(args[2]);
-    const list = std.net.getAddressList(gpa, host, @intCast(port_l)) catch
+    const list = getAddressList(gpa, host, @intCast(port_l)) catch
         return err.throwf(.UnknownHostException, "{s}", .{host});
     defer list.deinit();
-    var order: [64]std.net.Address = undefined;
+    var order: [64]Address = undefined;
     var n: usize = 0;
     for (list.addrs) |a| if (a.any.family == posix.AF.INET and n < order.len) {
         order[n] = a;
@@ -421,32 +501,32 @@ fn sockConnect(args: []Value) E!Value {
     if (n == 0) return err.throwf(.UnknownHostException, "{s}", .{host});
     var refused = false;
     for (order[0..n]) |a| {
-        const fd = posix.socket(a.any.family, posix.SOCK.STREAM | posix.SOCK.CLOEXEC | posix.SOCK.NONBLOCK, posix.IPPROTO.TCP) catch continue;
-        posix.connect(fd, &a.any, a.getOsSockLen()) catch |e| switch (e) {
+        const fd = sys.socket(a.any.family, posix.SOCK.STREAM | posix.SOCK.CLOEXEC | posix.SOCK.NONBLOCK, posix.IPPROTO.TCP) catch continue;
+        sys.connect(fd, &a.any, a.getOsSockLen()) catch |e| switch (e) {
             error.WouldBlock, error.ConnectionPending => {
                 if (!(try waitFd(fd, posix.POLL.OUT, ms))) {
-                    posix.close(fd);
+                    sys.close(fd);
                     return err.throwf(.SocketTimeoutException, "Connect timed out", .{});
                 }
-                posix.getsockoptError(fd) catch |e2| {
-                    posix.close(fd);
+                sys.getsockoptError(fd) catch |e2| {
+                    sys.close(fd);
                     if (e2 == error.ConnectionRefused) refused = true;
                     continue;
                 };
             },
             error.ConnectionRefused => {
-                posix.close(fd);
+                sys.close(fd);
                 refused = true;
                 continue;
             },
             else => {
-                posix.close(fd);
+                sys.close(fd);
                 continue;
             },
         };
         // Blocking from here: reads and writes wait, with timeouts by poll.
-        const fl = posix.fcntl(fd, posix.F.GETFL, 0) catch 0;
-        _ = posix.fcntl(fd, posix.F.SETFL, fl & ~@as(usize, 1 << @bitOffsetOf(posix.O, "NONBLOCK"))) catch {};
+        const fl = sys.fcntl(fd, posix.F.GETFL, 0) catch 0;
+        _ = sys.fcntl(fd, posix.F.SETFL, fl & ~@as(usize, 1 << @bitOffsetOf(posix.O, "NONBLOCK"))) catch {};
         return num.makeLong(fd);
     }
     if (refused) return err.throwf(.ConnectException, "Connection refused", .{});
@@ -480,7 +560,7 @@ fn sockWrite(args: []Value) E!Value {
     var tries: u32 = 0;
     while (off < bytes.len and tries < 1 << 20) : (tries += 1) {
         _ = try waitFd(fd, posix.POLL.OUT, -1);
-        off += posix.write(fd, bytes[off..]) catch |e| switch (e) {
+        off += sys.write(fd, bytes[off..]) catch |e| switch (e) {
             error.BrokenPipe => return err.throwf(.SocketException, "Broken pipe", .{}),
             error.ConnectionResetByPeer => return err.throwf(.SocketException, "Connection reset", .{}),
             else => return err.throwf(.SocketException, "{s}", .{@errorName(e)}),
@@ -500,11 +580,11 @@ fn sockClose(args: []Value) E!Value {
 fn sockConnectUnix(args: []Value) E!Value {
     try arity(args, 1, "sock-connect-unix*");
     const path = try strArg(args[0], "path");
-    const addr = std.net.Address.initUnix(path) catch return err.throwf(.SocketException, "Unix domain path too long", .{});
-    const fd = posix.socket(posix.AF.UNIX, posix.SOCK.STREAM | posix.SOCK.CLOEXEC, 0) catch
+    const addr = Address.initUnix(path) catch return err.throwf(.SocketException, "Unix domain path too long", .{});
+    const fd = sys.socket(posix.AF.UNIX, posix.SOCK.STREAM | posix.SOCK.CLOEXEC, 0) catch
         return err.throwf(.SocketException, "socket failed", .{});
-    errdefer posix.close(fd);
-    posix.connect(fd, &addr.any, addr.getOsSockLen()) catch |e| return err.throwf(.SocketException, "{s}", .{switch (e) {
+    errdefer sys.close(fd);
+    sys.connect(fd, &addr.any, addr.getOsSockLen()) catch |e| return err.throwf(.SocketException, "{s}", .{switch (e) {
         error.FileNotFound => "No such file or directory",
         error.ConnectionRefused => "Connection refused",
         error.AccessDenied, error.PermissionDenied => "Permission denied",
@@ -518,16 +598,16 @@ fn sockConnectUnix(args: []Value) E!Value {
 fn sockListenUnix(args: []Value) E!Value {
     try arity(args, 2, "sock-listen-unix*");
     const path = try strArg(args[0], "path");
-    const addr = std.net.Address.initUnix(path) catch return err.throwf(.SocketException, "Unix domain path too long", .{});
-    const fd = posix.socket(posix.AF.UNIX, posix.SOCK.STREAM | posix.SOCK.CLOEXEC, 0) catch
+    const addr = Address.initUnix(path) catch return err.throwf(.SocketException, "Unix domain path too long", .{});
+    const fd = sys.socket(posix.AF.UNIX, posix.SOCK.STREAM | posix.SOCK.CLOEXEC, 0) catch
         return err.throwf(.SocketException, "socket failed", .{});
-    errdefer posix.close(fd);
-    posix.bind(fd, &addr.any, addr.getOsSockLen()) catch |e| switch (e) {
+    errdefer sys.close(fd);
+    sys.bind(fd, &addr.any, addr.getOsSockLen()) catch |e| switch (e) {
         error.AddressInUse => return err.throwf(.BindException, "Address already in use", .{}),
         else => return err.throwf(.SocketException, "{s}", .{@errorName(e)}),
     };
     const backlog: u31 = @intCast(@max(1, @min(try num.toLong(args[1]), 4096)));
-    posix.listen(fd, backlog) catch return err.throwf(.SocketException, "listen failed", .{});
+    sys.listen(fd, backlog) catch return err.throwf(.SocketException, "listen failed", .{});
     return num.makeLong(fd);
 }
 
@@ -538,17 +618,17 @@ fn sockListen(args: []Value) E!Value {
     const host = try strArg(args[0], "host");
     const port_l = try num.toLong(args[1]);
     if (port_l < 0 or port_l > 65535) return err.throwf(.IllegalArgumentException, "Port value out of range: {d}", .{port_l});
-    const addr = std.net.Address.parseIp(host, @intCast(port_l)) catch return err.throwf(.SocketException, "Unresolved address", .{});
-    const fd = posix.socket(addr.any.family, posix.SOCK.STREAM | posix.SOCK.CLOEXEC, posix.IPPROTO.TCP) catch
+    const addr = Address.parseIp(host, @intCast(port_l)) catch return err.throwf(.SocketException, "Unresolved address", .{});
+    const fd = sys.socket(addr.any.family, posix.SOCK.STREAM | posix.SOCK.CLOEXEC, posix.IPPROTO.TCP) catch
         return err.throwf(.SocketException, "socket failed", .{});
-    errdefer posix.close(fd);
+    errdefer sys.close(fd);
     posix.setsockopt(fd, posix.SOL.SOCKET, posix.SO.REUSEADDR, &std.mem.toBytes(@as(c_int, 1))) catch {};
-    posix.bind(fd, &addr.any, addr.getOsSockLen()) catch |e| switch (e) {
+    sys.bind(fd, &addr.any, addr.getOsSockLen()) catch |e| switch (e) {
         error.AddressInUse => return err.throwf(.BindException, "Address already in use", .{}),
         else => return err.throwf(.SocketException, "{s}", .{@errorName(e)}),
     };
     const backlog: u31 = @intCast(@max(1, @min(try num.toLong(args[2]), 4096)));
-    posix.listen(fd, backlog) catch return err.throwf(.SocketException, "listen failed", .{});
+    sys.listen(fd, backlog) catch return err.throwf(.SocketException, "listen failed", .{});
     return num.makeLong(fd);
 }
 
@@ -560,11 +640,11 @@ fn sockPort(args: []Value) E!Value {
     var len: posix.socklen_t = @sizeOf(posix.sockaddr.storage);
     const p: *posix.sockaddr = @ptrCast(&sa);
     if (args[1].truthy()) {
-        posix.getsockname(fd, p, &len) catch return num.makeLong(-1);
+        sys.getsockname(fd, p, &len) catch return num.makeLong(-1);
     } else {
         posix.getpeername(fd, p, &len) catch return num.makeLong(-1);
     }
-    const a = std.net.Address.initPosix(@alignCast(p));
+    const a = Address.initPosix(@alignCast(p));
     return num.makeLong(a.getPort());
 }
 
@@ -578,21 +658,21 @@ fn sockAccept(args: []Value) E!Value {
     // The listening socket does not block: two fibers can wait on it (a
     // watch and an accept loop) and wake for one connection, and the one
     // that comes second must wait again, not block every fiber in accept.
-    if (posix.fcntl(fd, posix.F.GETFL, 0)) |fl| {
-        _ = posix.fcntl(fd, posix.F.SETFL, fl | @as(usize, 1 << @bitOffsetOf(posix.O, "NONBLOCK"))) catch {};
+    if (sys.fcntl(fd, posix.F.GETFL, 0)) |fl| {
+        _ = sys.fcntl(fd, posix.F.SETFL, fl | @as(usize, 1 << @bitOffsetOf(posix.O, "NONBLOCK"))) catch {};
     } else |_| {}
-    const deadline: i64 = if (ms < 0) -1 else std.time.milliTimestamp() + ms;
+    const deadline: i64 = if (ms < 0) -1 else sys.milliTimestamp() + ms;
     while (true) {
-        const left: i32 = if (deadline < 0) -1 else @intCast(@max(1, deadline - std.time.milliTimestamp()));
+        const left: i32 = if (deadline < 0) -1 else @intCast(@max(1, deadline - sys.milliTimestamp()));
         if (!(try waitFd(fd, posix.POLL.IN, left))) return .nil;
         // Raw accept4: std's posix.accept treats EBADF and EINVAL as
         // unreachable, and they are what a ServerSocket closed while waiting
         // gives, which Java reports as a SocketException.
         const rc = linux.accept4(fd, null, null, posix.SOCK.CLOEXEC);
-        switch (linux.E.init(rc)) {
+        switch (linux.errno(rc)) {
             .SUCCESS => return num.makeLong(@as(i64, @intCast(rc))),
             .AGAIN, .INTR, .CONNABORTED, .PROTO => {
-                if (deadline >= 0 and std.time.milliTimestamp() >= deadline) return .nil;
+                if (deadline >= 0 and sys.milliTimestamp() >= deadline) return .nil;
             },
             .BADF, .INVAL, .NOTSOCK => return err.throwf(.SocketException, "Socket closed", .{}),
             else => |e| return err.throwf(.SocketException, "accept failed: {s}", .{@tagName(e)}),
@@ -627,7 +707,7 @@ fn tlsHandshake(args: []Value) E!Value {
                 j.fail = e;
                 return;
             };
-            c.connection_pool.release(conn);
+            c.connection_pool.release(conn, c.io);
         }
     };
     var j: Job = .{};

@@ -42,6 +42,7 @@
 //! FBB_NS_IMAGE_DEBUG=1 says on stderr what a run mapped or why not, and
 //! what a builder excluded and why.
 const std = @import("std");
+const sys = @import("sys.zig");
 const builtin = @import("builtin");
 const posix = std.posix;
 const linux = std.os.linux;
@@ -104,7 +105,7 @@ pub const Stamp = extern struct {
 };
 
 fn stampAt(path: []const u8, follow: bool) linksection(".text.nsimage") Stamp {
-    const st = posix.fstatat(posix.AT.FDCWD, path, if (follow) 0 else posix.AT.SYMLINK_NOFOLLOW) catch return .{};
+    const st = sys.fstatat(posix.AT.FDCWD, path, if (follow) 0 else posix.AT.SYMLINK_NOFOLLOW) catch return .{};
     const mt = st.mtime();
     return .{ .present = 1, .size = @bitCast(@as(i64, st.size)), .mtime_sec = mt.sec, .mtime_nsec = mt.nsec, .ino = @intCast(st.ino), .dev = @intCast(st.dev), .mode = st.mode };
 }
@@ -180,7 +181,7 @@ pub inline fn inputEnv(name: []const u8) void {
 
 fn inputEnvSlow(name: []const u8) linksection(".text.nsimage") void {
     if (volatile_inputs.contains(name)) return effectNamed(name);
-    const v = posix.getenv(name);
+    const v = sys.getenv(name);
     record(.env, 0, name, v orelse "", .{ .present = @intFromBool(v != null) });
 }
 
@@ -210,9 +211,9 @@ fn inputHolds(in: Input) linksection(".text.nsimage") bool {
     const val = poolGet(in.val_off, in.val_len);
     return switch (in.kind) {
         .file, .file_nofollow => std.meta.eql(stampAt(name, in.kind == .file), in.stamp),
-        .env => if (posix.getenv(name)) |v| in.stamp.present == 1 and std.mem.eql(u8, v, val) else in.stamp.present == 0,
+        .env => if (sys.getenv(name)) |v| in.stamp.present == 1 and std.mem.eql(u8, v, val) else in.stamp.present == 0,
         .cwd => std.mem.eql(u8, @import("lib_fs.zig").userDir() orelse "", val),
-        .tty => posix.isatty(@intCast(in.arg)) == (in.stamp.present == 1),
+        .tty => sys.isatty(@intCast(in.arg)) == (in.stamp.present == 1),
     };
 }
 
@@ -400,7 +401,7 @@ pub fn init(argv: []const [:0]const u8) linksection(".text.nsimage") void {
     const cwd = @import("lib_fs.zig").userDir() orelse return;
     if (config) |c| {
         config_abs = if (c.len > 0 and c[0] == '/') c else std.fmt.bufPrint(&config_buf, "{s}/{s}", .{ cwd, c }) catch return;
-    } else if (std.fs.cwd().access("bb.edn", .{})) |_| {
+    } else if (std.Io.Dir.cwd().access(sys.io(), "bb.edn", .{})) |_| {
         config_abs = std.fmt.bufPrint(&config_buf, "{s}/bb.edn", .{cwd}) catch return;
     } else |_| {}
     if (config_abs == null and cp_arg == null) return;
@@ -412,11 +413,14 @@ pub fn init(argv: []const [:0]const u8) linksection(".text.nsimage") void {
     h.update(std.mem.asBytes(&check));
     hashBytes(&h, config_abs orelse "");
     if (config_abs) |c| {
-        const f = std.fs.openFileAbsolute(c, .{}) catch return;
-        defer f.close();
+        const f = std.Io.Dir.openFileAbsolute(sys.io(), c, .{}) catch return;
+        defer f.close(sys.io());
         var chunk: [16 << 10]u8 = undefined;
         while (true) {
-            const n = f.read(&chunk) catch return;
+            const n = f.readStreaming(sys.io(), &.{&chunk}) catch |e| switch (e) {
+                error.EndOfStream => 0,
+                else => return,
+            };
             if (n == 0) break;
             h.update(chunk[0..n]);
         }
@@ -478,11 +482,11 @@ pub inline fn load() void {
 }
 
 fn loadSlow() linksection(".text.nsimage") void {
-    const f = std.fs.openFileAbsolute(img_path, .{}) catch return debug("none at {s}", .{img_path});
-    defer f.close();
+    const f = std.Io.Dir.openFileAbsolute(sys.io(), img_path, .{}) catch return debug("none at {s}", .{img_path});
+    defer f.close(sys.io());
     var h: Header = undefined;
-    if ((f.preadAll(std.mem.asBytes(&h), 0) catch return) != @sizeOf(Header)) return;
-    const size = f.getEndPos() catch return;
+    if ((f.readPositionalAll(sys.io(), std.mem.asBytes(&h), 0) catch return) != @sizeOf(Header)) return;
+    const size = f.length(sys.io()) catch return;
     if (!std.mem.eql(u8, &h.magic, &magic) or h.check != image.checkValue() or h.page != std.heap.pageSize() or h.key != key or !std.meta.eql(h.exe, exe_stamp)) return;
     if (h.globals_len != image.globalsLen() or h.total_len != size or h.inputs_n > max_inputs or h.pool_len > pool.len or h.names_len > image_names.buf.len or h.volatile_len > volatile_inputs.buf.len or h.excl_len > excluded.buf.len or h.runs_n > max_runs) return;
     var off: u64 = @sizeOf(Header);
@@ -518,9 +522,9 @@ fn loadSlow() linksection(".text.nsimage") void {
     }
     // From here the core image is overwritten: a failure cannot go back.
     for (runs[0..runs_n]) |r| {
-        const p = posix.mmap(@ptrFromInt(r.addr), r.len, posix.PROT.READ | posix.PROT.WRITE, .{ .TYPE = .PRIVATE, .FIXED = true }, f.handle, r.off) catch {
+        const p = posix.mmap(@ptrFromInt(r.addr), r.len, .{ .READ = true, .WRITE = true }, .{ .TYPE = .PRIVATE, .FIXED = true }, f.handle, r.off) catch {
             std.debug.print("fastbb: cannot map the namespace image {s}; remove it or set FBB_NO_NS_IMAGE=1\n", .{img_path});
-            posix.exit(70);
+            sys.exit(70);
         };
         posix.madvise(p.ptr, r.len, posix.MADV.RANDOM) catch {};
     }
@@ -532,21 +536,21 @@ fn loadSlow() linksection(".text.nsimage") void {
     _ = linux.utimensat(f.handle, null, null, 0);
 }
 
-fn readAt(f: std.fs.File, buf: []u8, off: *u64) linksection(".text.nsimage") bool {
-    const n = f.preadAll(buf, off.*) catch return false;
+fn readAt(f: std.Io.File, buf: []u8, off: *u64) linksection(".text.nsimage") bool {
+    const n = f.readPositionalAll(sys.io(), buf, off.*) catch return false;
     off.* += buf.len;
     return n == buf.len;
 }
 
 /// Spans of pages in [lo, hi) written since start, or never mapped from a
 /// file: what the image must hold.
-fn collectRuns(pm: std.fs.File, lo: usize, hi: usize, page: usize) linksection(".text.nsimage") bool {
+fn collectRuns(pm: std.Io.File, lo: usize, hi: usize, page: usize) linksection(".text.nsimage") bool {
     var entries: [512]u64 = undefined;
     var p = std.mem.alignBackward(usize, lo, page);
     const end = std.mem.alignForward(usize, hi, page);
     while (p < end) {
         const n: usize = @min(entries.len, (end - p) / page);
-        const got = pm.preadAll(std.mem.sliceAsBytes(entries[0..n]), (p / page) * 8) catch return false;
+        const got = pm.readPositionalAll(sys.io(), std.mem.sliceAsBytes(entries[0..n]), (p / page) * 8) catch return false;
         if (got != n * 8) return false;
         for (entries[0..n], 0..) |e, i| {
             const present = e >> 63 & 1 == 1;
@@ -571,8 +575,8 @@ fn save() linksection(".text.nsimage") !void {
     regex.releaseForImage();
     if (regex.compiled_count != 0 or eval.bindings_len != 0 or eval.stack_top != 0) return error.NotQuiet;
     const page = std.heap.pageSize();
-    const pm = try std.fs.openFileAbsolute("/proc/self/pagemap", .{});
-    defer pm.close();
+    const pm = try std.Io.Dir.openFileAbsolute(sys.io(), "/proc/self/pagemap", .{});
+    defer pm.close(sys.io());
     runs_n = 0;
     if (!collectRuns(pm, heap.heap_base, heap.frontier, page)) return error.TooManyRuns;
     if (!collectRuns(pm, heap.code_base, heap.code_top, page)) return error.TooManyRuns;
@@ -587,10 +591,10 @@ fn save() linksection(".text.nsimage") !void {
     const h = Header{ .magic = magic, .check = image.checkValue(), .page = page, .key = key, .exe = exe_stamp, .globals_len = g, .inputs_n = inputs_n, .pool_len = pool_len, .names_len = loaded_names.len, .volatile_len = volatile_inputs.len, .excl_len = excluded.len, .runs_n = runs_n, .heap_end = heap.frontier, .code_end = heap.code_top, .data_off = data_off, .total_len = off };
     var tmp_buf: [posix.PATH_MAX]u8 = undefined;
     const tmp = try std.fmt.bufPrint(&tmp_buf, "{s}.{d}.tmp", .{ img_path, linux.getpid() });
-    const f = try std.fs.createFileAbsolute(tmp, .{});
-    errdefer std.fs.deleteFileAbsolute(tmp) catch {};
+    const f = try std.Io.Dir.createFileAbsolute(sys.io(), tmp, .{});
+    errdefer std.Io.Dir.deleteFileAbsolute(sys.io(), tmp) catch {};
     {
-        defer f.close();
+        defer f.close(sys.io());
         var w: u64 = 0;
         try writeAt(f, std.mem.asBytes(&h), &w);
         try image.writeGlobals(f, &w);
@@ -602,40 +606,40 @@ fn save() linksection(".text.nsimage") !void {
         try writeAt(f, std.mem.sliceAsBytes(runs[0..runs_n]), &w);
         for (runs[0..runs_n]) |r| {
             const p: [*]const u8 = @ptrFromInt(r.addr);
-            try f.pwriteAll(p[0..r.len], r.off);
+            try f.writePositionalAll(sys.io(), p[0..r.len], r.off);
         }
         // The last run may end short of a page in the file: give it its size.
-        try f.setEndPos(off);
+        try f.setLength(sys.io(), off);
         // On disk before it is named: a crash cannot leave a short image, and
         // its pages are clean, not dirty page cache, for the first runs.
-        try f.sync();
+        try f.sync(sys.io());
     }
-    try std.fs.renameAbsolute(tmp, img_path);
+    try std.Io.Dir.renameAbsolute(tmp, img_path, sys.io());
     evict();
 }
 
-fn writeAt(f: std.fs.File, b: []const u8, off: *u64) linksection(".text.nsimage") !void {
-    try f.pwriteAll(b, off.*);
+fn writeAt(f: std.Io.File, b: []const u8, off: *u64) linksection(".text.nsimage") !void {
+    try f.writePositionalAll(sys.io(), b, off.*);
     off.* += b.len;
 }
 
 /// Keep the newest keep_images images; drop builders' leftovers.
 fn evict() linksection(".text.nsimage") void {
-    var d = std.fs.openDirAbsolute(dir, .{ .iterate = true }) catch return;
-    defer d.close();
+    var d = std.Io.Dir.openDirAbsolute(sys.io(), dir, .{ .iterate = true }) catch return;
+    defer d.close(sys.io());
     const Entry = struct { name: [64]u8, len: usize, mtime: i128 };
     var found: [64]Entry = undefined;
     var n: usize = 0;
     var it = d.iterate();
-    while (it.next() catch null) |e| {
+    while (it.next(sys.io()) catch null) |e| {
         if (!std.mem.startsWith(u8, e.name, "ns-") or e.name.len > 64) continue;
-        const st = d.statFile(e.name) catch continue;
+        const st = d.statFile(sys.io(), e.name, .{}) catch continue;
         if (std.mem.endsWith(u8, e.name, ".tmp")) {
-            if (std.time.nanoTimestamp() - st.mtime > 3600 * std.time.ns_per_s) d.deleteFile(e.name) catch {};
+            if (sys.nanoTimestamp() - st.mtime.toNanoseconds() > 3600 * std.time.ns_per_s) d.deleteFile(sys.io(), e.name) catch {};
             continue;
         }
         if (!std.mem.endsWith(u8, e.name, ".img") or n == found.len) continue;
-        found[n] = .{ .name = undefined, .len = e.name.len, .mtime = st.mtime };
+        found[n] = .{ .name = undefined, .len = e.name.len, .mtime = st.mtime.toNanoseconds() };
         @memcpy(found[n].name[0..e.name.len], e.name);
         n += 1;
     }
@@ -646,9 +650,9 @@ fn evict() linksection(".text.nsimage") void {
         }
     }.newer);
     for (found[keep_images..n]) |e| {
-        d.deleteFile(e.name[0..e.len]) catch {};
+        d.deleteFile(sys.io(), e.name[0..e.len]) catch {};
         var lock: [80]u8 = undefined;
-        d.deleteFile(std.fmt.bufPrint(&lock, "{s}.lock", .{e.name[0..e.len]}) catch continue) catch {};
+        d.deleteFile(sys.io(), std.fmt.bufPrint(&lock, "{s}.lock", .{e.name[0..e.len]}) catch continue) catch {};
     }
 }
 
@@ -656,11 +660,11 @@ fn evict() linksection(".text.nsimage") void {
 
 /// The builder, after config!: load FBB_NS_BUILD's namespaces in order.
 pub fn build(require: *const fn ([]const u8) void) linksection(".text.nsimage") void {
-    std.fs.cwd().makePath(dir) catch {};
+    std.Io.Dir.cwd().createDirPath(sys.io(), dir) catch {};
     var lock_buf: [posix.PATH_MAX]u8 = undefined;
     const lock_path = std.fmt.bufPrint(&lock_buf, "{s}.lock", .{img_path}) catch return;
-    const lock = std.fs.createFileAbsolute(lock_path, .{ .truncate = false }) catch return;
-    posix.flock(lock.handle, posix.LOCK.EX | posix.LOCK.NB) catch return;
+    const lock = std.Io.Dir.createFileAbsolute(sys.io(), lock_path, .{ .truncate = false }) catch return;
+    sys.flock(lock.handle, posix.LOCK.EX | posix.LOCK.NB) catch return;
     excluded.addAll(std.mem.span(std.c.getenv("FBB_NS_EXCLUDE") orelse ""));
     volatile_inputs.addAll(std.mem.span(std.c.getenv("FBB_NS_VOLATILE") orelse ""));
     tracking = true;
@@ -682,13 +686,13 @@ pub fn build(require: *const fn ([]const u8) void) linksection(".text.nsimage") 
 
 /// Run the builder again, the tainted namespaces excluded: this one's heap
 /// already holds what they did.
-fn again(lock: std.fs.File) linksection(".text.nsimage") void {
+fn again(lock: std.Io.File) linksection(".text.nsimage") void {
     const round = std.fmt.parseInt(u32, std.mem.span(std.c.getenv("FBB_NS_ROUND") orelse "0"), 10) catch 0;
     if (round >= max_rounds) return;
     excluded.addAll(tainted.slice());
     var round_buf: [16]u8 = undefined;
     const round_s = std.fmt.bufPrint(&round_buf, "{d}", .{round + 1}) catch return;
-    lock.close();
+    lock.close(sys.io());
     exec("/proc/self/exe", @import("main.zig").commandLine(), &.{ .{ "FBB_NS_EXCLUDE", excluded.slice() }, .{ "FBB_NS_VOLATILE", volatile_inputs.slice() }, .{ "FBB_NS_ROUND", round_s } });
 }
 
@@ -725,12 +729,12 @@ fn requestSlow() linksection(".text.nsimage") void {
     var cp_z: [16 << 10]u8 = undefined;
     if (config_abs) |c| {
         argv_buf[n] = "--config";
-        argv_buf[n + 1] = std.fmt.bufPrintZ(&cfg_z, "{s}", .{c}) catch return;
+        argv_buf[n + 1] = std.fmt.bufPrintSentinel(&cfg_z, "{s}", .{c}, 0) catch return;
         n += 2;
     }
     if (cp_arg) |c| {
         argv_buf[n] = "-cp";
-        argv_buf[n + 1] = std.fmt.bufPrintZ(&cp_z, "{s}", .{c}) catch return;
+        argv_buf[n + 1] = std.fmt.bufPrintSentinel(&cp_z, "{s}", .{c}, 0) catch return;
         n += 2;
     }
     spawn(argv_buf[0..n], &.{ .{ "FBB_NS_BUILD", all.slice() }, .{ "FBB_NS_EXCLUDE", if (mapped) excluded.slice() else "" }, .{ "FBB_NS_VOLATILE", volatile_inputs.slice() }, .{ "FBB_NS_ROUND", "0" } });
@@ -746,7 +750,7 @@ var argvp_buf: [64:null]?[*:0]const u8 = undefined;
 fn buildEnv(sets: []const Env) linksection(".text.nsimage") ?[*:null]const ?[*:0]const u8 {
     var used: usize = 0;
     var n: usize = 0;
-    outer: for (std.os.environ) |entry| {
+    outer: for (sys.environ()) |entry| {
         const e = std.mem.span(entry);
         for (sets) |s| if (e.len > s[0].len and e[s[0].len] == '=' and std.mem.startsWith(u8, e, s[0])) continue :outer;
         if (n + sets.len >= envp_buf.len) return null;
@@ -754,7 +758,7 @@ fn buildEnv(sets: []const Env) linksection(".text.nsimage") ?[*:null]const ?[*:0
         n += 1;
     }
     for (sets) |s| {
-        const z = std.fmt.bufPrintZ(env_store[used..], "{s}={s}", .{ s[0], s[1] }) catch return null;
+        const z = std.fmt.bufPrintSentinel(env_store[used..], "{s}={s}", .{ s[0], s[1] }, 0) catch return null;
         envp_buf[n] = z.ptr;
         n += 1;
         used += z.len + 1;
@@ -803,6 +807,6 @@ fn spawn(argv: []const [:0]const u8, sets: []const Env) linksection(".text.nsima
         _ = linux.execve("/proc/self/exe", av, envp);
         linux.exit(127);
     }
-    var status: u32 = 0;
+    var status: i32 = 0;
     _ = linux.waitpid(@intCast(pid), &status, 0);
 }

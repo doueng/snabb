@@ -255,7 +255,7 @@ pub var stack_slots: u32 = limits.value_stack_slots;
 pub var stack_top: u32 = 0;
 pub var depth: u32 = 0;
 /// Active FnProto at each Clojure call depth, for zero-cost stack traces.
-pub var call_frames: [limits.call_depth_max + 4]?*FnProto = [_]?*FnProto{null} ** (limits.call_depth_max + 4);
+pub var call_frames: [limits.call_depth_max + 4]?*FnProto = @splat(null);
 /// The lowest native stack address a call may start at: the running
 /// stack's low end plus limits.stack_guard_bytes. A deeper call is a
 /// StackOverflowError, so a stack sized down under a memory cap (memcap.zig)
@@ -326,7 +326,7 @@ pub fn dropBindings() void {
 pub fn init() !void {
     // Outside the heap, so the core image does not carry it.
     const len = @as(usize, limits.value_stack_slots) * 8;
-    const p = try std.posix.mmap(null, len, std.posix.PROT.READ | std.posix.PROT.WRITE, .{ .TYPE = .PRIVATE, .ANONYMOUS = true, .NORESERVE = true }, -1, 0);
+    const p = try std.posix.mmap(null, len, .{ .READ = true, .WRITE = true }, .{ .TYPE = .PRIVATE, .ANONYMOUS = true, .NORESERVE = true }, -1, 0);
     heap.noHugePages(p.ptr, len);
     stack = @ptrCast(@alignCast(p.ptr));
 }
@@ -669,7 +669,7 @@ inline fn leafOf(comptime k: Leaf, n: *const Node, fr: [*]Value) Value {
     };
 }
 
-const nops = @typeInfo(PrimOp).@"enum".fields.len;
+const nops = @typeInfo(PrimOp).@"enum".field_names.len;
 
 const fast1_table = blk: {
     @setEvalBranchQuota(100000);
@@ -677,7 +677,7 @@ const fast1_table = blk: {
     for (0..nops) |o| for ([_]Leaf{ .local, .constant }, 0..) |ka, i| {
         t[o][i] = struct {
             fn f(a: *const Node, fr: [*]Value) ?Value {
-                return prim1Fast(@enumFromInt(o), leafOf(ka, a, fr));
+                return prim1Fast(@fromBackingInt(@intCast(o)), leafOf(ka, a, fr));
             }
         }.f;
     };
@@ -690,7 +690,7 @@ const fast2_table = blk: {
     for (0..nops) |o| for ([_]Leaf{ .local, .constant }, 0..) |ka, i| for ([_]Leaf{ .local, .constant }, 0..) |kb, j| {
         t[o][i][j] = struct {
             fn f(a: *const Node, b: *const Node, fr: [*]Value) ?Value {
-                return prim2Fast(@enumFromInt(o), leafOf(ka, a, fr), leafOf(kb, b, fr));
+                return prim2Fast(@fromBackingInt(@intCast(o)), leafOf(ka, a, fr), leafOf(kb, b, fr));
             }
         }.f;
     };
@@ -701,13 +701,13 @@ const fast2_table = blk: {
 /// operand is not a leaf.
 pub fn fast1For(op: PrimOp, a: *const Node) ?Fast1 {
     const ka = leafKind(a) orelse return null;
-    return fast1_table[@intFromEnum(op)][@intFromEnum(ka)];
+    return fast1_table[@backingInt(op)][@backingInt(ka)];
 }
 
 pub fn fast2For(op: PrimOp, a: *const Node, b: *const Node) ?Fast2 {
     const ka = leafKind(a) orelse return null;
     const kb = leafKind(b) orelse return null;
-    return fast2_table[@intFromEnum(op)][@intFromEnum(ka)][@intFromEnum(kb)];
+    return fast2_table[@backingInt(op)][@backingInt(ka)][@backingInt(kb)];
 }
 
 /// A comparison with a double on either side ((< x 1e15)): as doubles, the

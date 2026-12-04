@@ -543,7 +543,7 @@ fn anodeAssoc(nv: Value, shift: u32, h: u32, k: Value, x: Value, added: *bool) E
 fn toArrayNode(node: *value.HNode, shift: u32, h: u32, k: Value, x: Value) E!Value {
     std.debug.assert(@popCount(node.bitmap) >= 16);
     const r = try heap.alloc(value.ANode, 0);
-    r.nodes = [_]Value{.nil} ** 32;
+    r.nodes = @splat(.nil);
     const s = node.slots();
     var j: usize = 0;
     for (0..32) |b| {
@@ -889,7 +889,7 @@ fn toArrayNodeEdit(node: *value.HNode, shift: u32, h: u32, k: Value, x: Value, e
     std.debug.assert(@popCount(node.bitmap) >= 16);
     const r = try heap.alloc(value.ANode, 0);
     r.h.hash = edit;
-    r.nodes = [_]Value{.nil} ** 32;
+    r.nodes = @splat(.nil);
     const s = node.slots();
     var j: usize = 0;
     for (0..32) |b| {

@@ -17,8 +17,8 @@ const std = @import("std");
 // as Java's java.util.zip does.
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{ .default_target = .{ .abi = .musl, .cpu_model = .native } });
-    const optimize = b.standardOptimizeOption(.{ .preferred_optimize_mode = .ReleaseSafe });
-    const home = b.graph.env_map.get("HOME") orelse "/";
+    const optimize = b.standardOptimizeOption(.{ .preferred_optimize_mode = .safe });
+    const home = b.graph.environ_map.get("HOME") orelse "/";
     const pcre2_dir = b.option([]const u8, "pcre2", "unpacked pcre2 source directory") orelse
         b.pathJoin(&.{ home, ".cache/fastbb/src/pcre2-10.47" });
     const sqlite_dir = b.option([]const u8, "sqlite", "unpacked sqlite-autoconf source directory") orelse
@@ -38,7 +38,7 @@ pub fn build(b: *std.Build) void {
         // afterwards would cut the image off (guix.scm).
         .strip = b.option(bool, "strip", "strip debug info (default false)"),
     });
-    addPcre2(b, mod, pcre2_dir);
+    addPcre2(b, mod, pcre2_dir, null);
     addSqlite(b, mod, sqlite_dir);
     addZlib(b, mod, zlib_dir);
     const exe = b.addExecutable(.{ .name = "fbb", .root_module = mod, .linkage = .static });
@@ -70,7 +70,9 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
         .stack_protector = false,
     });
-    addPcre2(b, embed_mod, pcre2_dir);
+    // pcre2_c, the translated pcre2.h, is public too: an embedder that
+    // matches with the same PCRE2 imports it (Tern's search).
+    addPcre2(b, embed_mod, pcre2_dir, "pcre2_c");
     addSqlite(b, embed_mod, sqlite_dir);
     addZlib(b, embed_mod, zlib_dir);
 
@@ -80,12 +82,12 @@ pub fn build(b: *std.Build) void {
 }
 
 const pcre2_sources = [_][]const u8{
-    "pcre2_auto_possess.c", "pcre2_chkdint.c",      "pcre2_compile.c",     "pcre2_compile_cgroup.c",
-    "pcre2_compile_class.c", "pcre2_config.c",       "pcre2_context.c",     "pcre2_extuni.c",
-    "pcre2_find_bracket.c",  "pcre2_jit_compile.c",  "pcre2_maketables.c",  "pcre2_match.c",
-    "pcre2_match_data.c",    "pcre2_match_next.c",   "pcre2_newline.c",     "pcre2_ord2utf.c",
-    "pcre2_pattern_info.c",  "pcre2_script_run.c",   "pcre2_string_utils.c", "pcre2_study.c",
-    "pcre2_substring.c",     "pcre2_tables.c",       "pcre2_ucd.c",         "pcre2_valid_utf.c",
+    "pcre2_auto_possess.c",  "pcre2_chkdint.c",     "pcre2_compile.c",      "pcre2_compile_cgroup.c",
+    "pcre2_compile_class.c", "pcre2_config.c",      "pcre2_context.c",      "pcre2_extuni.c",
+    "pcre2_find_bracket.c",  "pcre2_jit_compile.c", "pcre2_maketables.c",   "pcre2_match.c",
+    "pcre2_match_data.c",    "pcre2_match_next.c",  "pcre2_newline.c",      "pcre2_ord2utf.c",
+    "pcre2_pattern_info.c",  "pcre2_script_run.c",  "pcre2_string_utils.c", "pcre2_study.c",
+    "pcre2_substring.c",     "pcre2_tables.c",      "pcre2_ucd.c",          "pcre2_valid_utf.c",
     "pcre2_xclass.c",        "pcre2_error.c",
 };
 
@@ -96,14 +98,14 @@ const pcre2_sources = [_][]const u8{
 fn addSqlite(b: *std.Build, mod: *std.Build.Module, dir: []const u8) void {
     mod.addIncludePath(.{ .cwd_relative = dir });
     const flags = [_][]const u8{
-        "-DSQLITE_THREADSAFE=0",              "-DSQLITE_OMIT_LOAD_EXTENSION",
-        "-DSQLITE_DEFAULT_MEMSTATUS=0",       "-DSQLITE_DQS=0",
-        "-DSQLITE_SECURE_DELETE",             "-DSQLITE_ENABLE_FTS3",
-        "-DSQLITE_ENABLE_FTS3_PARENTHESIS",   "-DSQLITE_ENABLE_FTS4",
-        "-DSQLITE_ENABLE_FTS5",               "-DSQLITE_ENABLE_RTREE",
-        "-DSQLITE_ENABLE_MATH_FUNCTIONS",     "-DSQLITE_ENABLE_COLUMN_METADATA",
-        "-DSQLITE_ENABLE_DBSTAT_VTAB",        "-DSQLITE_ENABLE_PERCENTILE",
-        "-DSQLITE_ENABLE_UNLOCK_NOTIFY",      "-DSQLITE_TEMP_STORE=1",
+        "-DSQLITE_THREADSAFE=0",            "-DSQLITE_OMIT_LOAD_EXTENSION",
+        "-DSQLITE_DEFAULT_MEMSTATUS=0",     "-DSQLITE_DQS=0",
+        "-DSQLITE_SECURE_DELETE",           "-DSQLITE_ENABLE_FTS3",
+        "-DSQLITE_ENABLE_FTS3_PARENTHESIS", "-DSQLITE_ENABLE_FTS4",
+        "-DSQLITE_ENABLE_FTS5",             "-DSQLITE_ENABLE_RTREE",
+        "-DSQLITE_ENABLE_MATH_FUNCTIONS",   "-DSQLITE_ENABLE_COLUMN_METADATA",
+        "-DSQLITE_ENABLE_DBSTAT_VTAB",      "-DSQLITE_ENABLE_PERCENTILE",
+        "-DSQLITE_ENABLE_UNLOCK_NOTIFY",    "-DSQLITE_TEMP_STORE=1",
         "-fno-sanitize=undefined",
     };
     mod.addCSourceFile(.{ .file = .{ .cwd_relative = b.pathJoin(&.{ dir, "sqlite3.c" }) }, .flags = &flags });
@@ -112,14 +114,28 @@ fn addSqlite(b: *std.Build, mod: *std.Build.Module, dir: []const u8) void {
 /// zlib's compressor and decompressor (runtime/lib_zip.zig), as Java's.
 const zlib_sources = [_][]const u8{ "adler32.c", "crc32.c", "deflate.c", "trees.c", "zutil.c", "inflate.c", "inftrees.c", "inffast.c" };
 
+/// Zig 0.17 has no @cImport: the C headers fbb calls are translated by the
+/// build (b.addTranslateC) and imported as modules, zlib_c and pcre2_c.
+fn translateC(b: *std.Build, mod: *std.Build.Module, header: std.Build.LazyPath, include: []const std.Build.LazyPath, macros: []const [2][]const u8) *std.Build.Step.TranslateC {
+    const tc = b.addTranslateC(.{
+        .root_source_file = header,
+        .target = mod.resolved_target.?,
+        .optimize = mod.optimize.?,
+    });
+    for (include) |dir| tc.addIncludePath(dir);
+    for (macros) |m| tc.defineCMacro(m[0], m[1]);
+    return tc;
+}
+
 fn addZlib(b: *std.Build, mod: *std.Build.Module, dir: []const u8) void {
-    _ = b;
     mod.addIncludePath(.{ .cwd_relative = dir });
+    const tc = translateC(b, mod, .{ .cwd_relative = b.pathJoin(&.{ dir, "zlib.h" }) }, &.{.{ .cwd_relative = dir }}, &.{});
+    mod.addImport("zlib_c", tc.createModule());
     const flags = [_][]const u8{ "-DHAVE_UNISTD_H", "-fno-sanitize=undefined" };
     mod.addCSourceFiles(.{ .root = .{ .cwd_relative = dir }, .files = &zlib_sources, .flags = &flags });
 }
 
-fn addPcre2(b: *std.Build, mod: *std.Build.Module, dir: []const u8) void {
+fn addPcre2(b: *std.Build, mod: *std.Build.Module, dir: []const u8, public_name: ?[]const u8) void {
     const src = b.pathJoin(&.{ dir, "src" });
     // The generic config and header, and the default character tables, as
     // the pcre2 build would generate them.
@@ -129,9 +145,11 @@ fn addPcre2(b: *std.Build, mod: *std.Build.Module, dir: []const u8) void {
     const tables = gen.addCopyFile(.{ .cwd_relative = b.pathJoin(&.{ src, "pcre2_chartables.c.dist" }) }, "pcre2_chartables.c");
     mod.addIncludePath(gen.getDirectory());
     mod.addIncludePath(.{ .cwd_relative = src });
+    const tc = translateC(b, mod, gen.getDirectory().path(b, "pcre2.h"), &.{gen.getDirectory()}, &.{ .{ "PCRE2_CODE_UNIT_WIDTH", "8" }, .{ "PCRE2_STATIC", "1" } });
+    mod.addImport("pcre2_c", if (public_name) |name| tc.addModule(name) else tc.createModule());
     const flags = [_][]const u8{
-        "-DHAVE_CONFIG_H",        "-DPCRE2_CODE_UNIT_WIDTH=8", "-DSUPPORT_UNICODE",
-        "-DSUPPORT_JIT",          "-DPCRE2_STATIC",            "-DHAVE_MEMMOVE",
+        "-DHAVE_CONFIG_H",         "-DPCRE2_CODE_UNIT_WIDTH=8", "-DSUPPORT_UNICODE",
+        "-DSUPPORT_JIT",           "-DPCRE2_STATIC",            "-DHAVE_MEMMOVE",
         "-fno-sanitize=undefined",
     };
     mod.addCSourceFiles(.{ .root = .{ .cwd_relative = src }, .files = &pcre2_sources, .flags = &flags });

@@ -64,8 +64,8 @@ comptime {
 }
 
 fn add(fa: *Actions, cmd: c_int, fd: c_int) c_int {
-    if (fd < 0) return @intFromEnum(linux.E.BADF);
-    const op: *Fdop = @ptrCast(@alignCast(std.c.malloc(@sizeOf(Fdop)) orelse return @intFromEnum(linux.E.NOMEM)));
+    if (fd < 0) return @backingInt(linux.E.BADF);
+    const op: *Fdop = @ptrCast(@alignCast(std.c.malloc(@sizeOf(Fdop)) orelse return @backingInt(linux.E.NOMEM)));
     op.* = .{ .next = fa.actions, .prev = null, .cmd = cmd, .fd = fd, .srcfd = 0, .oflag = 0, .mode = 0, .path = .{} };
     if (op.next) |n| n.prev = op;
     fa.actions = op;
@@ -94,7 +94,7 @@ pub fn spawnp(pid: ?*c_int, file: [*:0]const u8, fa: ?*const Actions, attr: ?*co
 }
 
 fn errno(rc: usize) c_int {
-    return @intCast(@intFromEnum(linux.E.init(rc)));
+    return @intCast(@backingInt(linux.errno(rc)));
 }
 
 fn run(pidp: ?*c_int, path: [*:0]const u8, fa: ?*const Actions, attr_: ?*const Attr, argv: Argv, envp_: ?Argv, search: bool) c_int {
@@ -124,7 +124,7 @@ fn run(pidp: ?*c_int, path: [*:0]const u8, fa: ?*const Actions, attr_: ?*const A
     const n = linux.read(report[0], std.mem.asBytes(&code), @sizeOf(c_int));
     _ = linux.close(report[0]);
     if (n == @sizeOf(c_int)) {
-        var st: u32 = 0;
+        var st: i32 = 0;
         _ = linux.waitpid(pid, &st, 0);
         return code;
     }
@@ -145,13 +145,13 @@ fn child(path: [*:0]const u8, fa: ?*const Actions, attr: *const Attr, argv: Argv
     // asked for are set, before the mask opens.
     var sig: u8 = 1;
     while (sig < linux.NSIG) : (sig += 1) {
-        if (sig == linux.SIG.KILL or sig == linux.SIG.STOP or (sig >= 32 and sig <= 34)) continue;
+        if (sig == @backingInt(linux.SIG.KILL) or sig == @backingInt(linux.SIG.STOP) or (sig >= 32 and sig <= 34)) continue;
         var cur: linux.Sigaction = undefined;
-        if (errno(linux.sigaction(sig, null, &cur)) != 0) continue;
+        if (errno(linux.sigaction(@fromBackingInt(@intCast(sig)), null, &cur)) != 0) continue;
         const def = attr.flags & setsigdef != 0 and isMember(&attr.def, sig);
         if (!def and (cur.handler.handler == linux.SIG.DFL or cur.handler.handler == linux.SIG.IGN)) continue;
         const dfl = linux.Sigaction{ .handler = .{ .handler = linux.SIG.DFL }, .mask = linux.sigemptyset(), .flags = 0 };
-        _ = linux.sigaction(sig, &dfl, null);
+        _ = linux.sigaction(@fromBackingInt(@intCast(sig)), &dfl, null);
     }
     var rc: usize = 0;
     if (attr.flags & setsid != 0) {
@@ -185,7 +185,7 @@ fn child(path: [*:0]const u8, fa: ?*const Actions, attr: *const Attr, argv: Argv
         switch (o.cmd) {
             fdop_close => _ = linux.close(o.fd),
             fdop_dup2 => {
-                if (o.srcfd == p) fail(p, @intFromEnum(linux.E.BADF));
+                if (o.srcfd == p) fail(p, @backingInt(linux.E.BADF));
                 if (o.srcfd != o.fd) {
                     rc = linux.dup2(o.srcfd, o.fd);
                     if (errno(rc) != 0) fail(p, errno(rc));
@@ -243,7 +243,7 @@ fn child(path: [*:0]const u8, fa: ?*const Actions, attr: *const Attr, argv: Argv
     }
     // execvp's search: EACCES from any entry wins over a later ENOENT.
     var seen_eacces = false;
-    var last: c_int = @intFromEnum(linux.E.NOENT);
+    var last: c_int = @backingInt(linux.E.NOENT);
     var buf: [4096]u8 = undefined;
     var it = std.mem.splitScalar(u8, search_path, ':');
     while (it.next()) |dir_| {
@@ -254,7 +254,7 @@ fn child(path: [*:0]const u8, fa: ?*const Actions, attr: *const Attr, argv: Argv
         @memcpy(buf[dir.len + 1 ..][0..name.len], name);
         buf[dir.len + 1 + name.len] = 0;
         const e = errno(linux.execve(@ptrCast(&buf), argv, envp));
-        switch (@as(linux.E, @enumFromInt(e))) {
+        switch (@as(linux.E, @fromBackingInt(@intCast(e)))) {
             .ACCES => seen_eacces = true,
             .NOENT, .NOTDIR => {},
             else => {
@@ -263,7 +263,7 @@ fn child(path: [*:0]const u8, fa: ?*const Actions, attr: *const Attr, argv: Argv
             },
         }
     }
-    fail(p, if (seen_eacces and last == @intFromEnum(linux.E.NOENT)) @intFromEnum(linux.E.ACCES) else last);
+    fail(p, if (seen_eacces and last == @backingInt(linux.E.NOENT)) @backingInt(linux.E.ACCES) else last);
 }
 
 fn closeRange(from: i32, to: i32) void {

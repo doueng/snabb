@@ -3,6 +3,7 @@
 //! tree du, parallel file reads). Workers spawn lazily on first use, so
 //! short scripts and :idle pay zero threads and zero memory.
 const std = @import("std");
+const sys = @import("sys.zig");
 const posix = std.posix;
 const linux = std.os.linux;
 const value = @import("value.zig");
@@ -20,9 +21,9 @@ const max_workers = 8;
 
 const WorkFn = *const fn (ctx: *anyopaque, start: usize, end: usize) void;
 
-var mutex: std.Thread.Mutex = .{};
-var cv_work: std.Thread.Condition = .{};
-var cv_done: std.Thread.Condition = .{};
+var mutex: sys.Mutex = .{};
+var cv_work: sys.Condition = .{};
+var cv_done: sys.Condition = .{};
 var started: bool = false;
 var num_workers: usize = 0;
 
@@ -136,8 +137,8 @@ const DirStatCtx = struct {
     dir_fd: posix.fd_t,
     names: [][]const u8,
     results: []StatResult,
-    targets: std.ArrayListUnmanaged(u8) = .{},
-    target_mu: std.Thread.Mutex = .{},
+    targets: std.ArrayListUnmanaged(u8) = .empty,
+    target_mu: sys.Mutex = .{},
 };
 
 fn dirStatWorker(raw: *anyopaque, start: usize, end: usize) void {
@@ -151,7 +152,7 @@ fn dirStatWorker(raw: *anyopaque, start: usize, end: usize) void {
         @memcpy(name_buf[0..nm.len], nm);
         name_buf[nm.len] = 0;
         const z = name_buf[0..nm.len :0];
-        const st = posix.fstatatZ(ctx.dir_fd, z, posix.AT.SYMLINK_NOFOLLOW) catch continue;
+        const st = sys.fstatatZ(ctx.dir_fd, z, posix.AT.SYMLINK_NOFOLLOW) catch continue;
         const kind: u8 = switch (st.mode & posix.S.IFMT) {
             posix.S.IFREG => 0,
             posix.S.IFDIR => 1,
@@ -170,7 +171,7 @@ fn dirStatWorker(raw: *anyopaque, start: usize, end: usize) void {
             .gid = st.gid,
         };
         if (kind == 2) {
-            if (posix.readlinkatZ(ctx.dir_fd, z, &link_buf)) |tgt| {
+            if (sys.readlinkatZ(ctx.dir_fd, z, &link_buf)) |tgt| {
                 ctx.target_mu.lock();
                 defer ctx.target_mu.unlock();
                 const off = ctx.targets.items.len;
@@ -203,18 +204,18 @@ fn dirStatF(args: []Value) E!Value {
     const all = args.len >= 2 and args[1].truthy();
     const gpa = std.heap.page_allocator;
 
-    var dir = std.fs.cwd().openDir(if (path.len == 0) "." else path, .{ .iterate = true }) catch |e| {
+    var dir = std.Io.Dir.cwd().openDir(sys.io(), if (path.len == 0) "." else path, .{ .iterate = true }) catch |e| {
         return err.throwf(.IOException, "{s}: {s}", .{ path, @errorName(e) });
     };
-    defer dir.close();
+    defer dir.close(sys.io());
 
-    var name_arena = std.ArrayListUnmanaged(u8){};
+    var name_arena = std.ArrayListUnmanaged(u8).empty;
     defer name_arena.deinit(gpa);
-    var name_spans = std.ArrayListUnmanaged(struct { off: u32, len: u32 }){};
+    var name_spans = std.ArrayListUnmanaged(struct { off: u32, len: u32 }).empty;
     defer name_spans.deinit(gpa);
 
     var it = dir.iterate();
-    while (it.next() catch null) |e| {
+    while (it.next(sys.io()) catch null) |e| {
         if (!all and e.name.len > 0 and e.name[0] == '.') continue;
         const off: u32 = @intCast(name_arena.items.len);
         name_arena.appendSlice(gpa, e.name) catch return err.outOfMemory();
@@ -241,7 +242,7 @@ fn dirStatF(args: []Value) E!Value {
     @memset(results, .{});
 
     var ctx = DirStatCtx{
-        .dir_fd = dir.fd,
+        .dir_fd = dir.handle,
         .names = names,
         .results = results,
     };
@@ -302,7 +303,7 @@ const DuTotals = struct { bytes: i64 = 0, files: i64 = 0 };
 fn walkDuDir(root_fd: posix.fd_t, start_rel: []const u8) DuTotals {
     const gpa = std.heap.page_allocator;
     var total = DuTotals{};
-    var stack = std.ArrayListUnmanaged([]u8){};
+    var stack = std.ArrayListUnmanaged([]u8).empty;
     defer {
         for (stack.items) |p| gpa.free(p);
         stack.deinit(gpa);
@@ -316,19 +317,19 @@ fn walkDuDir(root_fd: posix.fd_t, start_rel: []const u8) DuTotals {
     var name_buf: [posix.PATH_MAX + 1]u8 = undefined;
     while (stack.pop()) |rel| {
         defer gpa.free(rel);
-        const rel_z = gpa.dupeZ(u8, rel) catch continue;
+        const rel_z = gpa.dupeSentinel(u8, rel, 0) catch continue;
         defer gpa.free(rel_z);
         const dir_fd = posix.openatZ(root_fd, rel_z, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .NOFOLLOW = true, .CLOEXEC = true }, 0) catch continue;
-        defer posix.close(dir_fd);
+        defer sys.close(dir_fd);
 
-        var dir = std.fs.Dir{ .fd = dir_fd };
+        var dir = std.Io.Dir{ .handle = dir_fd };
         var it = dir.iterate();
-        while (it.next() catch null) |e| {
+        while (it.next(sys.io()) catch null) |e| {
             if (e.name.len >= name_buf.len) continue;
             @memcpy(name_buf[0..e.name.len], e.name);
             name_buf[e.name.len] = 0;
             const z = name_buf[0..e.name.len :0];
-            const st = posix.fstatatZ(dir_fd, z, posix.AT.SYMLINK_NOFOLLOW) catch continue;
+            const st = sys.fstatatZ(dir_fd, z, posix.AT.SYMLINK_NOFOLLOW) catch continue;
             total.bytes += st.size;
             if ((st.mode & posix.S.IFMT) == posix.S.IFDIR) {
                 const child = std.fmt.allocPrint(gpa, "{s}/{s}", .{ rel, e.name }) catch continue;
@@ -356,7 +357,7 @@ fn duWorker(raw: *anyopaque, start: usize, end: usize) void {
         @memcpy(name_buf[0..nm.len], nm);
         name_buf[nm.len] = 0;
         const z = name_buf[0..nm.len :0];
-        const st = posix.fstatatZ(ctx.root_fd, z, posix.AT.SYMLINK_NOFOLLOW) catch continue;
+        const st = sys.fstatatZ(ctx.root_fd, z, posix.AT.SYMLINK_NOFOLLOW) catch continue;
         var t = DuTotals{ .bytes = st.size, .files = 0 };
         if ((st.mode & posix.S.IFMT) == posix.S.IFDIR) {
             const sub = walkDuDir(ctx.root_fd, nm);
@@ -380,24 +381,24 @@ fn duF(args: []Value) E!Value {
     @memcpy(pbuf[0..path.len], path);
     pbuf[path.len] = 0;
     const z = pbuf[0..path.len :0];
-    const st = posix.fstatatZ(posix.AT.FDCWD, z, posix.AT.SYMLINK_NOFOLLOW) catch {
+    const st = sys.fstatatZ(posix.AT.FDCWD, z, posix.AT.SYMLINK_NOFOLLOW) catch {
         return coll.vectorFrom(&.{ Value.makeFix(0), Value.makeFix(0) });
     };
     if ((st.mode & posix.S.IFMT) != posix.S.IFDIR) {
         return coll.vectorFrom(&.{ try num.makeLong(st.size), Value.makeFix(1) });
     }
-    var dir = std.fs.cwd().openDir(if (path.len == 0) "." else path, .{ .iterate = true }) catch {
+    var dir = std.Io.Dir.cwd().openDir(sys.io(), if (path.len == 0) "." else path, .{ .iterate = true }) catch {
         return coll.vectorFrom(&.{ try num.makeLong(st.size), Value.makeFix(0) });
     };
-    defer dir.close();
+    defer dir.close(sys.io());
 
     const gpa = std.heap.page_allocator;
-    var name_arena = std.ArrayListUnmanaged(u8){};
+    var name_arena = std.ArrayListUnmanaged(u8).empty;
     defer name_arena.deinit(gpa);
-    var spans = std.ArrayListUnmanaged(struct { off: u32, len: u32 }){};
+    var spans = std.ArrayListUnmanaged(struct { off: u32, len: u32 }).empty;
     defer spans.deinit(gpa);
     var it = dir.iterate();
-    while (it.next() catch null) |e| {
+    while (it.next(sys.io()) catch null) |e| {
         const off: u32 = @intCast(name_arena.items.len);
         name_arena.appendSlice(gpa, e.name) catch return err.outOfMemory();
         spans.append(gpa, .{ .off = off, .len = @intCast(e.name.len) }) catch return err.outOfMemory();
@@ -412,7 +413,7 @@ fn duF(args: []Value) E!Value {
     defer gpa.free(totals);
     @memset(totals, .{});
 
-    var ctx = DuCtx{ .root_fd = dir.fd, .names = names, .totals = totals };
+    var ctx = DuCtx{ .root_fd = dir.handle, .names = names, .totals = totals };
     parallelFor(n, 4, &ctx, duWorker);
 
     var bytes: i64 = st.size;
@@ -435,9 +436,9 @@ fn readFilesWorker(raw: *anyopaque, start: usize, end: usize) void {
     const ctx: *ReadFileCtx = @ptrCast(@alignCast(raw));
     const gpa = std.heap.page_allocator;
     for (start..end) |i| {
-        const f = std.fs.cwd().openFile(ctx.paths[i], .{}) catch continue;
-        defer f.close();
-        ctx.outs[i] = f.readToEndAlloc(gpa, 64 << 20) catch null;
+        const f = std.Io.Dir.cwd().openFile(sys.io(), ctx.paths[i], .{}) catch continue;
+        defer f.close(sys.io());
+        ctx.outs[i] = sys.readToEndAlloc(f, gpa, 64 << 20) catch null;
     }
 }
 

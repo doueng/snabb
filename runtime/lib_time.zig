@@ -2,6 +2,7 @@
 //! clock to the microsecond, and a zone's UTC offset and abbreviation at
 //! an instant, read by musl from the zone's TZif file.
 const std = @import("std");
+const sys = @import("sys.zig");
 const value = @import("value.zig");
 const err = @import("err.zig");
 const coll = @import("coll.zig");
@@ -35,7 +36,7 @@ extern "c" fn unsetenv(name: [*:0]const u8) c_int;
 /// (time-now*): [epoch-second nano], the nano to the microsecond as Java's.
 fn timeNow(args: []Value) E!Value {
     try arity(args, 0, 0, "time-now*");
-    const ns_now = std.time.nanoTimestamp();
+    const ns_now = sys.nanoTimestamp();
     const sec: i64 = @intCast(@divFloor(ns_now, std.time.ns_per_s));
     const nano: i64 = @intCast(@mod(ns_now, std.time.ns_per_s));
     return coll.vectorFrom(&.{ try num.makeLong(sec), try num.makeLong(nano - @mod(nano, 1000)) });
@@ -44,9 +45,10 @@ fn timeNow(args: []Value) E!Value {
 /// The directory of the zone files: TZDIR, else the one /etc/localtime
 /// points into, else /usr/share/zoneinfo.
 fn zoneDir(buf: []u8) []const u8 {
-    if (std.posix.getenv("TZDIR")) |d| return d;
+    if (sys.getenv("TZDIR")) |d| return d;
     var link: [std.fs.max_path_bytes]u8 = undefined;
-    if (std.fs.realpath("/etc/localtime", &link)) |p| {
+    if (std.Io.Dir.realPathFileAbsolute(sys.io(), "/etc/localtime", &link)) |len| {
+        const p = link[0..len];
         if (std.mem.indexOf(u8, p, "/zoneinfo/")) |i| {
             const n = i + "/zoneinfo".len;
             if (n <= buf.len) {
@@ -67,11 +69,11 @@ fn tzOffset(args: []Value) E!Value {
     var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
     const dir = zoneDir(&dir_buf);
     var tz: [std.fs.max_path_bytes + 2]u8 = undefined;
-    const spec = std.fmt.bufPrintZ(&tz, ":{s}/{s}", .{ dir, id }) catch return .nil;
-    std.fs.cwd().access(spec[1..], .{}) catch return .nil;
+    const spec = std.fmt.bufPrintSentinel(&tz, ":{s}/{s}", .{ dir, id }, 0) catch return .nil;
+    std.Io.Dir.cwd().access(sys.io(), spec[1..], .{}) catch return .nil;
     // TZ names the zone for localtime_r; the script's TZ comes back after.
     var saved: [std.fs.max_path_bytes + 1]u8 = undefined;
-    const prev: ?[:0]const u8 = if (std.posix.getenv("TZ")) |p| (std.fmt.bufPrintZ(&saved, "{s}", .{p}) catch null) else null;
+    const prev: ?[:0]const u8 = if (sys.getenv("TZ")) |p| (std.fmt.bufPrintSentinel(&saved, "{s}", .{p}, 0) catch null) else null;
     defer {
         if (prev) |p| _ = setenv("TZ", p.ptr, 1) else _ = unsetenv("TZ");
         tzset();
@@ -89,12 +91,13 @@ fn tzOffset(args: []Value) E!Value {
 /// points, else UTC.
 fn tzDefault(args: []Value) E!Value {
     try arity(args, 0, 0, "tz-default*");
-    if (std.posix.getenv("TZ")) |t| {
+    if (sys.getenv("TZ")) |t| {
         const id = if (t.len > 0 and t[0] == ':') t[1..] else t;
         if (id.len > 0 and id[0] != '/') return str.fromBytes(id);
     }
     var link: [std.fs.max_path_bytes]u8 = undefined;
-    if (std.fs.realpath("/etc/localtime", &link)) |p| {
+    if (std.Io.Dir.realPathFileAbsolute(sys.io(), "/etc/localtime", &link)) |len| {
+        const p = link[0..len];
         if (std.mem.indexOf(u8, p, "/zoneinfo/")) |i| return str.fromBytes(p[i + "/zoneinfo/".len ..]);
     } else |_| {}
     return str.fromBytes("UTC");

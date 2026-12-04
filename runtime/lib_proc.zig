@@ -9,6 +9,7 @@
 //! are the page allocator's, outside the value heap, each freed when its
 //! pump is taken.
 const std = @import("std");
+const sys = @import("sys.zig");
 const value = @import("value.zig");
 const err = @import("err.zig");
 const coll = @import("coll.zig");
@@ -59,8 +60,8 @@ fn ignoreSigpipe() void {
 }
 
 fn setNonblock(fd: posix.fd_t) void {
-    const fl = posix.fcntl(fd, posix.F.GETFL, 0) catch return;
-    _ = posix.fcntl(fd, posix.F.SETFL, fl | @as(usize, 1 << @bitOffsetOf(posix.O, "NONBLOCK"))) catch {};
+    const fl = sys.fcntl(fd, posix.F.GETFL, 0) catch return;
+    _ = sys.fcntl(fd, posix.F.SETFL, fl | @as(usize, 1 << @bitOffsetOf(posix.O, "NONBLOCK"))) catch {};
 }
 
 // ---------------------------------------------------------------- pumps
@@ -71,23 +72,23 @@ const Pump = struct {
     taking: bool = false,
     /// -1 once the pump has finished and closed its descriptor.
     fd: posix.fd_t = -1,
-    data: std.ArrayListUnmanaged(u8) = .{},
+    data: std.ArrayListUnmanaged(u8) = .empty,
     off: usize = 0,
     /// A capture that passed limits.capture_bytes_max.
     overflow: bool = false,
 };
 
-var pumps: [limits.pumps_max]Pump = [_]Pump{.{}} ** limits.pumps_max;
+var pumps: [limits.pumps_max]Pump = @splat(.{});
 
 /// A free pump. With none, waits for another fiber's pump to be taken, as
 /// bb has no such limit (lint.bb runs every check's processes at once);
 /// gives up after limits.pump_wait_ms, or at once with no other fiber.
 fn pumpSlot() E!usize {
     const fiber = @import("lib_fiber.zig");
-    const deadline = std.time.milliTimestamp() + limits.pump_wait_ms;
+    const deadline = sys.milliTimestamp() + limits.pump_wait_ms;
     while (true) {
         for (&pumps, 0..) |*p, i| if (!p.used) return i;
-        if (!fiber.others() or std.time.milliTimestamp() > deadline) break;
+        if (!fiber.others() or sys.milliTimestamp() > deadline) break;
         _ = try fiber.park(0, -1, 0, 5);
     }
     return err.throwf(.IOException, "too many process streams pumped at once (limits.pumps_max {d})", .{limits.pumps_max});
@@ -96,7 +97,7 @@ fn pumpSlot() E!usize {
 /// A pump is done: its descriptor closes. A feed frees its slot at once,
 /// since nothing takes it; a capture keeps its bytes until taken.
 fn finish(p: *Pump) void {
-    if (p.fd >= 0) posix.close(p.fd);
+    if (p.fd >= 0) sys.close(p.fd);
     p.fd = -1;
     if (p.feed) {
         p.data.deinit(gpa);
@@ -109,7 +110,7 @@ fn finish(p: *Pump) void {
 fn service(p: *Pump) void {
     if (p.feed) {
         if (p.off >= p.data.items.len) return finish(p);
-        const n = posix.write(p.fd, p.data.items[p.off..]) catch |e| switch (e) {
+        const n = sys.write(p.fd, p.data.items[p.off..]) catch |e| switch (e) {
             error.WouldBlock => return,
             // The child stopped reading: Java's copy fails and closes too.
             else => return finish(p),
@@ -218,7 +219,7 @@ pub fn pollRound(waits: []posix.pollfd, ms: i32) E!bool {
     };
     if (n == 0) {
         // Nothing to poll: a timed wait still takes its time.
-        if (ms > 0) std.Thread.sleep(@as(u64, @intCast(ms)) * std.time.ns_per_ms);
+        if (ms > 0) sys.sleep(@as(u64, @intCast(ms)) * std.time.ns_per_ms);
         return false;
     }
     const got = posix.poll(fds[0..n], ms) catch return err.throwf(.IOException, "poll failed", .{});
@@ -270,8 +271,8 @@ pub fn canServe() bool {
 
 var sig_pipe: [2]posix.fd_t = .{ -1, -1 };
 
-fn onSignal(sig: i32) callconv(.c) void {
-    const b = [1]u8{@intCast(sig & 0xff)};
+fn onSignal(sig: posix.SIG) callconv(.c) void {
+    const b = [1]u8{@intCast(@backingInt(sig) & 0xff)};
     _ = std.os.linux.write(sig_pipe[1], &b, 1);
 }
 
@@ -280,13 +281,13 @@ fn onSignal(sig: i32) callconv(.c) void {
 fn signalCatch(args: []Value) E!Value {
     try arity(args, 1, "signal-catch*");
     const sig = try intArg(args[0]);
-    if (sig <= 0 or sig >= 32 or sig == posix.SIG.KILL or sig == posix.SIG.STOP)
+    if (sig <= 0 or sig >= 32 or sig == @backingInt(posix.SIG.KILL) or sig == @backingInt(posix.SIG.STOP))
         return err.throwf(.IllegalArgumentException, "Signal already used by VM or OS: {d}", .{sig});
     if (sig_pipe[0] < 0) {
-        sig_pipe = posix.pipe2(.{ .CLOEXEC = true, .NONBLOCK = true }) catch return err.throwf(.IOException, "pipe failed", .{});
+        sig_pipe = sys.pipe2(.{ .CLOEXEC = true, .NONBLOCK = true }) catch return err.throwf(.IOException, "pipe failed", .{});
     }
     const act = posix.Sigaction{ .handler = .{ .handler = onSignal }, .mask = posix.sigemptyset(), .flags = posix.SA.RESTART };
-    posix.sigaction(@intCast(sig), &act, null);
+    posix.sigaction(@fromBackingInt(@intCast(sig)), &act, null);
     return num.makeLong(sig_pipe[0]);
 }
 
@@ -297,7 +298,7 @@ fn signalIgnored(args: []Value) E!Value {
     const sig = try intArg(args[0]);
     if (sig <= 0 or sig >= 32) return .false;
     var old: posix.Sigaction = undefined;
-    posix.sigaction(@intCast(sig), null, &old);
+    posix.sigaction(@fromBackingInt(@intCast(sig)), null, &old);
     return Value.bool_(old.handler.handler == posix.SIG.IGN);
 }
 
@@ -306,10 +307,10 @@ fn signalIgnored(args: []Value) E!Value {
 fn signalReset(args: []Value) E!Value {
     try arity(args, 2, "signal-reset*");
     const sig = try intArg(args[0]);
-    if (sig <= 0 or sig >= 32 or sig == posix.SIG.KILL or sig == posix.SIG.STOP)
+    if (sig <= 0 or sig >= 32 or sig == @backingInt(posix.SIG.KILL) or sig == @backingInt(posix.SIG.STOP))
         return err.throwf(.IllegalArgumentException, "Signal already used by VM or OS: {d}", .{sig});
     const act = posix.Sigaction{ .handler = .{ .handler = if (args[1].truthy()) posix.SIG.IGN else posix.SIG.DFL }, .mask = posix.sigemptyset(), .flags = 0 };
-    posix.sigaction(@intCast(sig), &act, null);
+    posix.sigaction(@fromBackingInt(@intCast(sig)), &act, null);
     return .nil;
 }
 
@@ -367,7 +368,7 @@ fn pumpFeed(args: []Value) E!Value {
     const fd = try fdArg(args[0]);
     const bytes = try lib_str.bytesArg(args[1]);
     const i = try pumpSlot();
-    var data: std.ArrayListUnmanaged(u8) = .{};
+    var data: std.ArrayListUnmanaged(u8) = .empty;
     data.appendSlice(gpa, bytes) catch return err.throwf(.OutOfMemoryError, "Java heap space", .{});
     setNonblock(fd);
     pumps[i] = .{ .used = true, .feed = true, .fd = fd, .data = data };
@@ -443,7 +444,7 @@ fn fdWrite(args: []Value) E!Value {
     var rounds: u64 = 0;
     while (off < bytes.len and rounds < std.math.maxInt(u32)) : (rounds += 1) {
         _ = try drive(.{ .fd = fd, .events = posix.POLL.OUT, .revents = 0 }, -1);
-        const k = posix.write(fd, bytes[off..@min(bytes.len, off + (1 << 16))]) catch |e| switch (e) {
+        const k = sys.write(fd, bytes[off..@min(bytes.len, off + (1 << 16))]) catch |e| switch (e) {
             error.WouldBlock => continue,
             error.BrokenPipe => return err.throwf(.IOException, "Broken pipe", .{}),
             else => return err.throwf(.IOException, "{s}", .{@errorName(e)}),
@@ -510,7 +511,7 @@ fn fdOpen(args: []Value) E!Value {
         1 => .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true },
         else => .{ .ACCMODE = .WRONLY, .CREAT = true, .APPEND = true, .CLOEXEC = true },
     };
-    const fd = posix.openZ(buf[0..path.len :0], flags, 0o666) catch |e| {
+    const fd = sys.openZ(buf[0..path.len :0], flags, 0o666) catch |e| {
         const why = switch (e) {
             error.FileNotFound => "No such file or directory",
             error.AccessDenied => "Permission denied",
@@ -542,11 +543,11 @@ fn fdLock(args: []Value) E!Value {
     const cmd: i32 = if (args[2].truthy() and kind != 2) 7 else 6;
     while (true) {
         const rc = linux.fcntl(fd, cmd, @intFromPtr(&fl));
-        switch (linux.E.init(rc)) {
+        switch (linux.errno(rc)) {
             .SUCCESS => return .true,
             .AGAIN, .ACCES => return .false,
             .INTR => continue,
-            else => |e| return err.throwf(.IOException, "{s}", .{strerror(@intCast(@intFromEnum(e)))}),
+            else => |e| return err.throwf(.IOException, "{s}", .{strerror(@intCast(@backingInt(e)))}),
         }
     }
 }
@@ -564,7 +565,7 @@ fn resolve(prog: []const u8, out: *[posix.PATH_MAX + 1]u8) ?[:0]const u8 {
         out[prog.len] = 0;
         return out[0..prog.len :0];
     }
-    const path = posix.getenv("PATH") orelse "/usr/bin:/bin";
+    const path = sys.getenv("PATH") orelse "/usr/bin:/bin";
     var it = std.mem.splitScalar(u8, path, ':');
     var dirs: u32 = 0;
     while (it.next()) |d0| : (dirs += 1) {
@@ -577,9 +578,9 @@ fn resolve(prog: []const u8, out: *[posix.PATH_MAX + 1]u8) ?[:0]const u8 {
         const n = d.len + 1 + prog.len;
         out[n] = 0;
         const z = out[0..n :0];
-        const st = posix.fstatatZ(posix.AT.FDCWD, z, 0) catch continue;
+        const st = sys.fstatatZ(posix.AT.FDCWD, z, 0) catch continue;
         if (st.mode & posix.S.IFMT != posix.S.IFREG) continue;
-        posix.accessZ(z, posix.X_OK) catch continue;
+        sys.accessZ(z, posix.X_OK) catch continue;
         return z;
     }
     return null;
@@ -591,7 +592,7 @@ fn cStrings(a: std.mem.Allocator, v: Value) E![:null]?[*:0]const u8 {
     const out = a.allocSentinel(?[*:0]const u8, items.len, null) catch return err.throwf(.OutOfMemoryError, "Java heap space", .{});
     for (items, 0..) |x, i| {
         const s = try strArg(x, "argument");
-        out[i] = (a.dupeZ(u8, s) catch return err.throwf(.OutOfMemoryError, "Java heap space", .{})).ptr;
+        out[i] = (a.dupeSentinel(u8, s, 0) catch return err.throwf(.OutOfMemoryError, "Java heap space", .{})).ptr;
     }
     return out;
 }
@@ -624,9 +625,9 @@ fn procSpawn(args: []Value) E!Value {
     const prog = std.mem.span(argv[0].?);
     const envp: [*:null]const ?[*:0]const u8 = if (args[1] == .nil) @ptrCast(environ) else (try cStrings(a, args[1])).ptr;
     var dirz: ?[:0]const u8 = null;
-    if (args[2] != .nil) dirz = a.dupeZ(u8, try strArg(args[2], "dir")) catch return err.throwf(.OutOfMemoryError, "Java heap space", .{});
+    if (args[2] != .nil) dirz = a.dupeSentinel(u8, try strArg(args[2], "dir"), 0) catch return err.throwf(.OutOfMemoryError, "Java heap space", .{});
     if (dirz) |d| {
-        const st = posix.fstatatZ(posix.AT.FDCWD, d, 0) catch return execFailed(prog, args[2], 2);
+        const st = sys.fstatatZ(posix.AT.FDCWD, d, 0) catch return execFailed(prog, args[2], 2);
         if (st.mode & posix.S.IFMT != posix.S.IFDIR) return execFailed(prog, args[2], 20);
     }
     var pathbuf: [posix.PATH_MAX + 1]u8 = undefined;
@@ -637,11 +638,11 @@ fn procSpawn(args: []Value) E!Value {
     // Parent ends: [0] writes the child's stdin, [1] and [2] read its output.
     var mine = [3]posix.fd_t{ -1, -1, -1 };
     var theirs = [3]posix.fd_t{ -1, -1, -1 };
-    errdefer for (mine) |fd| if (fd >= 0) posix.close(fd);
-    defer for (theirs, codes) |fd, c| if (fd >= 0 and c == pipe_code) posix.close(fd);
+    errdefer for (mine) |fd| if (fd >= 0) sys.close(fd);
+    defer for (theirs, codes) |fd, c| if (fd >= 0 and c == pipe_code) sys.close(fd);
     for (codes, 0..) |c, i| {
         if (c == pipe_code) {
-            const p = posix.pipe2(.{ .CLOEXEC = true }) catch return err.throwf(.IOException, "pipe failed", .{});
+            const p = sys.pipe2(.{ .CLOEXEC = true }) catch return err.throwf(.IOException, "pipe failed", .{});
             if (i == 0) {
                 theirs[0] = p[0];
                 mine[0] = p[1];
@@ -651,26 +652,26 @@ fn procSpawn(args: []Value) E!Value {
             }
         } else if (c >= 0) theirs[i] = @intCast(c);
     }
-    const report = posix.pipe2(.{ .CLOEXEC = true }) catch return err.throwf(.IOException, "pipe failed", .{});
+    const report = sys.pipe2(.{ .CLOEXEC = true }) catch return err.throwf(.IOException, "pipe failed", .{});
     // *out* up to its last newline, as bb's println has flushed it: a
     // child's output can still come before what print left unflushed.
     lib_str.flushStdoutLines();
-    const pid = posix.fork() catch return err.throwf(.IOException, "Cannot run program \"{s}\": fork failed", .{prog});
+    const pid = sys.fork() catch return err.throwf(.IOException, "Cannot run program \"{s}\": fork failed", .{prog});
     if (pid == 0) child(exe, argv.ptr, envp, dirz, theirs, codes, report[1]);
-    posix.close(report[1]);
+    sys.close(report[1]);
     var code: i32 = 0;
     const n = posix.read(report[0], std.mem.asBytes(&code)) catch 0;
-    posix.close(report[0]);
+    sys.close(report[0]);
     if (n == @sizeOf(i32)) {
-        _ = posix.waitpid(pid, 0);
+        _ = sys.waitpid(pid, 0);
         return execFailed(prog, args[2], code);
     }
     live_children += 1;
     // A recycled pid: an old child's code is not this one's.
     if (reapedEntry(pid)) |r| r.* = .{};
     const pidfd_rc = linux.pidfd_open(pid, 0);
-    const pidfd: i64 = if (linux.E.init(pidfd_rc) == .SUCCESS) @intCast(pidfd_rc) else -1;
-    if (pidfd >= 0) _ = posix.fcntl(@intCast(pidfd), posix.F.SETFD, posix.FD_CLOEXEC) catch {};
+    const pidfd: i64 = if (linux.errno(pidfd_rc) == .SUCCESS) @intCast(pidfd_rc) else -1;
+    if (pidfd >= 0) _ = sys.fcntl(@intCast(pidfd), posix.F.SETFD, posix.FD_CLOEXEC) catch {};
     return coll.vectorFrom(&.{ try num.makeLong(pid), try num.makeLong(mine[0]), try num.makeLong(mine[1]), try num.makeLong(mine[2]), try num.makeLong(pidfd) });
 }
 
@@ -680,18 +681,18 @@ fn child(exe: [:0]const u8, argv: [*:null]const ?[*:0]const u8, envp: [*:null]co
     posix.sigaction(posix.SIG.PIPE, &dfl, null);
     for (fds, 0..) |fd, i| {
         if (fd >= 0) {
-            if (linux.E.init(linux.dup2(fd, @intCast(i))) != .SUCCESS) fail(report, 9);
+            if (linux.errno(linux.dup2(fd, @intCast(i))) != .SUCCESS) fail(report, 9);
         }
     }
     if (codes[2] == to_stdout_code) {
-        if (linux.E.init(linux.dup2(1, 2)) != .SUCCESS) fail(report, 9);
+        if (linux.errno(linux.dup2(1, 2)) != .SUCCESS) fail(report, 9);
     }
     if (dir) |d| {
         const rc = linux.chdir(d);
-        if (linux.E.init(rc) != .SUCCESS) fail(report, @intFromEnum(linux.E.init(rc)));
+        if (linux.errno(rc) != .SUCCESS) fail(report, @backingInt(linux.errno(rc)));
     }
     const rc = linux.execve(exe, argv, envp);
-    fail(report, @intFromEnum(linux.E.init(rc)));
+    fail(report, @backingInt(linux.errno(rc)));
 }
 
 fn fail(report: posix.fd_t, code: i32) noreturn {
@@ -701,7 +702,7 @@ fn fail(report: posix.fd_t, code: i32) noreturn {
 
 fn exitCode(status: u32) i64 {
     if (posix.W.IFEXITED(status)) return posix.W.EXITSTATUS(status);
-    if (posix.W.IFSIGNALED(status)) return 0x80 + @as(i64, posix.W.TERMSIG(status));
+    if (posix.W.IFSIGNALED(status)) return 0x80 + @as(i64, @backingInt(posix.W.TERMSIG(status)));
     return 0x80;
 }
 
@@ -709,7 +710,7 @@ fn exitCode(status: u32) i64 {
 /// child (a future and the main fiber), and the one that reaps it second
 /// gets ECHILD, which std's posix.waitpid takes for unreachable.
 const Reaped = struct { pid: posix.pid_t = 0, code: i64 = 0, closed: bool = false };
-var reaped_tab: [256]Reaped = [_]Reaped{.{}} ** 256;
+var reaped_tab: [256]Reaped = @splat(.{});
 
 fn reapedEntry(pid: posix.pid_t) ?*Reaped {
     for (&reaped_tab) |*r| if (r.pid == pid) return r;
@@ -722,11 +723,11 @@ fn reapedEntry(pid: posix.pid_t) ?*Reaped {
 /// round runs it while children live.
 pub fn sweepChildren() void {
     while (live_children > 0) {
-        var status: u32 = 0;
+        var status: i32 = 0;
         const rc = linux.waitpid(-1, &status, posix.W.NOHANG);
-        if (linux.E.init(rc) != .SUCCESS or rc == 0) return;
+        if (linux.errno(rc) != .SUCCESS or rc == 0) return;
         live_children -= 1;
-        reaped_tab[reaped_next] = .{ .pid = @intCast(rc), .code = exitCode(status) };
+        reaped_tab[reaped_next] = .{ .pid = @intCast(rc), .code = exitCode(@bitCast(status)) };
         reaped_next = (reaped_next + 1) % reaped_tab.len;
     }
 }
@@ -736,12 +737,12 @@ var reaped_next: usize = 0;
 /// runs (only with W.NOHANG).
 fn reap(pid: posix.pid_t, flags: u32) ?i64 {
     while (true) {
-        var status: u32 = 0;
+        var status: i32 = 0;
         const rc = linux.waitpid(pid, &status, flags);
-        switch (linux.E.init(rc)) {
+        switch (linux.errno(rc)) {
             .SUCCESS => {
                 if (rc == 0) return null;
-                const code = exitCode(status);
+                const code = exitCode(@bitCast(status));
                 if (live_children > 0) live_children -= 1;
                 reaped_tab[reaped_next] = .{ .pid = pid, .code = code };
                 reaped_next = (reaped_next + 1) % reaped_tab.len;
@@ -774,18 +775,18 @@ fn procWait(args: []Value) E!Value {
         const r = reapedEntry(pid) orelse return num.makeLong(0x80);
         if (!r.closed) {
             r.closed = true;
-            posix.close(fd);
+            sys.close(fd);
         }
         return num.makeLong(r.code);
     }
     // No pidfd (an old kernel): poll for the exit every millisecond.
-    const deadline: i64 = if (ms < 0) -1 else std.time.milliTimestamp() + ms;
+    const deadline: i64 = if (ms < 0) -1 else sys.milliTimestamp() + ms;
     var rounds: u64 = 0;
     while (rounds < std.math.maxInt(u32)) : (rounds += 1) {
         if (reap(pid, posix.W.NOHANG)) |code| return num.makeLong(code);
-        if (deadline >= 0 and std.time.milliTimestamp() >= deadline) return .nil;
+        if (deadline >= 0 and sys.milliTimestamp() >= deadline) return .nil;
         _ = try drive(null, 0);
-        std.Thread.sleep(std.time.ns_per_ms);
+        sys.sleep(std.time.ns_per_ms);
     }
     unreachable;
 }
@@ -802,7 +803,7 @@ fn procPoll(args: []Value) E!Value {
     const pidfd = try num.toLong(args[1]);
     if (!r.closed) {
         r.closed = true;
-        if (pidfd >= 0) posix.close(@intCast(pidfd));
+        if (pidfd >= 0) sys.close(@intCast(pidfd));
     }
     return num.makeLong(r.code);
 }
@@ -812,7 +813,7 @@ fn procKill(args: []Value) E!Value {
     try arity(args, 2, "proc-kill*");
     const pid = try intArg(args[0]);
     if (pid <= 0) return .false;
-    posix.kill(pid, @intCast(try intArg(args[1]))) catch return .false;
+    posix.kill(@intCast(pid), @fromBackingInt(@intCast(try intArg(args[1])))) catch return .false;
     return .true;
 }
 
@@ -823,12 +824,12 @@ fn procExec(args: []Value) E!Value {
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
-    const path = a.dupeZ(u8, try strArg(args[0], "path")) catch return err.throwf(.OutOfMemoryError, "Java heap space", .{});
+    const path = a.dupeSentinel(u8, try strArg(args[0], "path"), 0) catch return err.throwf(.OutOfMemoryError, "Java heap space", .{});
     const argv = try cStrings(a, args[1]);
     const envp = try cStrings(a, args[2]);
     lib_str.flushStdout();
     const rc = linux.execve(path, argv.ptr, envp.ptr);
-    const code = @intFromEnum(linux.E.init(rc));
+    const code = @backingInt(linux.errno(rc));
     return err.throwf(.IOException, "exec failed: {s}: {s}", .{ path, std.mem.span(strerror(code)) });
 }
 

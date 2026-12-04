@@ -13,7 +13,8 @@ it is built: https://doueng.github.io/fastbb/
 
 ## Install
 
-You need Zig 0.15 (it also compiles the C parts), `tar`, and `curl` or `wget`.
+You need Zig 0.17.1 (it also compiles the C parts), `tar`, and `curl` or `wget`.
+On Guix, `guix shell -e '(load "zig.scm")'` gives you that Zig.
 
     git clone https://github.com/doueng/fastbb && cd fastbb
     ./deps.sh                        # PCRE2, SQLite and zlib sources, checksummed

@@ -314,8 +314,8 @@ pub const Reader = struct {
             return Value.makeChar(cp);
         }
         const names = [_]struct { []const u8, u21 }{
-            .{ "space", ' ' },     .{ "newline", '\n' }, .{ "tab", '\t' },
-            .{ "return", '\r' },   .{ "backspace", 8 },  .{ "formfeed", 12 },
+            .{ "space", ' ' },   .{ "newline", '\n' }, .{ "tab", '\t' },
+            .{ "return", '\r' }, .{ "backspace", 8 },  .{ "formfeed", 12 },
         };
         for (names) |p| if (std.mem.eql(u8, t, p[0])) return Value.makeChar(p[1]);
         if (t[0] == 'u' and t.len == 5) {
@@ -481,7 +481,7 @@ pub const Reader = struct {
     fn readFnLiteral(self: *Reader) E!Value {
         if (self.fn_args != null) return self.fail("Nested #()s are not allowed", .{});
         self.pos += 1;
-        var args = [_]Value{.nil} ** 21;
+        var args: [21]Value = @splat(.nil);
         self.fn_args = &args;
         defer self.fn_args = null;
         const body = try coll.listFrom(try self.readDelimited(')'));

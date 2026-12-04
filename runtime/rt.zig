@@ -1,6 +1,7 @@
 //! Runtime glue: metadata, invoking non-fn values, class-of, the current
 //! namespace, print limits, loading source and require.
 const std = @import("std");
+const sys = @import("sys.zig");
 const value = @import("value.zig");
 const heap = @import("heap.zig");
 const err = @import("err.zig");
@@ -404,7 +405,7 @@ pub fn objMethodKw(x: Value, kw: Value) E!?Value {
 /// Interned keywords of method names, so a lookup on the hot paths (get on
 /// a record asks for valAt) neither allocates nor interns. A slot is
 /// trusted only when its keyword's name is the name asked for.
-var method_kws: [64]Value = [_]Value{.nil} ** 64;
+var method_kws: [64]Value = @splat(.nil);
 
 fn methodKeyword(name: []const u8) E!Value {
     std.debug.assert(name.len > 0);
@@ -763,7 +764,7 @@ pub fn loadString(src: []const u8, file: Value) E!Value {
 /// waits, then another opened, must not hand the new one's connections to
 /// the old loop (Java's accept throws Socket closed). Descriptors past the
 /// table are not tracked.
-var fd_gens: [1 << 15]u32 = [_]u32{0} ** (1 << 15);
+var fd_gens: [1 << 15]u32 = @splat(0);
 
 pub fn fdGen(fd: i32) u32 {
     if (fd < 0 or fd >= fd_gens.len) return 0;
@@ -773,7 +774,7 @@ pub fn fdGen(fd: i32) u32 {
 /// close(2) on fd, counted in fdGen.
 pub fn closeFd(fd: i32) void {
     if (fd >= 0 and fd < fd_gens.len) fd_gens[@intCast(fd)] +%= 1;
-    std.posix.close(fd);
+    sys.close(fd);
 }
 
 pub const ReadError = error{ WouldBlock, ConnectionResetByPeer, Closed, Failed };
@@ -787,7 +788,7 @@ pub fn readFd(fd: i32, buf: []u8) ReadError!usize {
     const linux = std.os.linux;
     while (true) {
         const rc = linux.read(fd, buf.ptr, buf.len);
-        switch (linux.E.init(rc)) {
+        switch (linux.errno(rc)) {
             .SUCCESS => return rc,
             .INTR => continue,
             .AGAIN => return error.WouldBlock,
@@ -801,20 +802,23 @@ pub fn readFd(fd: i32, buf: []u8) ReadError!usize {
 pub fn readFile(path: []const u8) ?[]u8 {
     @import("ns_image.zig").inputPath(path, true);
     const max = 256 << 20;
-    const f = std.fs.cwd().openFile(path, .{}) catch return null;
-    defer f.close();
-    const size = f.getEndPos() catch return null;
+    const f = std.Io.Dir.cwd().openFile(sys.io(), path, .{}) catch return null;
+    defer f.close(sys.io());
+    const size = f.length(sys.io()) catch return null;
     if (size > max) return null;
     if (size > 0) {
         const buf = heap.bytes(size + 1) catch return null;
-        const n = f.readAll(buf[0..size]) catch return null;
+        const n = f.readPositionalAll(sys.io(), buf[0..size], 0) catch return null;
         return buf[0..n];
     }
     // /proc files and pipes report size 0: read to the end, bounded by max.
     var b = str.Builder{};
     var chunk: [4096]u8 = undefined;
     while (b.slice().len < max) {
-        const n = f.read(&chunk) catch return null;
+        const n = f.readStreaming(sys.io(), &.{&chunk}) catch |e| switch (e) {
+            error.EndOfStream => 0,
+            else => return null,
+        };
         if (n == 0) break;
         b.append(chunk[0..n]) catch return null;
     }

@@ -3,6 +3,7 @@
 //! goes through one buffer flushed when full, on flush and at exit
 //! (docs/style.md: the printer writes into one buffer and flushes once).
 const std = @import("std");
+const sys = @import("sys.zig");
 const value = @import("value.zig");
 const heap = @import("heap.zig");
 const err = @import("err.zig");
@@ -37,7 +38,7 @@ pub fn flushStdoutLines() void {
     const keep = out_len - (nl + 1);
     var off: usize = 0;
     while (off <= nl) {
-        const n = std.posix.write(1, out_buf[off .. nl + 1]) catch break;
+        const n = sys.write(1, out_buf[off .. nl + 1]) catch break;
         if (n == 0) break;
         off += n;
     }
@@ -48,7 +49,7 @@ pub fn flushStdoutLines() void {
 pub fn flushStdout() void {
     var off: usize = 0;
     while (off < out_len) {
-        const n = std.posix.write(1, out_buf[off..out_len]) catch break;
+        const n = sys.write(1, out_buf[off..out_len]) catch break;
         if (n == 0) break;
         off += n;
     }
@@ -69,7 +70,7 @@ fn writeFd(fd: i32, b: []const u8) void {
         return;
     }
     flushStdout();
-    _ = std.posix.write(fd, b) catch {};
+    _ = sys.write(fd, b) catch {};
 }
 
 /// A writer value: a StringBuilder whose aux is 1 for stdout, 2 for
@@ -106,7 +107,7 @@ pub fn writeTo(w: Value, b: []const u8) E!void {
             @import("ns_image.zig").effect();
             var off: usize = 0;
             while (off < b.len) {
-                const n = std.posix.write(fd, b[off..]) catch |e| return err.throwf(.IOException, "{s}", .{@errorName(e)});
+                const n = sys.write(fd, b[off..]) catch |e| return err.throwf(.IOException, "{s}", .{@errorName(e)});
                 if (n == 0) return err.throwf(.IOException, "write returned 0", .{});
                 off += n;
             }
@@ -604,15 +605,15 @@ fn trimF(args: []Value) E!Value {
 }
 fn trimlF(args: []Value) E!Value {
     try arity(args, 1, 1, "triml");
-    return str.fromBytes(std.mem.trimLeft(u8, try strArg(args[0], "triml"), " \t\n\r\x0b\x0c"));
+    return str.fromBytes(std.mem.trimStart(u8, try strArg(args[0], "triml"), " \t\n\r\x0b\x0c"));
 }
 fn trimrF(args: []Value) E!Value {
     try arity(args, 1, 1, "trimr");
-    return str.fromBytes(std.mem.trimRight(u8, try strArg(args[0], "trimr"), " \t\n\r\x0b\x0c"));
+    return str.fromBytes(std.mem.trimEnd(u8, try strArg(args[0], "trimr"), " \t\n\r\x0b\x0c"));
 }
 fn trimNewline(args: []Value) E!Value {
     try arity(args, 1, 1, "trim-newline");
-    return str.fromBytes(std.mem.trimRight(u8, try strArg(args[0], "trim-newline"), "\r\n"));
+    return str.fromBytes(std.mem.trimEnd(u8, try strArg(args[0], "trim-newline"), "\r\n"));
 }
 fn blankP(args: []Value) E!Value {
     try arity(args, 1, 1, "blank?");
@@ -998,7 +999,7 @@ pub fn stringMethod(target: Value, method: []const u8, args: []Value) E!?Value {
         if (is(method, "close") and args.len == 0) {
             if (sb.h.aux == 1) flushStdout();
             if (sb.h.aux > 2 and sb.h.aux != closed_writer) {
-                std.posix.close(sb.h.aux);
+                sys.close(sb.h.aux);
                 sb.h.aux = closed_writer;
             }
             return .nil;

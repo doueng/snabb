@@ -18,7 +18,7 @@ pub const Kind = enum(u8) { long, bigint, ratio, bigdec, double };
 pub inline fn isNumber(v: Value) bool {
     if (v.isFix()) return true;
     const t = v.tag() orelse return false;
-    return @intFromEnum(t) <= @intFromEnum(value.Tag.bigdec);
+    return @backingInt(t) <= @backingInt(value.Tag.bigdec);
 }
 
 pub inline fn kind(v: Value) Kind {
@@ -46,19 +46,19 @@ pub const Width = enum(u8) { long = 0, int = 1, short = 2, byte = 3 };
 
 pub fn widthOf(v: Value) Width {
     if (!v.is(.long)) return .long;
-    return @enumFromInt(v.obj().aux);
+    return @fromBackingInt(@intCast(v.obj().aux));
 }
 
 /// Every Byte, made once as Java's Byte cache is: a byte[] element is one
 /// of these, so reading bytes allocates nothing.
-pub var byte_boxes: [256]Value = [_]Value{.nil} ** 256;
+pub var byte_boxes: [256]Value = @splat(.nil);
 
 pub fn makeByte(i: i8) E!Value {
     const k: u8 = @bitCast(i);
     if (byte_boxes[k] == .nil) {
         const l = try heap.alloc(value.Long, 0);
         l.v = i;
-        l.h.aux = @intFromEnum(Width.byte);
+        l.h.aux = @backingInt(Width.byte);
         byte_boxes[k] = Value.fromObj(l);
     }
     return byte_boxes[k];
@@ -71,14 +71,14 @@ pub fn makeShort(i: i16) E!Value {
     }
     const l = try heap.alloc(value.Long, 0);
     l.v = i;
-    l.h.aux = @intFromEnum(Width.short);
+    l.h.aux = @backingInt(Width.short);
     const v = Value.fromObj(l);
     if (i >= -128 and i <= 127) short_boxes[@as(u8, @bitCast(@as(i8, @intCast(i))))] = v;
     return v;
 }
 
 /// Shorts -128..127, cached as Java's Short.valueOf does.
-pub var short_boxes: [256]Value = [_]Value{.nil} ** 256;
+pub var short_boxes: [256]Value = @splat(.nil);
 
 pub fn makeDouble(d: f64) E!Value {
     const o = try heap.alloc(value.Double, 0);
@@ -200,7 +200,7 @@ pub fn notNumber(v: Value) E {
 inline fn check2(a: Value, b: Value) E!Kind {
     if (!isNumber(a)) return notNumber(a);
     if (!isNumber(b)) return notNumber(b);
-    return @enumFromInt(@max(@intFromEnum(kind(a)), @intFromEnum(kind(b))));
+    return @fromBackingInt(@intCast(@max(@backingInt(kind(a)), @backingInt(kind(b)))));
 }
 
 const RatioParts = struct { n: i128, d: i128 };
