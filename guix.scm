@@ -23,7 +23,7 @@
 (define %source-dir (dirname (current-filename)))
 
 ;; Zig 0.17.1, which Guix does not package yet (zig.scm).
-(define zig-0.17 (load (string-append %source-dir "/zig.scm")))
+(define zig-0.17 (primitive-load (string-append %source-dir "/zig.scm")))
 
 ;; zig-build-system, but built here, never offloaded: the build runs fbb to
 ;; dump its core image, and an fbb compiled for the M1 (-Dcpu=apple_m1) died
