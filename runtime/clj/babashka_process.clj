@@ -1,9 +1,9 @@
 ;; babashka.process 0.6.25 (https://github.com/babashka/process, EPL-1.0,
-;; Michiel Borkent), as bb ships it, with fastbb's wiring of the child's
-;; streams: fastbb runs one thread, so where the library copies :in and
+;; Michiel Borkent), as bb ships it, with snabb's wiring of the child's
+;; streams: snabb runs one thread, so where the library copies :in and
 ;; collects :out and :err on futures, these are lib_proc pumps, and a pipe
 ;; given as :in (a previous process's :out) becomes the child's stdin.
-;; Every change is marked fastbb.
+;; Every change is marked snabb.
 (ns babashka.process
   "Clojure library for shelling out / spawning sub-processes.
   If you are not yet familiar with the API, start reading the
@@ -130,7 +130,7 @@
              :exit exit-code
              :out out
              :err err)))
-  ;; fastbb: bb compiles this file with :clj, so deref takes a timeout.
+  ;; snabb: bb compiles this file with :clj, so deref takes a timeout.
   #?@(:bb-interpreted []
       :clj [clojure.lang.IBlockingDeref
             (deref [this timeout-ms timeout-value]
@@ -297,9 +297,9 @@
        (cond (or (instance? java.io.File in)
                  (instance? java.nio.file.Path in))
              (.redirectInput pb (fs/file in))
-             ;; fastbb: another child's output pipe is this one's stdin.
-             (instance? fastbb.process/PipeInputStream in)
-             (.redirectInput pb (fastbb.process/redirect-fd (fastbb.process/take-fd! in)))))
+             ;; snabb: another child's output pipe is this one's stdin.
+             (instance? snabb.process/PipeInputStream in)
+             (.redirectInput pb (snabb.process/redirect-fd (snabb.process/take-fd! in)))))
      pb)))
 
 (defrecord ProcessBuilder [pb opts prev])
@@ -374,7 +374,7 @@
     (io/copy in out :encoding encoding)
     (post-fn out)))
 
-;; fastbb: what a pump feeds to :in.
+;; snabb: what a pump feeds to :in.
 (defn- input-bytes [in enc]
   (cond (string? in) (.getBytes ^String in (str (or enc "UTF-8")))
         (bytes? in) in
@@ -383,14 +383,14 @@
         (future? in) (input-bytes @in enc)
         :else (with-open [s (io/input-stream in)] (.readAllBytes s))))
 
-;; fastbb: output to collect is a pump, taken when the future is
+;; snabb: output to collect is a pump, taken when the future is
 ;; dereferenced; the stream itself then reads as ended.
 (defn- collect [stream target enc]
-  (let [fd (fastbb.process/take-fd! stream)
-        id (when-not (neg? fd) (fastbb.impl/pump-capture* fd))]
-    (fastbb.impl/pending-future*
+  (let [fd (snabb.process/take-fd! stream)
+        id (when-not (neg? fd) (snabb.impl/pump-capture* fd))]
+    (snabb.impl/pending-future*
      (fn []
-       (let [bs (if id (fastbb.impl/pump-take* id) (byte-array 0))]
+       (let [bs (if id (snabb.impl/pump-take* id) (byte-array 0))]
          (case target
            :string (String. ^bytes bs (str (or enc "UTF-8")))
            :bytes bs
@@ -444,14 +444,14 @@
     (when (and in
                (not (or (instance? java.io.File in)
                         (instance? java.nio.file.Path in)
-                        (instance? fastbb.process/PipeInputStream in)))
+                        (instance? snabb.process/PipeInputStream in)))
                (not (keyword? in)))
-      ;; fastbb: a pump writes :in, then closes the child's stdin.
-      (let [fd (fastbb.process/take-fd! stdin)]
+      ;; snabb: a pump writes :in, then closes the child's stdin.
+      (let [fd (snabb.process/take-fd! stdin)]
         (when-not (neg? fd)
-          (try (fastbb.impl/pump-feed* fd (input-bytes in in-enc))
+          (try (snabb.impl/pump-feed* fd (input-bytes in in-enc))
                (catch Exception e
-                 (fastbb.impl/fd-close* fd)
+                 (snabb.impl/fd-close* fd)
                  (binding [*out* *err*]
                    (println "ERROR while copying :in option: " (.getMessage e))))))))
     (let [;; bb doesn't support map->Process at the moment
@@ -689,8 +689,8 @@
           ^java.util.Map env (into (or (as-string-map env)
                                        (into {} (System/getenv)))
                                    (as-string-map extra-env))]
-      ;; fastbb: execve, as GraalVM's ProcessProperties/exec.
-      (fastbb.impl/proc-exec* (str program) (vec args) (mapv (fn [[k v]] (str k "=" v)) env)))))
+      ;; snabb: execve, as GraalVM's ProcessProperties/exec.
+      (snabb.impl/proc-exec* (str program) (vec args) (mapv (fn [[k v]] (str k "=" v)) env)))))
 
 (def ^:private default-shell-opts
   {:in :inherit

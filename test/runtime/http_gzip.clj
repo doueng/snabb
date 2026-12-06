@@ -2,10 +2,10 @@
 ;; babashka.http-client give it, whatever shape its deflate stream has
 ;; (T316). Zig 0.15's flate decompressor panicked, reached unreachable code,
 ;; on a fixed-Huffman block whose match crossed its window's end: Ashby's
-;; job boards sent such streams, and fbb died fetching them. Streams here
+;; job boards sent such streams, and snabb died fetching them. Streams here
 ;; are built by hand (fixed-Huffman and stored blocks, the shapes gzip -6
 ;; never writes) and served from a local server, so no network is needed.
-;;   build/fbb test/runtime/http_gzip.clj      (bb, a real Babashka, agrees)
+;;   build/snabb test/runtime/http_gzip.clj      (bb, a real Babashka, agrees)
 (require '[babashka.http-client :as http]
          '[org.httpkit.server :as server]
          '[clojure.test.check :as tc]

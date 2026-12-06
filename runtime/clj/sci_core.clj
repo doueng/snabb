@@ -1,6 +1,6 @@
-;; sci.core for fastbb: SCI's API over fastbb's own evaluator, for code
+;; sci.core for snabb: SCI's API over snabb's own evaluator, for code
 ;; that runs untrusted Clojure the way an agent's sandboxed evaluator
-;; does. bb bundles the real SCI; fastbb does not run SCI's
+;; does. bb bundles the real SCI; snabb does not run SCI's
 ;; source. Instead each context's namespaces resolve only an allowlist
 ;; (SCI's default clojure.core, less anything that reaches host
 ;; namespaces, vars, files, streams or interop) and the context's own
@@ -96,8 +96,8 @@
 
 (defn- refer-all! [n]
   (binding [*ns* n]
-    (doseq [s core-allowed] (fastbb.impl/def-class* s (clojure.core/resolve (symbol "clojure.core" (name s)))))
-    (doseq [[s v] (shim-vars)] (fastbb.impl/def-class* s v))))
+    (doseq [s core-allowed] (snabb.impl/def-class* s (clojure.core/resolve (symbol "clojure.core" (name s)))))
+    (doseq [[s v] (shim-vars)] (snabb.impl/def-class* s v))))
 
 (defn- ensure-ns!
   "The host namespace of CTX's namespace SCI-NAME, made on first use:
@@ -106,7 +106,7 @@
   [ctx sci-name]
   (let [h (host-name ctx sci-name)]
     (or (find-ns h)
-        (let [n (fastbb.impl/sandbox-ns* h)
+        (let [n (snabb.impl/sandbox-ns* h)
               others (map find-ns @(:nss ctx))]
           (swap! (:nss ctx) conj h)
           (swap! by-ns assoc h ctx)
@@ -159,8 +159,8 @@
   (let [nm (name s)]
     (cond
       (namespace s) (when-not (allowed-qualified? ctx s) (refuse (str "Unable to resolve symbol: " s)))
-      (refused-specials s) (refuse (str "fastbb's sci.core refuses " s ": no interop"))
-      (and (> (count nm) 1) (clojure.string/starts-with? nm ".")) (refuse (str "fastbb's sci.core refuses " s ": no interop"))
+      (refused-specials s) (refuse (str "snabb's sci.core refuses " s ": no interop"))
+      (and (> (count nm) 1) (clojure.string/starts-with? nm ".")) (refuse (str "snabb's sci.core refuses " s ": no interop"))
       (and (> (count nm) 1) (clojure.string/ends-with? nm "."))
       (when-not (throwable-class (subs nm 0 (dec (count nm)))) (refuse (str "Unable to resolve classname: " (subs nm 0 (dec (count nm)))))))))
 
@@ -263,7 +263,7 @@
                   (when (contains? (if (= 'clojure.core lib) core-allowed (get libs-allowed lib)) s) (clojure.core/resolve (symbol (str lib) (str s))))
                   (get (ns-interns host) s))]
           (when-not v (throw (IllegalAccessError. (str s " does not exist"))))
-          (fastbb.impl/def-class* s v))))
+          (snabb.impl/def-class* s v))))
     nil))
 
 (defn- publics-of
@@ -285,11 +285,11 @@
 (defn- sb-derive
   "derive with a hierarchy of the sandbox's own: the 2-arity would write the
   host's global hierarchy."
-  ([_ _] (refuse "fastbb's sci.core: derive needs a hierarchy (the global one is the host's)"))
+  ([_ _] (refuse "snabb's sci.core: derive needs a hierarchy (the global one is the host's)"))
   ([h tag parent] (derive h tag parent)))
 
 (defn- sb-underive
-  ([_ _] (refuse "fastbb's sci.core: underive needs a hierarchy (the global one is the host's)"))
+  ([_ _] (refuse "snabb's sci.core: underive needs a hierarchy (the global one is the host's)"))
   ([h tag parent] (underive h tag parent)))
 
 (defn- sb-resolve [sym]
@@ -305,7 +305,7 @@
   [ctx v]
   (let [f @v]
     (alter-var-root v (constantly (fn [form env & args] (check ctx (apply f form env args)))))
-    (fastbb.impl/set-macro* v)
+    (snabb.impl/set-macro* v)
     v))
 
 (clojure.core/defmacro sb-defmacro [name & decl]

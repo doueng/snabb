@@ -1,4 +1,4 @@
-//! ARM64 (aarch64) baseline JIT compiler for fastbb's register bytecode (vm.Code).
+//! ARM64 (aarch64) baseline JIT compiler for snabb's register bytecode (vm.Code).
 //!
 //! Compiles hot or looping bytecode functions directly into native aarch64
 //! machine code in W^X mmap slabs. Caches the hottest frame slots (r0..r4) in

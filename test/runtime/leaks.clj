@@ -1,6 +1,6 @@
-;; What a long-running fbb must give back (check.sh runs this with a small
-;; collection budget, FBB_GC_BUDGET_KB=4096). fbb has no finalizers, and the
-;; a long-running daemon grew by 150 MB an hour on fastbb (83 MB flat on bb):
+;; What a long-running snabb must give back (check.sh runs this with a small
+;; collection budget, FBB_GC_BUDGET_KB=4096). snabb has no finalizers, and the
+;; a long-running daemon grew by 150 MB an hour on snabb (83 MB flat on bb):
 ;;  - a compiled regex's PCRE2 code and match data are never freed (freeing
 ;;    the unmarked ones crashed a test suite), so they are kept small: one
 ;;    match data for all (a pattern's own held 20 KB of frames) and one
@@ -9,7 +9,7 @@
 ;;    per call), and so did a stdout or stderr nobody read;
 ;;  - /proc/self/pagemap was opened without close-on-exec, so each child
 ;;    inherited it.
-;;   build/fbb test/runtime/leaks.clj
+;;   build/snabb test/runtime/leaks.clj
 (require '[babashka.process :as p]
          '[clojure.string :as str])
 
@@ -79,7 +79,7 @@
 ;; Its own: what an older parent leaked may be inherited from further up.
 (let [mine (str "/proc/" (.pid (ProcessHandle/current)) "/pagemap")
       listing (:out (p/sh "sh" "-c" "ls -l /proc/$$/fd"))]
-  (check "children do not inherit fbb's /proc/self/pagemap" (not (str/includes? listing mine)) listing))
+  (check "children do not inherit snabb's /proc/self/pagemap" (not (str/includes? listing mine)) listing))
 
 ;; A descriptor ready now is no idle wait: fd-write* parks on it before each
 ;; write, and the idle collection there collected and gave pages back each
@@ -89,7 +89,7 @@
       prog (str "(let [live (byte-array 4096) o (java.io.FileOutputStream. \"/dev/null\")]"
                 " (dotimes [i 4000] (.write o (.getBytes (apply str (repeat 512 (str (mod i 10) \"abcdefg\")))))) (alength live))")
       {:keys [err out]} (p/sh {:extra-env {"FBB_STATS" "1"}} "env" "-u" "FBB_GC_BUDGET_KB" self "-e" prog)
-      released (some->> (re-find #"fbb exit:.* (\d+) KB released" err) second parse-long)]
+      released (some->> (re-find #"snabb exit:.* (\d+) KB released" err) second parse-long)]
   (check "a write loop does not collect at each write" (and (= "4096" (str/trim out)) (= 0 released)) err))
 
 (when (pos? @failures) (System/exit 1))

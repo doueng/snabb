@@ -1,8 +1,8 @@
 ;; Vendored from org.clojure/tools.reader 1.5.2 (clojure/tools/reader/reader_types.clj), the version bb
 ;; bundles, under the Eclipse Public License 1.0 below, as a private copy for
 ;; edamame, as bb compiles it in: bb exposes only part of clojure.tools.reader.
-;; Changes: the namespace is fastbb.tools-reader.reader-types (clojure.tools.reader.* renamed to
-;; fastbb.tools-reader.* throughout); fbb's protocols make no interfaces, so
+;; Changes: the namespace is snabb.tools-reader.reader-types (clojure.tools.reader.* renamed to
+;; snabb.tools-reader.* throughout); snabb's protocols make no interfaces, so
 ;; the ReaderCoercer and PushbackReaderCoercer clauses for the Reader and
 ;; PushbackReader interfaces are left to the Object clause, which answers
 ;; alike, and indexing-reader? is satisfies? of IndexingReader or a
@@ -17,9 +17,9 @@
 
 (ns ^{:doc "Protocols and default Reader types implementation"
       :author "Bronsa"}
-    fastbb.tools-reader.reader-types
+    snabb.tools-reader.reader-types
   (:refer-clojure :exclude [char read-line])
-  (:require [fastbb.tools-reader.impl.utils :refer [char whitespace? newline? make-var]])
+  (:require [snabb.tools-reader.impl.utils :refer [char whitespace? newline? make-var]])
   (:import clojure.lang.LineNumberingPushbackReader
            (java.io InputStream BufferedReader Closeable)))
 

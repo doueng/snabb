@@ -1,4 +1,4 @@
-;; clojure.repl: bb's functions over fastbb's var metadata. source and
+;; clojure.repl: bb's functions over snabb's var metadata. source and
 ;; source-fn read a var's :file at its :line, when the file exists.
 (ns clojure.repl
   (:require [clojure.string :as str]))

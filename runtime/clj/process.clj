@@ -4,8 +4,8 @@
 ;; pumps run whenever such a call waits, so the copies Java does on pool
 ;; threads never deadlock here (lib_proc.zig). Exit codes are Java's:
 ;; the status, or 128 plus the signal.
-(ns fastbb.process
-  (:require [fastbb.host :refer [defhost defenum new*]]))
+(ns snabb.process
+  (:require [snabb.host :refer [defhost defenum new*]]))
 
 ;; ---------------------------------------------------------------- ProcessHandle
 ;; Any process, from /proc: its pid, parent and start time (clock ticks
@@ -30,7 +30,7 @@
   []
   (into {} (keep (fn [d] (when (re-matches #"\d+" d)
                            (when-let [{:keys [pid ppid]} (proc-stat d)] [pid ppid]))))
-        (fastbb.impl/file-list* "/proc")))
+        (snabb.impl/file-list* "/proc")))
 
 (defhost ProcessHandleInfo "java.lang.ProcessHandleImpl$Info" [pid]
   {}
@@ -39,7 +39,7 @@
      (when-let [{:keys [start-ticks]} (proc-stat pid)]
        (when-let [bt (boot-time)]
          (java.time.Instant/ofEpochMilli (+ (* 1000 bt) (* 10 start-ticks)))))))
-  (command [_] (java.util.Optional/ofNullable (fastbb.impl/file-realpath* (str "/proc/" pid "/exe"))))
+  (command [_] (java.util.Optional/ofNullable (snabb.impl/file-realpath* (str "/proc/" pid "/exe"))))
   (arguments [_] (java.util.Optional/ofNullable (some-> (proc-file pid "cmdline") (clojure.string/split #"\x00") rest (->> (into-array String)))))
   (user [_] (java.util.Optional/ofNullable (System/getProperty "user.name"))))
 
@@ -68,7 +68,7 @@
           (let [p (first queue)]
             (recur (into (subvec queue 1) (kids p)) (conj out p) (inc n))))))))
 
-(defn- signal! [pid sig] (boolean (and (alive-pid? pid) (fastbb.impl/proc-kill* pid sig))))
+(defn- signal! [pid sig] (boolean (and (alive-pid? pid) (snabb.impl/proc-kill* pid sig))))
 
 (defhost ProcessHandleImpl "java.lang.ProcessHandleImpl" [pid]
   {:ifaces [Comparable]}
@@ -76,8 +76,8 @@
   (info [_] (new* ProcessHandleInfo pid))
   (isAlive [_] (boolean (alive-pid? pid)))
   (parent [_] (java.util.Optional/ofNullable (some->> (proc-stat pid) :ppid handle)))
-  (children [_] (fastbb.jdk/stream* (map handle (children-of pid))))
-  (descendants [_] (fastbb.jdk/stream* (map handle (descendants-of pid))))
+  (children [_] (snabb.jdk/stream* (map handle (children-of pid))))
+  (descendants [_] (snabb.jdk/stream* (map handle (descendants-of pid))))
   (destroy [_] (signal! pid 15))
   (destroyForcibly [_] (signal! pid 9))
   (supportsNormalTermination [_] true)
@@ -86,13 +86,13 @@
   (hashCode [_] (hash pid))
   (toString [_] (str pid)))
 
-(def ProcessHandle (fastbb.host/interface* "java.lang.ProcessHandle"))
+(def ProcessHandle (snabb.host/interface* "java.lang.ProcessHandle"))
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  ProcessHandle
- {"current" (fn [] (handle (first (fastbb.impl/proc-self*))))
+ {"current" (fn [] (handle (first (snabb.impl/proc-self*))))
   "of" (fn [pid] (java.util.Optional/ofNullable (when (proc-stat pid) (handle pid))))
-  "allProcesses" (fn [] (fastbb.jdk/stream* (map handle (sort (keys (parents))))))})
+  "allProcesses" (fn [] (snabb.jdk/stream* (map handle (sort (keys (parents))))))})
 
 ;; ---------------------------------------------------------------- streams
 
@@ -112,19 +112,19 @@
           @buf (.read ^java.io.InputStream @buf arr off len)
           (neg? @fd) -1
           :else (loop [tries 0]
-                  (let [c (fastbb.impl/fd-read* @fd len)]
+                  (let [c (snabb.impl/fd-read* @fd len)]
                     (cond (nil? c) -1
                           (and (zero? (alength c)) (< tries 1000000)) (recur (inc tries))
                           :else (do (System/arraycopy c 0 arr off (alength c)) (alength c)))))))
   (readAllBytes [_]
     (cond @buf (.readAllBytes ^java.io.InputStream @buf)
           (neg? @fd) (byte-array 0)
-          :else (let [id (fastbb.impl/pump-capture* @fd)]
+          :else (let [id (snabb.impl/pump-capture* @fd)]
                   (vreset! fd -1)
-                  (fastbb.impl/pump-take* id))))
-  (available [_] (cond @buf (.available ^java.io.InputStream @buf) (neg? @fd) 0 :else (fastbb.impl/fd-available* @fd)))
+                  (snabb.impl/pump-take* id))))
+  (available [_] (cond @buf (.available ^java.io.InputStream @buf) (neg? @fd) 0 :else (snabb.impl/fd-available* @fd)))
   (transferTo [this out] (let [b (.readAllBytes this)] (.write out b) (alength b)))
-  (close [_] (vreset! buf nil) (when-not (neg? @fd) (fastbb.impl/fd-close* @fd) (vreset! fd -1)) nil))
+  (close [_] (vreset! buf nil) (when-not (neg? @fd) (snabb.impl/fd-close* @fd) (vreset! fd -1)) nil))
 
 (defn- drain!
   "At the child's exit, as Java's reaper: an unread stdout or stderr keeps
@@ -132,11 +132,11 @@
   reads costs no descriptor. A pipe a fiber is reading stays as it is."
   [s]
   (when (instance? PipeInputStream s)
-    (let [fd (fastbb.impl/field* s 0)]
+    (let [fd (snabb.impl/field* s 0)]
       (when-not (neg? @fd)
-        (when-let [bs (fastbb.impl/fd-drain* @fd)]
+        (when-let [bs (snabb.impl/fd-drain* @fd)]
           (vreset! fd -1)
-          (vreset! (fastbb.impl/field* s 1) (java.io.ByteArrayInputStream. bs)))))))
+          (vreset! (snabb.impl/field* s 1) (java.io.ByteArrayInputStream. bs)))))))
 
 ;; A child's stdin, unbuffered: each write goes to the pipe.
 (defhost PipeOutputStream "java.lang.ProcessImpl$ProcessPipeOutputStream" [fd]
@@ -148,10 +148,10 @@
       (.write this x 0 (alength x))))
   (write [_ arr off len]
     (when (neg? @fd) (throw (java.io.IOException. "Stream closed")))
-    (when (pos? len) (fastbb.impl/fd-write* @fd (slice arr off len)))
+    (when (pos? len) (snabb.impl/fd-write* @fd (slice arr off len)))
     nil)
   (flush [_] (when (neg? @fd) (throw (java.io.IOException. "Stream closed"))) nil)
-  (close [_] (when-not (neg? @fd) (fastbb.impl/fd-close* @fd) (vreset! fd -1)) nil))
+  (close [_] (when-not (neg? @fd) (snabb.impl/fd-close* @fd) (vreset! fd -1)) nil))
 
 (defhost NullInputStream "java.lang.ProcessBuilder$NullInputStream" []
   {:super java.io.InputStream
@@ -180,12 +180,12 @@
   stream reads as ended. -1 when it is not a pipe or is closed."
   [stream]
   (if (or (instance? PipeInputStream stream) (instance? PipeOutputStream stream))
-    (let [v (fastbb.impl/field* stream 0) fd @v] (vreset! v -1) fd)
+    (let [v (snabb.impl/field* stream 0) fd @v] (vreset! v -1) fd)
     -1))
 
 ;; ---------------------------------------------------------------- Process
 
-(def Process (fastbb.host/interface* "java.lang.Process"))
+(def Process (snabb.host/interface* "java.lang.Process"))
 
 (declare ProcessImpl)
 
@@ -194,34 +194,34 @@
   Its stdin pipe closes and unread output is drained, as Java's
   ProcessImpl does when its reaper sees the exit."
   [p code]
-  (let [exit (fastbb.impl/field* p 5) hooks (fastbb.impl/field* p 6)]
+  (let [exit (snabb.impl/field* p 5) hooks (snabb.impl/field* p 6)]
     (when (nil? @exit)
       (vreset! exit code)
-      (let [in (fastbb.impl/field* p 2)]
+      (let [in (snabb.impl/field* p 2)]
         (when (instance? PipeOutputStream in) (.close ^java.io.Closeable in)))
-      (drain! (fastbb.impl/field* p 3))
-      (drain! (fastbb.impl/field* p 4))
+      (drain! (snabb.impl/field* p 3))
+      (drain! (snabb.impl/field* p 4))
       (let [hs @hooks]
         (vreset! hooks [])
         (run! #(% p) hs))))
-  @(fastbb.impl/field* p 5))
+  @(snabb.impl/field* p 5))
 
 (defn- poll! [p]
-  (or @(fastbb.impl/field* p 5)
-      (some->> (fastbb.impl/proc-poll* (fastbb.impl/field* p 0) (fastbb.impl/field* p 1)) (exited! p))))
+  (or @(snabb.impl/field* p 5)
+      (some->> (snabb.impl/proc-poll* (snabb.impl/field* p 0) (snabb.impl/field* p 1)) (exited! p))))
 
 (defn- wait! [p ms]
-  (or @(fastbb.impl/field* p 5)
-      (some->> (fastbb.impl/proc-wait* (fastbb.impl/field* p 0) (fastbb.impl/field* p 1) ms) (exited! p))))
+  (or @(snabb.impl/field* p 5)
+      (some->> (snabb.impl/proc-wait* (snabb.impl/field* p 0) (snabb.impl/field* p 1) ms) (exited! p))))
 
 ;; What onExit returns: a future of the process, completed at its exit. Its
-;; own class name, so it does not shadow fastbb.jdk's CompletableFuture.
+;; own class name, so it does not shadow snabb.jdk's CompletableFuture.
 (defhost ExitFuture "java.lang.ProcessImpl$ExitFuture" [p]
   {:ifaces [java.util.concurrent.Future]}
   (thenRun [this f] (.thenAccept this (fn [_] (if (fn? f) (f) (.run f)))))
   (thenAccept [this f]
     (let [g (fn [p] (if (fn? f) (f p) (.accept f p)))]
-      (if (poll! p) (g p) (vswap! (fastbb.impl/field* p 6) conj g)))
+      (if (poll! p) (g p) (vswap! (snabb.impl/field* p 6) conj g)))
     this)
   (thenApply [this f] (.thenAccept this f))
   (get [_] (wait! p -1) p)
@@ -239,8 +239,8 @@
   (waitFor [this n unit] (some? (wait! this (max 0 (.toMillis unit n)))))
   (exitValue [this] (or (poll! this) (throw (IllegalThreadStateException. "process hasn't exited"))))
   (isAlive [this] (nil? (poll! this)))
-  (destroy [this] (when (.isAlive this) (fastbb.impl/proc-kill* pid 15)) nil)
-  (destroyForcibly [this] (when (.isAlive this) (fastbb.impl/proc-kill* pid 9)) this)
+  (destroy [this] (when (.isAlive this) (snabb.impl/proc-kill* pid 15)) nil)
+  (destroyForcibly [this] (when (.isAlive this) (snabb.impl/proc-kill* pid 9)) this)
   (supportsNormalTermination [_] true)
   (toHandle [_] (handle pid))
   (info [_] (new* ProcessHandleInfo pid))
@@ -260,7 +260,7 @@
   {}
   (type [_] (java.lang.ProcessBuilder$Redirect$Type/valueOf (if (= kind "FD") "PIPE" kind)))
   (file [_] (when (string? file) (java.io.File. file)))
-  (equals [_ o] (and (instance? Redirect o) (= kind (fastbb.impl/field* o 0)) (= file (.file o))))
+  (equals [_ o] (and (instance? Redirect o) (= kind (snabb.impl/field* o 0)) (= file (.file o))))
   (hashCode [_] (hash [kind file]))
   (toString [_]
     (case kind
@@ -278,7 +278,7 @@
 
 (defn- path-of [f] (if (instance? java.io.File f) (.getPath f) (str f)))
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  Redirect
  (assoc redirects
         "from" (fn [f] (new* Redirect "READ" (path-of f)))
@@ -289,12 +289,12 @@
   "The redirect as proc-spawn* takes it, and a descriptor opened for it
   that the caller closes once the child has it."
   [r]
-  (let [kind (fastbb.impl/field* r 0) f (fastbb.impl/field* r 1)]
+  (let [kind (snabb.impl/field* r 0) f (snabb.impl/field* r 1)]
     (case kind
       "PIPE" [-1 nil]
       "INHERIT" [-2 nil]
       "FD" [f f]
-      (let [fd (fastbb.impl/fd-open* f (case kind "READ" 0 "WRITE" 1 "APPEND" 2))] [fd fd]))))
+      (let [fd (snabb.impl/fd-open* f (case kind "READ" 0 "WRITE" 1 "APPEND" 2))] [fd fd]))))
 
 (defn- spawn
   "Starts the child ProcessBuilder state ST describes."
@@ -306,11 +306,11 @@
         argv (mapv str argv)
         codes (atom [])
         code (fn [r] (let [[c fd] (redirect-code r)] (when fd (swap! codes conj fd)) c))
-        res (try (fastbb.impl/proc-spawn* argv
+        res (try (snabb.impl/proc-spawn* argv
                                           (when env (mapv (fn [[k v]] (str k "=" v)) env))
                                           (some-> dir str)
                                           (code in) (code out) (if merge -3 (code err)))
-                 (finally (run! fastbb.impl/fd-close* @codes)))
+                 (finally (run! snabb.impl/fd-close* @codes)))
         [pid i o e pidfd] res]
     (new* ProcessImpl pid pidfd
           (if (neg? i) null-out (new* PipeOutputStream (volatile! i)))
@@ -361,14 +361,14 @@
     (loop [i 0 prev-out nil procs []]
       (if (= i n)
         (java.util.ArrayList. procs)
-        (let [st @(fastbb.impl/field* (nth pbs i) 0)
+        (let [st @(snabb.impl/field* (nth pbs i) 0)
               st (cond-> st
                    prev-out (assoc :in (redirect-fd prev-out))
                    (< i (dec n)) (assoc :out (redirects "PIPE")))
               p (spawn st)]
           (recur (inc i) (when (< i (dec n)) (take-fd! (.getInputStream p))) (conj procs p)))))))
 
-(fastbb.impl/host-statics!* ProcessBuilder {"startPipeline" start-pipeline})
+(snabb.impl/host-statics!* ProcessBuilder {"startPipeline" start-pipeline})
 
 ;; ---------------------------------------------------------------- Runtime
 
@@ -401,7 +401,7 @@
 
 (def ^:private the-runtime (new* RuntimeImpl))
 
-(fastbb.impl/host-statics!* RuntimeImpl {"getRuntime" (fn [] the-runtime)})
+(snabb.impl/host-statics!* RuntimeImpl {"getRuntime" (fn [] the-runtime)})
 
 
 ;; ---------------------------------------------------------------- signals
@@ -411,7 +411,7 @@
    "USR2" 12 "PIPE" 13 "ALRM" 14 "TERM" 15 "CHLD" 17 "CONT" 18 "TSTP" 20 "TTIN" 21 "TTOU" 22
    "URG" 23 "XCPU" 24 "XFSZ" 25 "VTALRM" 26 "PROF" 27 "WINCH" 28 "IO" 29 "PWR" 30 "SYS" 31})
 
-(def SignalHandler (fastbb.host/interface* "sun.misc.SignalHandler"))
+(def SignalHandler (snabb.host/interface* "sun.misc.SignalHandler"))
 
 (defhost NativeSignalHandler "sun.misc.NativeSignalHandler" [ignore?]
   {:ifaces [SignalHandler]}
@@ -420,7 +420,7 @@
 
 (def ^:private sig-dfl (new* NativeSignalHandler false))
 (def ^:private sig-ign (new* NativeSignalHandler true))
-(fastbb.impl/host-statics!* SignalHandler {"SIG_DFL" sig-dfl "SIG_IGN" sig-ign})
+(snabb.impl/host-statics!* SignalHandler {"SIG_DFL" sig-dfl "SIG_IGN" sig-ign})
 
 (defhost Signal "sun.misc.Signal" [nm number]
   {:new (fn [nm]
@@ -438,7 +438,7 @@
 (def ^:private signal-handlers (volatile! {}))
 
 (defn- signals-ready! [fd]
-  (let [bs (fastbb.impl/fd-read* fd 64)]
+  (let [bs (snabb.impl/fd-read* fd 64)]
     (doseq [b (seq bs)
             :let [n (long b) h (get @signal-handlers n)]
             :when (and h (not (instance? NativeSignalHandler h)))]
@@ -448,8 +448,8 @@
   (let [n (.getNumber sig)
         old (get @signal-handlers n sig-dfl)]
     (if (instance? NativeSignalHandler handler)
-      (fastbb.impl/signal-reset* n (fastbb.impl/field* handler 0))
-      ((requiring-resolve 'fastbb.watch/watch!) (fastbb.impl/signal-catch* n) signals-ready!))
+      (snabb.impl/signal-reset* n (snabb.impl/field* handler 0))
+      ((requiring-resolve 'snabb.watch/watch!) (snabb.impl/signal-catch* n) signals-ready!))
     (vswap! signal-handlers assoc n handler)
     old))
 
@@ -470,14 +470,14 @@
     (vreset! vm-signals-set true)
     (doseq [n [1 2 15]
             :when (not (contains? @signal-handlers n))
-            :when (not (fastbb.impl/signal-ignored?* n))]
+            :when (not (snabb.impl/signal-ignored?* n))]
       (handle-signal (new* Signal (some (fn [[k v]] (when (= v n) k)) signal-numbers) n) (new* VmShutdown)))))
 
-(fastbb.impl/host-statics!* Signal {"handle" handle-signal
+(snabb.impl/host-statics!* Signal {"handle" handle-signal
                                     ;; As Java, only a signal with a handler of its own can be raised.
                                     "raise" (fn [sig]
                                               (let [h (get @signal-handlers (.getNumber sig))]
                                                 (when (or (nil? h) (instance? NativeSignalHandler h))
                                                   (throw (IllegalArgumentException. (str "Unhandled signal: " sig))))
-                                                (fastbb.impl/proc-kill* (first (fastbb.impl/proc-self*)) (.getNumber sig))
+                                                (snabb.impl/proc-kill* (first (snabb.impl/proc-self*)) (.getNumber sig))
                                                 nil))})

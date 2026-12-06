@@ -1,5 +1,5 @@
 // -*- mode: quint; -*-
-// The pumps of lib_proc.zig: how fastbb, on one thread, feeds a child's
+// The pumps of lib_proc.zig: how snabb, on one thread, feeds a child's
 // stdin and collects its stdout and stderr (babashka.process :in, :out
 // :string, :err :string) without the pool threads Java uses. A child runs
 // a fixed program of reads and writes on pipes of Cap bytes each, blocking

@@ -1,4 +1,4 @@
-(ns fastbb.gens.core
+(ns snabb.gens.core
   "Generators only: programs in the core subset that model/quint/eval.qnt
   runs (ints, booleans, keywords, strings, nil, if, do, let, fn, loop/recur,
   try/catch/finally, throw, println, and, or, when). Typed, so every program

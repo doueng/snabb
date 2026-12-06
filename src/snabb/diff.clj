@@ -1,4 +1,4 @@
-(ns fastbb.diff
+(ns snabb.diff
   "The differential harness. Runs one program on one runtime in its own
   process and returns an Outcome: the printed value of its last form or the
   exception it threw, and what it wrote. Compares a candidate's Outcome with
@@ -9,7 +9,7 @@
             [clojure.edn :as edn]
             [clojure.string :as str]
             [edamame.core :as e]
-            [fastbb.bench :as bench]))
+            [snabb.bench :as bench]))
 
 (def timeout-ms 10000)
 ;; A case that names a URL may wait on the network: badssl.com's TLS alone
@@ -33,7 +33,7 @@
 (defn run-case
   "The Outcome of CASE's :program on RUNTIME (a runtimes.edn entry)."
   [runtime {:keys [program cp]}]
-  (let [dir (fs/create-temp-dir {:prefix "fastbb-case"})
+  (let [dir (fs/create-temp-dir {:prefix "snabb-case"})
         prog (str (fs/path dir "prog.clj"))
         out (str (fs/path dir "outcome.edn"))
         wrap (str (fs/path dir "wrap.clj"))]
@@ -60,7 +60,7 @@
   [[#"0x[0-9a-f]{4,}" "0xADDR"]
    [#"(--|__|eval|G__|p__|fn_)\d+" "$1N"]
    [#"@[0-9a-f]{5,}" "@ADDR"]
-   [#"/tmp/fastbb-case\d+" "/tmp/CASE"]])
+   [#"/tmp/snabb-case\d+" "/tmp/CASE"]])
 
 (defn normalize [s]
   (when s (reduce (fn [s [re r]] (str/replace s re r)) s noise)))

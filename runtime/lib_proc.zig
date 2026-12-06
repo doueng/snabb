@@ -1,11 +1,11 @@
 //! Child processes behind java.lang.Process and babashka.process
-//! (clj/process.clj): fork and exec, pipes, waiting, signals. fastbb runs
+//! (clj/process.clj): fork and exec, pipes, waiting, signals. snabb runs
 //! one thread, so the copies Java runs on pool threads (feeding :in,
 //! collecting :out :string) are pumps here: every call that blocks on a
 //! child (a read of its output, a write to its input, waiting for its exit)
 //! polls the pumps' descriptors too and services whichever is ready, so a
 //! child that fills one pipe while the script waits on another never
-//! deadlocks. Names are fastbb.impl/proc-*, pump-* and fd-*. Pump buffers
+//! deadlocks. Names are snabb.impl/proc-*, pump-* and fd-*. Pump buffers
 //! are the page allocator's, outside the value heap, each freed when its
 //! pump is taken.
 const std = @import("std");
@@ -29,7 +29,7 @@ extern "c" fn strerror(errnum: c_int) [*:0]const u8;
 extern "c" var environ: [*:null]?[*:0]u8;
 
 fn arity(args: []Value, n: usize, name: []const u8) E!void {
-    if (args.len != n) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: fastbb.impl/{s}", .{ args.len, name });
+    if (args.len != n) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: snabb.impl/{s}", .{ args.len, name });
 }
 
 fn strArg(v: Value, what: []const u8) E![]const u8 {
@@ -525,7 +525,7 @@ fn fdOpen(args: []Value) E!Value {
 
 /// (fd-lock* fd kind wait?) -> a POSIX record lock on all of fd's file, as
 /// the JVM's FileChannel.lock and tryLock take one (fcntl), so a bb and a
-/// fastbb process exclude each other: kind 0 shared, 1 exclusive, 2
+/// snabb process exclude each other: kind 0 shared, 1 exclusive, 2
 /// unlocks. True once held; false when another process holds a conflicting
 /// lock and wait? is false. With wait? it blocks, as Java's lock does.
 fn fdLock(args: []Value) E!Value {

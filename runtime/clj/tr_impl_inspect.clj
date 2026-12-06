@@ -1,9 +1,9 @@
 ;; Vendored from org.clojure/tools.reader 1.5.2 (clojure/tools/reader/impl/inspect.clj), the version bb
 ;; bundles, under the Eclipse Public License 1.0 below, as a private copy for
 ;; edamame, as bb compiles it in: bb exposes only part of clojure.tools.reader.
-;; Changes: the namespace is fastbb.tools-reader.impl.inspect (clojure.tools.reader.* renamed to
-;; fastbb.tools-reader.* throughout); the <map seq> methods of Java's
-;; PersistentArrayMap$Seq and PersistentHashMap$NodeSeq are left out, as fbb
+;; Changes: the namespace is snabb.tools-reader.impl.inspect (clojure.tools.reader.* renamed to
+;; snabb.tools-reader.* throughout); the <map seq> methods of Java's
+;; PersistentArrayMap$Seq and PersistentHashMap$NodeSeq are left out, as snabb
 ;; has neither class.
 ;;   Copyright (c) Russ Olsen, Nicola Mometto, Rich Hickey & contributors.
 ;;   The use and distribution terms for this software are covered by the
@@ -13,7 +13,7 @@
 ;;   the terms of this license.
 ;;   You must not remove this notice, or any other, from this software.
 
-(ns fastbb.tools-reader.impl.inspect)
+(ns snabb.tools-reader.impl.inspect)
 
 (declare inspect*)
 

@@ -1,7 +1,7 @@
 //! babashka.ffi's native half (clj/ffi.clj): C functions linked into the
 //! binary, found by name, called with the AAPCS64 convention; native memory
 //! read and written by address; and callbacks, a fixed pool of C entry points
-//! that call Clojure fns. fbb is static and cannot dlopen, so the libraries
+//! that call Clojure fns. snabb is static and cannot dlopen, so the libraries
 //! are the ones linked in: SQLite (build.zig) and libc.
 //!
 //! A call passes up to 8 integer or pointer arguments in x0-x7, up to 8
@@ -322,7 +322,7 @@ const libc_names = [_][]const u8{
 
 const Sym = struct { name: []const u8, addr: *const anyopaque };
 
-/// fbb's own: posix_spawn with glibc's closefrom and tcsetpgrp actions.
+/// snabb's own: posix_spawn with glibc's closefrom and tcsetpgrp actions.
 const own_syms = [_]Sym{
     .{ .name = "posix_spawn", .addr = @ptrCast(&spawn.spawn) },
     .{ .name = "posix_spawnp", .addr = @ptrCast(&spawn.spawnp) },
@@ -349,7 +349,7 @@ fn sym(args: []Value) E!Value {
 }
 
 fn arity(args: []Value, n: usize, name: []const u8) E!void {
-    if (args.len != n) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: fastbb.impl/{s}", .{ args.len, name });
+    if (args.len != n) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: snabb.impl/{s}", .{ args.len, name });
 }
 
 fn strArg(v: Value) E![]const u8 {

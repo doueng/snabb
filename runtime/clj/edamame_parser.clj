@@ -1,7 +1,7 @@
 ;; Vendored from borkdude/edamame 1.6.44 (edamame/impl/parser.cljc), the version bb bundles,
 ;; under the Eclipse Public License 1.0, as its project.clj declares.
-;; Changes: it reads through fastbb's private tools.reader copy
-;; (clojure.tools.reader.* renamed to fastbb.tools-reader.*).
+;; Changes: it reads through snabb's private tools.reader copy
+;; (clojure.tools.reader.* renamed to snabb.tools-reader.*).
 
 (ns edamame.impl.parser
   "This code is largely inspired by rewrite-clj(sc), so thanks to all
@@ -10,24 +10,24 @@
   (:require
    #?(:cljd [edamame.impl.cljd-shim :as edn]
       :cljs [cljs.tools.reader.edn :as edn]
-      :cljr [fastbb.tools-reader.edn :as edn]
-      :clj  [fastbb.tools-reader.edn :as edn])
+      :cljr [snabb.tools-reader.edn :as edn]
+      :clj  [snabb.tools-reader.edn :as edn])
    #?(:cljd [edamame.impl.cljd-reader-types :as r]
       :cljs [cljs.tools.reader.reader-types :as r]
-      :cljr [fastbb.tools-reader.reader-types :as r]
-      :clj  [fastbb.tools-reader.reader-types :as r])
+      :cljr [snabb.tools-reader.reader-types :as r]
+      :clj  [snabb.tools-reader.reader-types :as r])
    #?(:cljd [edamame.impl.cljd-shim :as i]
       :cljs [cljs.tools.reader.impl.inspect :as i]
-      :cljr [fastbb.tools-reader.impl.inspect :as i]
-      :clj  [fastbb.tools-reader.impl.inspect :as i])
+      :cljr [snabb.tools-reader.impl.inspect :as i]
+      :clj  [snabb.tools-reader.impl.inspect :as i])
    #?(:cljd [edamame.impl.cljd-shim :as utils :refer [namespace-keys reader-conditional]]
       :cljs [cljs.tools.reader.impl.utils :refer [namespace-keys reader-conditional]]
-      :cljr [fastbb.tools-reader.impl.utils :as utils :refer [namespace-keys whitespace?]]
-      :clj [fastbb.tools-reader.impl.utils :as utils :refer [namespace-keys]])
+      :cljr [snabb.tools-reader.impl.utils :as utils :refer [namespace-keys whitespace?]]
+      :clj [snabb.tools-reader.impl.utils :as utils :refer [namespace-keys]])
    #?(:cljd [edamame.impl.cljd-shim :as commons]
       :cljs [cljs.tools.reader.impl.commons :as commons]
-      :cljr [fastbb.tools-reader.impl.commons :as commons]
-      :clj [fastbb.tools-reader.impl.commons :as commons])
+      :cljr [snabb.tools-reader.impl.commons :as commons]
+      :clj [snabb.tools-reader.impl.commons :as commons])
    #?(:cljs [cljs.tagged-literals :refer [*cljs-data-readers*]])
    [clojure.string :as str]
    [edamame.impl.macros :as macros]
@@ -848,9 +848,9 @@
 
 (defn buf [reader]
   #?(:cljd (r/log-string reader)
-     :clj (:buffer @(.source-log-frames ^fastbb.tools_reader.reader_types.SourceLoggingPushbackReader reader))
+     :clj (:buffer @(.source-log-frames ^snabb.tools_reader.reader_types.SourceLoggingPushbackReader reader))
      :cljs (:buffer @(.-frames reader))
-     :cljr (:buffer @(.source-log-frames ^fastbb.tools_reader.reader_types.SourceLoggingPushbackReader reader))))
+     :cljr (:buffer @(.source-log-frames ^snabb.tools_reader.reader_types.SourceLoggingPushbackReader reader))))
 
 (defn parse-next
   ([ctx reader] (parse-next ctx reader nil))

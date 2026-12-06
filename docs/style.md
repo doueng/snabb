@@ -1,4 +1,4 @@
-# fastbb style
+# snabb style
 
 TigerBeetle's TIGER_STYLE ( https://github.com/tigerbeetle/tigerbeetle/blob/main/docs/TIGER_STYLE.md )
 adapted to a language runtime: safety first, then performance, then the
@@ -111,8 +111,8 @@ in debug builds. Error unions become return codes checked with a
 
 ## The Clojure harness
 
-- Generators (test/fastbb/gens) only produce; properties
-  (test/fastbb/props) only judge; neither imports the other.
+- Generators (test/snabb/gens) only produce; properties
+  (test/snabb/props) only judge; neither imports the other.
 - Every loop over external data asserts a bound (`files-max`, `cases-max`,
   `nodes-max`, `runs-max`), and the thread pool has a fixed size.
 - Keep files parinfer-stable: closing parens trail, indentation follows

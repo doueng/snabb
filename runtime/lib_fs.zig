@@ -1,6 +1,6 @@
 //! The file system calls behind java.io.File and java.nio.file (clj/host.clj):
 //! each native is one system call on a path string, and the classes around
-//! them are Clojure. Names are fastbb.impl/file-*.
+//! them are Clojure. Names are snabb.impl/file-*.
 const std = @import("std");
 const sys = @import("sys.zig");
 const value = @import("value.zig");
@@ -16,7 +16,7 @@ const posix = std.posix;
 const regex = @import("regex.zig");
 
 fn arity(args: []Value, n: usize, name: []const u8) E!void {
-    if (args.len != n) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: fastbb.impl/{s}", .{ args.len, name });
+    if (args.len != n) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: snabb.impl/{s}", .{ args.len, name });
 }
 
 /// A path argument as a NUL-terminated copy, for the C calls.
@@ -190,7 +190,7 @@ fn addClasspathF(args: []Value) E!Value {
 var user_dir_buf: [posix.PATH_MAX]u8 = undefined;
 var user_dir: ?[]const u8 = null;
 
-/// Java's user.dir: the working directory fbb started in (main reads it
+/// Java's user.dir: the working directory snabb started in (main reads it
 /// first thing), fixed from then on as the JVM's is, so a chdir through
 /// babashka.ffi, or the directory's removal, leaves it be.
 pub fn userDir() ?[]const u8 {

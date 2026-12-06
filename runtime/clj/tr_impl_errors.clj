@@ -1,8 +1,8 @@
 ;; Vendored from org.clojure/tools.reader 1.5.2 (clojure/tools/reader/impl/errors.clj), the version bb
 ;; bundles, under the Eclipse Public License 1.0 below, as a private copy for
 ;; edamame, as bb compiles it in: bb exposes only part of clojure.tools.reader.
-;; Changes: the namespace is fastbb.tools-reader.impl.errors (clojure.tools.reader.* renamed to
-;; fastbb.tools-reader.* throughout).
+;; Changes: the namespace is snabb.tools-reader.impl.errors (clojure.tools.reader.* renamed to
+;; snabb.tools-reader.* throughout).
 ;;   Copyright (c) Russ Olsen, Nicola Mometto, Rich Hickey & contributors.
 ;;   The use and distribution terms for this software are covered by the
 ;;   Eclipse Public License 1.0 (http://opensource.org/licenses/eclipse-1.0.php)
@@ -11,9 +11,9 @@
 ;;   the terms of this license.
 ;;   You must not remove this notice, or any other, from this software.
 
-(ns fastbb.tools-reader.impl.errors
-  (:require [fastbb.tools-reader.reader-types :as types]
-            [fastbb.tools-reader.impl.inspect :as i]))
+(ns snabb.tools-reader.impl.errors
+  (:require [snabb.tools-reader.reader-types :as types]
+            [snabb.tools-reader.impl.inspect :as i]))
 
 (defn- location-details [rdr ex-type]
   (let [details {:type :reader-exception

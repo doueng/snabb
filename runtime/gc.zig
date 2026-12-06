@@ -154,7 +154,7 @@ pub fn enable() void {
     // generational minor/major cycle keeps RSS low and pauses sub-millisecond.
     heap.budget_bytes = budget_min;
     // Close on exec: a child that inherited it would read its own pagemap
-    // with it only by chance, and each generation of fbb kept one more.
+    // with it only by chance, and each generation of snabb kept one more.
     pagemap_fd = sys.open("/proc/self/pagemap", .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0) catch null;
     on = true;
 }

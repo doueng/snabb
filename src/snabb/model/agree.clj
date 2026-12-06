@@ -1,16 +1,16 @@
-(ns fastbb.model.agree
+(ns snabb.model.agree
   "The model and bb must agree. bb model [N] draws N programs from
-  fastbb.gens.core at a fixed seed, runs each on bb, writes them as
+  snabb.gens.core at a fixed seed, runs each on bb, writes them as
   corpus/model.edn (layer :model, so every runtime is held to them) and
   writes model/quint/generated.qnt, one quint test per program that runs
   eval.qnt's machine and expects bb's value and output. quint test on that
   file is then the check that the model is a faithful reference."
   (:require [clojure.pprint :as pp]
             [clojure.string :as str]
-            [fastbb.corpus.generate :as generate]
-            [fastbb.diff :as diff]
-            [fastbb.gens.core :as gcore]
-            [fastbb.model.export :as export]))
+            [snabb.corpus.generate :as generate]
+            [snabb.diff :as diff]
+            [snabb.gens.core :as gcore]
+            [snabb.model.export :as export]))
 
 (def seed 2249)
 (def fuel 3000)
@@ -26,7 +26,7 @@
                      "  pure val " t ": Prog = " text "\n"
                      "  run " t "Test = load(" t ", " root ").then(steps(Fuel)).expect(" (export/expectation o) ")\n"))]
     (spit "corpus/model.edn"
-          (str ";; Core-subset programs from fastbb.gens.core at seed " seed ", by bb model. The\n"
+          (str ";; Core-subset programs from snabb.gens.core at seed " seed ", by bb model. The\n"
                ";; Quint model computes bb's answer for each (model/quint/generated.qnt).\n"
                (with-out-str (pp/pprint (mapv #(dissoc % :form) cases)))))
     (spit "model/quint/generated.qnt"

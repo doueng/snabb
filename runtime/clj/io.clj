@@ -1,4 +1,4 @@
-;; clojure.java.io over fastbb's host classes (clj/host.clj): files and
+;; clojure.java.io over snabb's host classes (clj/host.clj): files and
 ;; URLs, and readers and writers on files. A reader on a file holds its
 ;; whole text; a writer writes through to the file.
 (ns clojure.java.io
@@ -70,9 +70,9 @@
         (instance? java.io.File x) (java.io.BufferedReader. (java.io.FileReader. x))
         (instance? java.io.InputStream x) (java.io.BufferedReader. (java.io.InputStreamReader. x))
         (bytes? x) (java.io.BufferedReader. (java.io.StringReader. (String. ^bytes x)))
-        (fastbb.impl/method* x :getInputStream) (reader (.getInputStream x))
+        (snabb.impl/method* x :getInputStream) (reader (.getInputStream x))
         (string? x) (cond (re-find #"^https?:" x) (java.io.BufferedReader. (java.io.InputStreamReader. (http-stream x)))
-                          (re-find #"^jar:" x) (throw (java.io.IOException. (str "fastbb cannot open jar URLs: " x)))
+                          (re-find #"^jar:" x) (throw (java.io.IOException. (str "snabb cannot open jar URLs: " x)))
                           :else (java.io.BufferedReader. (java.io.FileReader. (if (str/starts-with? x "file:") (subs x 5) x))))
         (instance? java.net.URL x) (reader (str x))
         (instance? java.net.URI x) (reader (str x))
@@ -83,12 +83,12 @@
   [x & opts]
   (let [{:keys [append]} (apply hash-map opts)]
     (cond (writer? x) x
-          (instance? java.io.File x) (fastbb.impl/file-writer* (.getPath x) append)
-          (string? x) (fastbb.impl/file-writer* x append)
+          (instance? java.io.File x) (snabb.impl/file-writer* (.getPath x) append)
+          (string? x) (snabb.impl/file-writer* x append)
           ;; A child's stdin (clj/process.clj): a writer straight to its pipe.
-          (instance? fastbb.process/PipeOutputStream x) (fastbb.impl/fd-writer* (fastbb.process/take-fd! x))
+          (instance? snabb.process/PipeOutputStream x) (snabb.impl/fd-writer* (snabb.process/take-fd! x))
           (instance? java.io.OutputStream x) (java.io.OutputStreamWriter. x (or (:encoding (apply hash-map opts)) "UTF-8"))
-          (fastbb.impl/method* x :write) x
+          (snabb.impl/method* x :write) x
           :else (throw (IllegalArgumentException. (str "Cannot open <" (pr-str x) "> as a Writer."))))))
 
 (defn input-stream
@@ -101,7 +101,7 @@
         (string? x) (java.io.BufferedInputStream. (java.io.FileInputStream. x))
         (instance? java.net.URL x) (input-stream (str x))
         (instance? java.net.URI x) (input-stream (str x))
-        (fastbb.impl/method* x :getInputStream) (.getInputStream x)
+        (snabb.impl/method* x :getInputStream) (.getInputStream x)
         :else (throw (IllegalArgumentException. (str "Cannot open <" (pr-str x) "> as an InputStream.")))))
 
 (defn output-stream
@@ -112,7 +112,7 @@
           (instance? java.io.File x) (java.io.BufferedOutputStream. (java.io.FileOutputStream. x (boolean append)))
           (string? x) (java.io.BufferedOutputStream. (java.io.FileOutputStream. (if (str/starts-with? x "file:") (subs x 5) x) (boolean append)))
           (instance? java.net.URL x) (output-stream (.getPath x) :append append)
-          (fastbb.impl/method* x :getOutputStream) (.getOutputStream x)
+          (snabb.impl/method* x :getOutputStream) (.getOutputStream x)
           :else (throw (IllegalArgumentException. (str "Cannot open <" (pr-str x) "> as an OutputStream."))))))
 
 (declare copy-text)
@@ -127,7 +127,7 @@
                    (instance? java.io.InputStream input) (.readAllBytes input)
                    (instance? java.io.File input) (.readAllBytes (java.io.FileInputStream. input))
                    (string? input) (.getBytes input "UTF-8")
-                   (reader? input) (.getBytes (fastbb.impl/reader-rest* input) "UTF-8")
+                   (reader? input) (.getBytes (snabb.impl/reader-rest* input) "UTF-8")
                    :else (.getBytes (slurp input) "UTF-8"))]
       (.write output bs)
       (.flush output)
@@ -138,7 +138,7 @@
   (if (and (instance? java.io.File output) (or (bytes? input) (instance? java.io.InputStream input) (instance? java.io.File input)))
     (with-open [o (java.io.FileOutputStream. output)] (copy input o))
     (let [text (cond (string? input) input
-                     (reader? input) (fastbb.impl/reader-rest* input)
+                     (reader? input) (snabb.impl/reader-rest* input)
                      (bytes? input) (String. input)
                      :else (slurp input))]
       (if (writer? output)
@@ -166,5 +166,5 @@
                ;; Under the entry made absolute and normal, as bb's classpath is.
                (let [f (java.io.File. (str (.normalize (.toAbsolutePath (.toPath (java.io.File. dir))))) n)]
                  (when (.exists f) (.toURL (.toURI (.getAbsoluteFile f))))))
-             (fastbb.impl/classpath*)))
+             (snabb.impl/classpath*)))
   ([n _loader] (resource n)))

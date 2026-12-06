@@ -393,7 +393,7 @@
   :out "",
   :exit 0},
  :effects-classpath-add
- {:value "[42 \"/tmp/fastbb-case15411810734733913912/lib\"]",
+ {:value "[42 \"/tmp/snabb-case15411810734733913912/lib\"]",
   :out "",
   :exit 0},
  :effects-cli-system-property
@@ -468,7 +468,7 @@
   :exit 0},
  :effects-fs-absolute
  {:value
-  "[true false true \"/tmp/fastbb-case10021053210630799146/x/y\" false]",
+  "[true false true \"/tmp/snabb-case10021053210630799146/x/y\" false]",
   :out "",
   :exit 0},
  :effects-fs-attrs

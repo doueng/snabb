@@ -1,8 +1,8 @@
 ;; Vendored from org.clojure/tools.reader 1.5.2 (clojure/tools/reader/impl/commons.clj), the version bb
 ;; bundles, under the Eclipse Public License 1.0 below, as a private copy for
 ;; edamame, as bb compiles it in: bb exposes only part of clojure.tools.reader.
-;; Changes: the namespace is fastbb.tools-reader.impl.commons (clojure.tools.reader.* renamed to
-;; fastbb.tools-reader.* throughout).
+;; Changes: the namespace is snabb.tools-reader.impl.commons (clojure.tools.reader.* renamed to
+;; snabb.tools-reader.* throughout).
 ;;   Copyright (c) Nicola Mometto, Rich Hickey & contributors.
 ;;   The use and distribution terms for this software are covered by the
 ;;   Eclipse Public License 1.0 (http://opensource.org/licenses/eclipse-1.0.php)
@@ -11,11 +11,11 @@
 ;;   the terms of this license.
 ;;   You must not remove this notice, or any other, from this software.
 
-(ns fastbb.tools-reader.impl.commons
+(ns snabb.tools-reader.impl.commons
   (:refer-clojure :exclude [char])
-  (:require [fastbb.tools-reader.reader-types :refer [peek-char read-char]]
-            [fastbb.tools-reader.impl.errors :refer [reader-error]]
-            [fastbb.tools-reader.impl.utils :refer [numeric? newline? char]])
+  (:require [snabb.tools-reader.reader-types :refer [peek-char read-char]]
+            [snabb.tools-reader.impl.errors :refer [reader-error]]
+            [snabb.tools-reader.impl.utils :refer [numeric? newline? char]])
   (:import (clojure.lang BigInt Numbers)
            (java.util.regex Pattern Matcher)
            java.lang.reflect.Constructor))

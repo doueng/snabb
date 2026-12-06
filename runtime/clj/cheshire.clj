@@ -42,7 +42,7 @@
   ([obj] (generate-string obj nil))
   ([obj opt-map]
    (let [opts (if (string? opt-map) {:date-format opt-map} opt-map)]
-     (fastbb.impl/json-generate* obj (:pretty opts) (:escape-non-ascii opts) (:key-fn opts) (encode-other opts)))))
+     (snabb.impl/json-generate* obj (:pretty opts) (:escape-non-ascii opts) (:key-fn opts) (encode-other opts)))))
 
 (defn generate-stream
   "Returns a BufferedWriter for the given Clojure object with the JSON-encoded
@@ -75,14 +75,14 @@
    (when string
      (let [s (str string) kf (coerce-key-fn key-fn)]
        (if (array-first? s)
-         (lazy-seq (fastbb.impl/json-parse1* s kf))
-         (fastbb.impl/json-parse1* s kf))))))
+         (lazy-seq (snabb.impl/json-parse1* s kf))
+         (snabb.impl/json-parse1* s kf))))))
 
 (defn parse-string-strict
   ([string] (parse-string-strict string nil nil))
   ([string key-fn] (parse-string-strict string key-fn nil))
   ([string key-fn array-coerce-fn]
-   (when string (fastbb.impl/json-parse1* (str string) (coerce-key-fn key-fn)))))
+   (when string (snabb.impl/json-parse1* (str string) (coerce-key-fn key-fn)))))
 
 (defn parse-stream
   "Returns the Clojure object corresponding to the given reader, reader must
@@ -90,7 +90,7 @@
   ([rdr] (parse-stream rdr nil nil))
   ([rdr key-fn] (parse-stream rdr key-fn nil))
   ([rdr key-fn array-coerce-fn]
-   (when rdr (fastbb.impl/json-parse1* (slurp rdr) (coerce-key-fn key-fn)))))
+   (when rdr (snabb.impl/json-parse1* (slurp rdr) (coerce-key-fn key-fn)))))
 
 (defn parse-stream-strict
   ([rdr] (parse-stream rdr nil nil))
@@ -99,7 +99,7 @@
 
 (defn- parsed-from [s kf pos]
   (lazy-seq
-   (when-let [[v end] (fastbb.impl/json-parse* s kf pos)]
+   (when-let [[v end] (snabb.impl/json-parse* s kf pos)]
      (cons v (parsed-from s kf end)))))
 
 (defn parsed-seq

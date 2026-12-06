@@ -3,11 +3,11 @@
 ;; exchange per send (http-send*). Redirects, authentication retries and
 ;; cookies are done here as the JDK's filters do them; sendAsync runs the
 ;; send and returns a completed CompletableFuture.
-(ns fastbb.net
-  (:require [fastbb.host :refer [defhost defenum new*]]))
+(ns snabb.net
+  (:require [snabb.host :refer [defhost defenum new*]]))
 
 (defn- call-fn [f & args]
-  (if (fn? f) (apply f args) (let [m (some #(fastbb.impl/method* f %) [:apply :accept :get :test])] (apply m f args))))
+  (if (fn? f) (apply f args) (let [m (some #(snabb.impl/method* f %) [:apply :accept :get :test])] (apply m f args))))
 
 ;; ---------------------------------------------------------------- addresses
 
@@ -36,7 +36,7 @@
 (defn- ipv6-str [bs]
   (clojure.string/join ":" (map (fn [[a b]] (format "%x" (+ (* 256 a) b))) (partition 2 bs))))
 
-(def InetAddress (fastbb.host/interface* "java.net.InetAddress"))
+(def InetAddress (snabb.host/interface* "java.net.InetAddress"))
 
 (declare inet*)
 
@@ -69,21 +69,21 @@
 (defn- all-by-name [host]
   (cond (or (nil? host) (= "" host)) [(inet* "localhost" [127 0 0 1])]
         (literal-bytes host) [(inet* nil (literal-bytes host))]
-        :else (let [addrs (fastbb.impl/net-resolve* host)]
+        :else (let [addrs (snabb.impl/net-resolve* host)]
                 (when (empty? addrs) (throw (java.net.UnknownHostException. (str host ": Name or service not known"))))
                 (mapv #(inet* host (literal-bytes %)) addrs))))
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  InetAddress
  {"getByName" (fn [h] (first (all-by-name h)))
   "getAllByName" (fn [h] (into-array InetAddress (all-by-name h)))
-  "getLocalHost" (fn [] (let [h (fastbb.impl/net-hostname*)]
-                          (inet* h (or (some-> (try (first (fastbb.impl/net-resolve* h)) (catch Exception _ nil)) literal-bytes) [127 0 1 1]))))
+  "getLocalHost" (fn [] (let [h (snabb.impl/net-hostname*)]
+                          (inet* h (or (some-> (try (first (snabb.impl/net-resolve* h)) (catch Exception _ nil)) literal-bytes) [127 0 1 1]))))
   "getLoopbackAddress" (fn [] (inet* "localhost" [127 0 0 1]))
   "getByAddress" (fn ([bs] (inet* nil (mapv #(bit-and % 0xff) bs)))
                      ([h bs] (inet* h (mapv #(bit-and % 0xff) bs))))})
 
-(def SocketAddress (fastbb.host/interface* "java.net.SocketAddress"))
+(def SocketAddress (snabb.host/interface* "java.net.SocketAddress"))
 
 (defhost InetSocketAddress "java.net.InetSocketAddress" [host addr port]
   {:ifaces [SocketAddress]
@@ -118,7 +118,7 @@
 
 (def ^:private no-proxy (new* Proxy (java.net.Proxy$Type/valueOf "DIRECT") nil))
 
-(fastbb.impl/host-statics!* Proxy {"NO_PROXY" no-proxy})
+(snabb.impl/host-statics!* Proxy {"NO_PROXY" no-proxy})
 
 (defhost ProxySelector "java.net.ProxySelector" []
   {}
@@ -127,7 +127,7 @@
 
 (def ^:private default-selector (new* ProxySelector))
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  ProxySelector
  {"getDefault" (fn [] default-selector)
   "setDefault" (fn [_] nil)
@@ -145,7 +145,7 @@
   (getPasswordAuthentication [_] nil)
   (requestPasswordAuthenticationInstance [this & _] (.getPasswordAuthentication this)))
 
-(fastbb.impl/host-statics!* Authenticator {"setDefault" (fn [_] nil)})
+(snabb.impl/host-statics!* Authenticator {"setDefault" (fn [_] nil)})
 
 ;; ---------------------------------------------------------------- cookies
 
@@ -187,7 +187,7 @@
   (let [[nv & attrs] (map clojure.string/trim (clojure.string/split (str header) #";"))
         [n v] (clojure.string/split nv #"=" 2)
         c (HttpCookie. (clojure.string/trim n) (clojure.string/trim (or v "")))]
-    (vswap! (fastbb.impl/field* c 0) assoc :created (System/currentTimeMillis) :version 0)
+    (vswap! (snabb.impl/field* c 0) assoc :created (System/currentTimeMillis) :version 0)
     (doseq [a attrs]
       (let [[k v] (clojure.string/split a #"=" 2)
             k (clojure.string/lower-case (clojure.string/trim k))]
@@ -200,7 +200,7 @@
           nil)))
     c))
 
-(def CookieStore (fastbb.host/interface* "java.net.CookieStore"))
+(def CookieStore (snabb.host/interface* "java.net.CookieStore"))
 
 (defhost InMemoryCookieStore "java.net.InMemoryCookieStore" [cookies]
   {:ifaces [CookieStore]}
@@ -215,9 +215,9 @@
 
 (defenum CookiePolicyKind "java.net.CookiePolicy$Kind" ["ACCEPT_ALL" "ACCEPT_NONE" "ACCEPT_ORIGINAL_SERVER"])
 
-(def CookiePolicy (fastbb.host/interface* "java.net.CookiePolicy"))
+(def CookiePolicy (snabb.host/interface* "java.net.CookiePolicy"))
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  CookiePolicy
  {"ACCEPT_ALL" (java.net.CookiePolicy$Kind/valueOf "ACCEPT_ALL")
   "ACCEPT_NONE" (java.net.CookiePolicy$Kind/valueOf "ACCEPT_NONE")
@@ -275,7 +275,7 @@
 
 ;; ---------------------------------------------------------------- body publishers
 
-(def BodyPublisher (fastbb.host/interface* "java.net.http.HttpRequest$BodyPublisher"))
+(def BodyPublisher (snabb.host/interface* "java.net.http.HttpRequest$BodyPublisher"))
 
 ;; bytes-fn gives the body when the request is sent; len is -1 when unknown.
 (defhost Publisher "jdk.internal.net.http.RequestPublishers$ByteArrayPublisher" [bytes-fn len]
@@ -289,9 +289,9 @@
     (doseq [a arrays] (.write out a))
     (.toByteArray out)))
 
-(def BodyPublishers (fastbb.impl/host-class* "java.net.http.HttpRequest$BodyPublishers" nil [] [] {}))
+(def BodyPublishers (snabb.impl/host-class* "java.net.http.HttpRequest$BodyPublishers" nil [] [] {}))
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  BodyPublishers
  {"noBody" (fn [] (publisher (constantly nil) 0))
   "ofString" (fn ([s] (let [b (.getBytes (str s) "UTF-8")] (publisher (constantly b) (alength b))))
@@ -304,11 +304,11 @@
                (when-not (.exists (.toFile p)) (throw (java.io.FileNotFoundException. (str p " not found"))))
                (publisher #(java.nio.file.Files/readAllBytes p) (.length (.toFile p))))
   "concat" (fn [& ps] (let [ps (if (and (= 1 (count ps)) (some-> (first ps) class .isArray)) (seq (first ps)) ps)]
-                         (publisher #(concat-bytes (keep (fn [p] ((fastbb.impl/field* p 0))) ps)) -1)))})
+                         (publisher #(concat-bytes (keep (fn [p] ((snabb.impl/field* p 0))) ps)) -1)))})
 
 ;; ---------------------------------------------------------------- body handlers
 
-(def BodyHandler (fastbb.host/interface* "java.net.http.HttpResponse$BodyHandler"))
+(def BodyHandler (snabb.host/interface* "java.net.http.HttpResponse$BodyHandler"))
 
 ;; f takes the response's [status headers bytes] and gives the body.
 (defhost Handler "jdk.internal.net.http.ResponseBodyHandlers$Handler" [f]
@@ -319,9 +319,9 @@
 (defn- charset-of [headers]
   (or (some->> (.orElse (.firstValue headers "content-type") nil) (re-find #"(?i)charset=\"?([^;\"\s]+)") second) "UTF-8"))
 
-(def BodyHandlers (fastbb.impl/host-class* "java.net.http.HttpResponse$BodyHandlers" nil [] [] {}))
+(def BodyHandlers (snabb.impl/host-class* "java.net.http.HttpResponse$BodyHandlers" nil [] [] {}))
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  BodyHandlers
  {"ofString" (fn ([] (handler (fn [_ h b] (String. b (charset-of h)))))
                  ([cs] (handler (fn [_ _ b] (String. b (str cs))))))
@@ -329,7 +329,7 @@
   "ofInputStream" (fn [] (handler (fn [_ _ b] (java.io.ByteArrayInputStream. b))))
   "discarding" (fn [] (handler (fn [_ _ _] nil)))
   "replacing" (fn [v] (handler (fn [_ _ _] v)))
-  "ofLines" (fn [] (handler (fn [_ h b] (fastbb.jdk/stream* (clojure.string/split-lines (String. b (charset-of h)))))))
+  "ofLines" (fn [] (handler (fn [_ h b] (snabb.jdk/stream* (clojure.string/split-lines (String. b (charset-of h)))))))
   "ofFile" (fn ([p] (handler (fn [_ _ b] (java.nio.file.Files/write p b (make-array java.nio.file.OpenOption 0)) p)))
                ([p _opts] (handler (fn [_ _ b] (java.nio.file.Files/write p b (make-array java.nio.file.OpenOption 0)) p))))})
 
@@ -353,7 +353,7 @@
   (when (re-find #"[\r\n]" (str v))
     (throw (IllegalArgumentException. (str "invalid header value for header '" n "'")))))
 
-(def HttpRequest (fastbb.host/interface* "java.net.http.HttpRequest"))
+(def HttpRequest (snabb.host/interface* "java.net.http.HttpRequest"))
 
 (defhost Request "jdk.internal.net.http.ImmutableHttpRequest" [m]
   {:ifaces [HttpRequest]}
@@ -399,7 +399,7 @@
     (when-not (:uri @st) (throw (IllegalStateException. "uri is null")))
     (new* Request @st)))
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  HttpRequest
  {"newBuilder" (fn ([] (new* RequestBuilder (volatile! {:method "GET" :headers []})))
                    ([u] (.uri (new* RequestBuilder (volatile! {:method "GET" :headers []})) u)))
@@ -407,7 +407,7 @@
 
 ;; ---------------------------------------------------------------- responses
 
-(def HttpResponse (fastbb.host/interface* "java.net.http.HttpResponse"))
+(def HttpResponse (snabb.host/interface* "java.net.http.HttpResponse"))
 
 (defhost Response "jdk.internal.net.http.HttpResponseImpl" [m]
   {:ifaces [HttpResponse]}
@@ -426,7 +426,7 @@
 (defn- exchange
   "One request on the wire: the response as {:status :version :headers :bytes}."
   [method uri headers body-bytes]
-  (let [[status version hs bytes] (fastbb.impl/http-send* method (str uri) (vec (mapcat identity headers)) body-bytes)]
+  (let [[status version hs bytes] (snabb.impl/http-send* method (str uri) (vec (mapcat identity headers)) body-bytes)]
     {:status status
      ;; Java has no HTTP_1_0 and reports a 1.0 reply as HTTP_1_1.
      :version (java.net.http.HttpClient$Version/valueOf (if (= version "HTTP_2") version "HTTP_1_1"))
@@ -451,11 +451,11 @@
 
 (defn- send* [cfg req handler]
   (let [{:keys [redirect authenticator cookies]} cfg
-        body-pub (:body (fastbb.impl/field* req 0))
-        body (when body-pub ((fastbb.impl/field* body-pub 0)))]
+        body-pub (:body (snabb.impl/field* req 0))
+        body (when body-pub ((snabb.impl/field* body-pub 0)))]
     (loop [req req method (.method req) body body n 0 auth nil previous nil]
       (let [uri (.uri req)
-            hs (:headers (fastbb.impl/field* req 0))
+            hs (:headers (snabb.impl/field* req 0))
             cookie-hs (when cookies (for [[k vs] (.get cookies uri {}) v vs] [k v]))
             auth-hs (when auth [["Authorization" auth]])
             r (exchange method uri (concat hs cookie-hs auth-hs) body)
@@ -470,20 +470,20 @@
             (if-let [pa (.getPasswordAuthentication authenticator)]
               (recur req method body (inc n) (basic-auth pa) previous)
               (new* Response {:status status :version (:version r) :headers resp-headers :request req :previous previous
-                              :body ((fastbb.impl/field* handler 0) status resp-headers (:bytes r))}))
+                              :body ((snabb.impl/field* handler 0) status resp-headers (:bytes r))}))
 
             (and to (follow? redirect status uri to) (< n 5))
             (let [get? (or (= 303 status) (and (#{301 302} status) (= "POST" method)))
                   method (if get? "GET" method)
-                  next-req (new* Request (assoc (fastbb.impl/field* req 0) :uri to :method method :body (when-not get? body-pub)))
+                  next-req (new* Request (assoc (snabb.impl/field* req 0) :uri to :method method :body (when-not get? body-pub)))
                   prev (new* Response {:status status :version (:version r) :headers resp-headers :request req :previous previous :body nil})]
               (recur next-req method (when-not get? body) (inc n) nil prev))
 
             :else
             (new* Response {:status status :version (:version r) :headers resp-headers :request req :previous previous
-                            :body ((fastbb.impl/field* handler 0) status resp-headers (:bytes r))})))))))
+                            :body ((snabb.impl/field* handler 0) status resp-headers (:bytes r))})))))))
 
-(def HttpClient (fastbb.host/interface* "java.net.http.HttpClient"))
+(def HttpClient (snabb.host/interface* "java.net.http.HttpClient"))
 
 (declare websocket-builder)
 
@@ -530,7 +530,7 @@
   (new* ClientBuilder (volatile! {:redirect (java.net.http.HttpClient$Redirect/valueOf "NEVER")
                                   :version (java.net.http.HttpClient$Version/valueOf "HTTP_2")})))
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  HttpClient
  {"newBuilder" new-builder
   "newHttpClient" (fn [] (.build (new-builder)))})
@@ -544,8 +544,8 @@
 ;; Frames sent are masked, as a client's must be. request(n) is accepted and
 ;; not counted: messages are delivered as they come.
 
-(def WebSocket (fastbb.host/interface* "java.net.http.WebSocket"))
-(fastbb.impl/host-statics!* WebSocket {"NORMAL_CLOSURE" 1000})
+(def WebSocket (snabb.host/interface* "java.net.http.WebSocket"))
+(snabb.impl/host-statics!* WebSocket {"NORMAL_CLOSURE" 1000})
 
 (def ^:private ws-guid "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
 
@@ -556,7 +556,7 @@
     (loop [got 0]
       (if (= got n)
         out
-        (when-let [b (fastbb.impl/sock-read* fd (- n got) 0)]
+        (when-let [b (snabb.impl/sock-read* fd (- n got) 0)]
           (System/arraycopy b 0 out got (alength b))
           (recur (+ got (alength b))))))))
 
@@ -568,7 +568,7 @@
     (loop [n 0]
       (cond (.endsWith (str sb) "\r\n\r\n") (str sb)
             (> n 65536) (throw (java.io.IOException. "WebSocket upgrade response too long"))
-            :else (if-let [b (fastbb.impl/sock-read* fd 1 0)]
+            :else (if-let [b (snabb.impl/sock-read* fd 1 0)]
                     (do (.append sb (char (bit-and (aget b 0) 0xff))) (recur (inc n)))
                     (throw (java.io.IOException. "WebSocket closed during the upgrade")))))))
 
@@ -622,13 +622,13 @@
   (isOutputClosed [_] (boolean (:output-closed @st)))
   (isInputClosed [_] (boolean (:input-closed @st)))
   (abort [_]
-    (when-let [fd (:fd @st)] (vswap! st assoc :fd nil :input-closed true :output-closed true) (fastbb.impl/sock-close* fd))
+    (when-let [fd (:fd @st)] (vswap! st assoc :fd nil :input-closed true :output-closed true) (snabb.impl/sock-close* fd))
     nil))
 
 (defn- ws-send! [ws ^bytes frame]
-  (let [st (fastbb.impl/field* ws 0)]
+  (let [st (snabb.impl/field* ws 0)]
     (try (when (:output-closed @st) (throw (java.io.IOException. "Output closed")))
-         (fastbb.impl/sock-write* (or (:fd @st) (throw (java.io.IOException. "Output closed"))) frame)
+         (snabb.impl/sock-write* (or (:fd @st) (throw (java.io.IOException. "Output closed"))) frame)
          (java.util.concurrent.CompletableFuture/completedFuture ws)
          (catch Throwable e (doto (java.util.concurrent.CompletableFuture.) (.completeExceptionally e))))))
 
@@ -657,7 +657,7 @@
     (.toByteArray out)))
 
 (defn- ws-ended! [ws listener code]
-  (let [st (fastbb.impl/field* ws 0)]
+  (let [st (snabb.impl/field* ws 0)]
     (when-not (:input-closed @st)
       (vswap! st assoc :input-closed true)
       (.abort ws)
@@ -666,7 +666,7 @@
 (defn- ws-read-loop
   "Reads frames from WS until the close or the end, calling LISTENER."
   [ws listener]
-  (let [st (fastbb.impl/field* ws 0)
+  (let [st (snabb.impl/field* ws 0)
         fd (:fd @st)]
     (try
       (loop [op nil parts []]
@@ -721,12 +721,12 @@
   "Connects to URI with the builder's state B, upgrades, and starts the reader."
   [b uri listener]
   (when (= "wss" (.getScheme uri))
-    (throw (UnsupportedOperationException. "fastbb's WebSocket client speaks ws:// only, not wss://")))
+    (throw (UnsupportedOperationException. "snabb's WebSocket client speaks ws:// only, not wss://")))
   (let [port (let [p (.getPort uri)] (if (neg? p) 80 p))
-        fd (fastbb.impl/sock-connect* (.getHost uri) port (or (:timeout b) 10000))
+        fd (snabb.impl/sock-connect* (.getHost uri) port (or (:timeout b) 10000))
         key (.encodeToString (java.util.Base64/getEncoder) (byte-array (repeatedly 16 #(unchecked-byte (rand-int 256)))))]
     (try
-      (fastbb.impl/sock-write* fd (.getBytes (ws-request b uri port key) "UTF-8"))
+      (snabb.impl/sock-write* fd (.getBytes (ws-request b uri port key) "UTF-8"))
       (let [head (ws-head fd)
             fields (ws-fields head)
             want (.encodeToString (java.util.Base64/getEncoder)
@@ -740,7 +740,7 @@
           (.onOpen listener ws)
           (future (ws-read-loop ws listener))
           ws))
-      (catch Throwable e (fastbb.impl/sock-close* fd) (throw e)))))
+      (catch Throwable e (snabb.impl/sock-close* fd) (throw e)))))
 
 (defhost WebSocketBuilder "jdk.internal.net.http.websocket.BuilderImpl" [st]
   {}
@@ -778,10 +778,10 @@
   (options-of [["TCP_KEEPIDLE" Integer] ["TCP_KEEPINTERVAL" Integer] ["TCP_KEEPCOUNT" Integer] ["TCP_QUICKACK" Boolean]
                ["SO_INCOMING_NAPI_ID" Integer]]))
 
-(def StandardSocketOptions (fastbb.impl/host-class* "java.net.StandardSocketOptions" nil [] [] {}))
-(fastbb.impl/host-statics!* StandardSocketOptions standard-options)
-(def ExtendedSocketOptions (fastbb.impl/host-class* "jdk.net.ExtendedSocketOptions" nil [] [] {}))
-(fastbb.impl/host-statics!* ExtendedSocketOptions extended-options)
+(def StandardSocketOptions (snabb.impl/host-class* "java.net.StandardSocketOptions" nil [] [] {}))
+(snabb.impl/host-statics!* StandardSocketOptions standard-options)
+(def ExtendedSocketOptions (snabb.impl/host-class* "jdk.net.ExtendedSocketOptions" nil [] [] {}))
+(snabb.impl/host-statics!* ExtendedSocketOptions extended-options)
 
 (def ^:private option-defaults
   {"SO_KEEPALIVE" false "TCP_NODELAY" false "SO_REUSEADDR" false "SO_REUSEPORT" false
@@ -794,37 +794,37 @@
   (or (:fd @st) (throw (java.net.SocketException. (if (:closed @st) "Socket is closed" "Socket is not connected")))))
 
 (defhost SocketInputStream "sun.nio.ch.NioSocketImpl$1" [st]
-  {:super fastbb.jdk/InputStream}
-  (read [_] (if-let [b (fastbb.impl/sock-read* (fd! st) 1 (or (:timeout @st) 0))] (bit-and (aget b 0) 0xff) -1))
+  {:super snabb.jdk/InputStream}
+  (read [_] (if-let [b (snabb.impl/sock-read* (fd! st) 1 (or (:timeout @st) 0))] (bit-and (aget b 0) 0xff) -1))
   (read [this arr] (.read this arr 0 (alength arr)))
   (read [_ arr off len]
     (if (zero? len)
       0
-      (if-let [b (fastbb.impl/sock-read* (fd! st) len (or (:timeout @st) 0))]
+      (if-let [b (snabb.impl/sock-read* (fd! st) len (or (:timeout @st) 0))]
         (do (System/arraycopy b 0 arr off (alength b)) (alength b))
         -1)))
   (readAllBytes [_]
     (let [out (java.io.ByteArrayOutputStream.)]
       (loop [n 0]
-        (when-let [b (and (< n 100000000) (fastbb.impl/sock-read* (fd! st) 65536 (or (:timeout @st) 0)))]
+        (when-let [b (and (< n 100000000) (snabb.impl/sock-read* (fd! st) 65536 (or (:timeout @st) 0)))]
           (.write out b)
           (recur (inc n))))
       (.toByteArray out)))
-  (available [_] (if (and (:fd @st) (fastbb.impl/sock-ready* (:fd @st) true 0)) 1 0))
-  (close [_] (when-let [fd (:fd @st)] (fastbb.impl/sock-close* fd) (vswap! st assoc :fd nil :closed true)) nil))
+  (available [_] (if (and (:fd @st) (snabb.impl/sock-ready* (:fd @st) true 0)) 1 0))
+  (close [_] (when-let [fd (:fd @st)] (snabb.impl/sock-close* fd) (vswap! st assoc :fd nil :closed true)) nil))
 
 (defhost SocketOutputStream "sun.nio.ch.NioSocketImpl$2" [st]
-  {:super fastbb.jdk/OutputStream}
-  (write [this b] (if (integer? b) (fastbb.impl/sock-write* (fd! st) (byte-array [(unchecked-byte b)])) (fastbb.impl/sock-write* (fd! st) b)) nil)
-  (write [_ b off len] (fastbb.impl/sock-write* (fd! st) (byte-array (take len (drop off (seq b))))) nil)
+  {:super snabb.jdk/OutputStream}
+  (write [this b] (if (integer? b) (snabb.impl/sock-write* (fd! st) (byte-array [(unchecked-byte b)])) (snabb.impl/sock-write* (fd! st) b)) nil)
+  (write [_ b off len] (snabb.impl/sock-write* (fd! st) (byte-array (take len (drop off (seq b))))) nil)
   (flush [_] nil)
-  (close [_] (when-let [fd (:fd @st)] (fastbb.impl/sock-close* fd) (vswap! st assoc :fd nil :closed true)) nil))
+  (close [_] (when-let [fd (:fd @st)] (snabb.impl/sock-close* fd) (vswap! st assoc :fd nil :closed true)) nil))
 
 (declare Socket)
 
 (defn- socket-connect! [st host port timeout]
   (when (:closed @st) (throw (java.net.SocketException. "Socket is closed")))
-  (let [fd (fastbb.impl/sock-connect* host port (or timeout 0))]
+  (let [fd (snabb.impl/sock-connect* host port (or timeout 0))]
     (vswap! st assoc :fd fd :host host :port port)
     nil))
 
@@ -835,7 +835,7 @@
   {:ifaces [java.io.Closeable]
    :new (fn ([] (new* Socket (volatile! {:opts {}})))
           ([host port] (let [s (new* Socket (volatile! {:opts {}}))]
-                         (socket-connect! (fastbb.impl/field* s 0) (if (instance? InetAddress host) (.getHostAddress host) (or host "localhost")) port nil)
+                         (socket-connect! (snabb.impl/field* s 0) (if (instance? InetAddress host) (.getHostAddress host) (or host "localhost")) port nil)
                          s)))}
   (connect [this addr] (.connect this addr 0))
   (connect [_ addr timeout] (let [[h p] (endpoint addr)] (socket-connect! st h p timeout)))
@@ -845,7 +845,7 @@
   (isClosed [_] (boolean (:closed @st)))
   (isBound [_] (some? (:port @st)))
   (getPort [_] (or (:port @st) 0))
-  (getLocalPort [_] (if-let [fd (:fd @st)] (fastbb.impl/sock-port* fd true) -1))
+  (getLocalPort [_] (if-let [fd (:fd @st)] (snabb.impl/sock-port* fd true) -1))
   (getInetAddress [_] (some-> (:host @st) java.net.InetAddress/getByName))
   (getRemoteSocketAddress [_] (when (:port @st) (InetSocketAddress. (:host @st) (:port @st))))
   (setSoTimeout [_ ms] (vswap! st assoc :timeout ms) nil)
@@ -860,44 +860,44 @@
   (getOption [_ opt] (socket-option st opt))
   (shutdownInput [_] nil)
   (shutdownOutput [_] nil)
-  (close [_] (when-let [fd (:fd @st)] (fastbb.impl/sock-close* fd)) (vswap! st assoc :fd nil :closed true) nil)
+  (close [_] (when-let [fd (:fd @st)] (snabb.impl/sock-close* fd)) (vswap! st assoc :fd nil :closed true) nil)
   (toString [_] (if (:port @st) (str "Socket[addr=" (:host @st) ",port=" (:port @st) "]") "Socket[unconnected]")))
 
 (defn- socket-of-fd [fd]
-  (new* Socket (volatile! {:opts {} :fd fd :host "127.0.0.1" :port (fastbb.impl/sock-port* fd false)})))
+  (new* Socket (volatile! {:opts {} :fd fd :host "127.0.0.1" :port (snabb.impl/sock-port* fd false)})))
 
 (defn- listen! [st host port backlog]
-  (let [fd (fastbb.impl/sock-listen* (if (= "localhost" host) "127.0.0.1" (or host "0.0.0.0")) port (or backlog 50))]
+  (let [fd (snabb.impl/sock-listen* (if (= "localhost" host) "127.0.0.1" (or host "0.0.0.0")) port (or backlog 50))]
     (vswap! st assoc :fd fd)
     nil))
 
 (defhost ServerSocket "java.net.ServerSocket" [st]
   {:ifaces [java.io.Closeable]
    :new (fn ([] (new* ServerSocket (volatile! {})))
-          ([port] (let [s (new* ServerSocket (volatile! {}))] (listen! (fastbb.impl/field* s 0) nil port nil) s))
-          ([port backlog] (let [s (new* ServerSocket (volatile! {}))] (listen! (fastbb.impl/field* s 0) nil port backlog) s))
-          ([port backlog addr] (let [s (new* ServerSocket (volatile! {}))] (listen! (fastbb.impl/field* s 0) (some-> addr .getHostAddress) port backlog) s)))}
+          ([port] (let [s (new* ServerSocket (volatile! {}))] (listen! (snabb.impl/field* s 0) nil port nil) s))
+          ([port backlog] (let [s (new* ServerSocket (volatile! {}))] (listen! (snabb.impl/field* s 0) nil port backlog) s))
+          ([port backlog addr] (let [s (new* ServerSocket (volatile! {}))] (listen! (snabb.impl/field* s 0) (some-> addr .getHostAddress) port backlog) s)))}
   (bind [this addr] (.bind this addr 50))
   (bind [_ addr backlog] (let [[h p] (if addr (endpoint addr) [nil 0])] (listen! st h p backlog)))
   (accept [_]
     (let [fd (or (:fd @st) (throw (java.net.SocketException. "Socket is not bound yet")))]
-      (if-let [c (fastbb.impl/sock-accept* fd (or (:timeout @st) 0))]
+      (if-let [c (snabb.impl/sock-accept* fd (or (:timeout @st) 0))]
         (socket-of-fd c)
         (throw (java.net.SocketTimeoutException. "Accept timed out")))))
-  (getLocalPort [_] (if-let [fd (:fd @st)] (fastbb.impl/sock-port* fd true) -1))
+  (getLocalPort [_] (if-let [fd (:fd @st)] (snabb.impl/sock-port* fd true) -1))
   (getLocalSocketAddress [this] (InetSocketAddress. "0.0.0.0" (.getLocalPort this)))
   (setSoTimeout [_ ms] (vswap! st assoc :timeout ms) nil)
   (getSoTimeout [_] (or (:timeout @st) 0))
   (setReuseAddress [_ _] nil)
   (isBound [_] (some? (:fd @st)))
   (isClosed [_] (boolean (:closed @st)))
-  (close [_] (when-let [fd (:fd @st)] (fastbb.impl/sock-close* fd)) (vswap! st assoc :fd nil :closed true) nil)
+  (close [_] (when-let [fd (:fd @st)] (snabb.impl/sock-close* fd)) (vswap! st assoc :fd nil :closed true) nil)
   (toString [this] (str "ServerSocket[addr=0.0.0.0/0.0.0.0,localport=" (.getLocalPort this) "]")))
 
 ;; ---------------------------------------------------------------- channels and selectors
 
-(def SelectionKey (fastbb.host/interface* "java.nio.channels.SelectionKey"))
-(fastbb.impl/host-statics!* SelectionKey {"OP_READ" 1 "OP_WRITE" 4 "OP_CONNECT" 8 "OP_ACCEPT" 16})
+(def SelectionKey (snabb.host/interface* "java.nio.channels.SelectionKey"))
+(snabb.impl/host-statics!* SelectionKey {"OP_READ" 1 "OP_WRITE" 4 "OP_CONNECT" 8 "OP_ACCEPT" 16})
 
 (defhost Key "sun.nio.ch.SelectionKeyImpl" [ch sel st]
   {:ifaces [SelectionKey]}
@@ -915,13 +915,13 @@
   (isValid [_] (not (:cancelled @st)))
   (cancel [_] (vswap! st assoc :cancelled true) nil))
 
-(defn- channel-fd [ch] (:fd @(fastbb.impl/field* ch 0)))
+(defn- channel-fd [ch] (:fd @(snabb.impl/field* ch 0)))
 
 (defn- ready-ops [k]
   (let [fd (channel-fd (.channel k))
         interest (.interestOps k)
-        r (if (and fd (pos? (bit-and interest 17)) (fastbb.impl/sock-ready* fd true 0)) (bit-and interest 17) 0)
-        w (if (and fd (pos? (bit-and interest 12)) (fastbb.impl/sock-ready* fd false 0)) (bit-and interest 12) 0)]
+        r (if (and fd (pos? (bit-and interest 17)) (snabb.impl/sock-ready* fd true 0)) (bit-and interest 17) 0)
+        w (if (and fd (pos? (bit-and interest 12)) (snabb.impl/sock-ready* fd false 0)) (bit-and interest 12) 0)]
     (bit-or r w)))
 
 (defhost SelectorImpl "sun.nio.ch.EPollSelectorImpl" [st]
@@ -937,7 +937,7 @@
             (do (vswap! st assoc :woken false) n)
             (do (Thread/sleep 2) (recur (inc i))))))))
   (selectNow [_]
-    (let [ready (filter (fn [k] (and (.isValid k) (let [r (ready-ops k)] (vswap! (fastbb.impl/field* k 2) assoc :ready r) (pos? r)))) (:keys @st))]
+    (let [ready (filter (fn [k] (and (.isValid k) (let [r (ready-ops k)] (vswap! (snabb.impl/field* k 2) assoc :ready r) (pos? r)))) (:keys @st))]
       (doseq [k ready] (.add (:selected @st) k))
       (count ready)))
   (selectedKeys [_] (:selected @st))
@@ -946,12 +946,12 @@
   (isOpen [_] (not (:closed @st)))
   (close [_] (vswap! st assoc :closed true :keys []) nil))
 
-(def Selector (fastbb.host/interface* "java.nio.channels.Selector"))
-(fastbb.impl/host-statics!* Selector {"open" (fn [] (new* SelectorImpl (volatile! {:keys [] :selected (java.util.HashSet.)})))})
+(def Selector (snabb.host/interface* "java.nio.channels.Selector"))
+(snabb.impl/host-statics!* Selector {"open" (fn [] (new* SelectorImpl (volatile! {:keys [] :selected (java.util.HashSet.)})))})
 
 (defn- register! [ch sel ops att]
   (let [k (new* Key ch sel (volatile! {:interest ops :attachment att}))]
-    (vswap! (fastbb.impl/field* sel 0) update :keys conj k)
+    (vswap! (snabb.impl/field* sel 0) update :keys conj k)
     k))
 
 (declare SocketChannelImpl UnixDomainSocketAddress)
@@ -966,22 +966,22 @@
   (bind [this addr] (.bind this addr 50))
   (bind [this addr backlog]
     (if (instance? UnixDomainSocketAddress addr)
-      (vswap! st assoc :fd (fastbb.impl/sock-listen-unix* (str (.getPath addr)) (or backlog 50)) :unix addr)
+      (vswap! st assoc :fd (snabb.impl/sock-listen-unix* (str (.getPath addr)) (or backlog 50)) :unix addr)
       (let [[h p] (if addr (endpoint addr) [nil 0])] (listen! st h p backlog)))
     this)
   (getLocalAddress [_]
     (when (:closed @st) (throw (java.nio.channels.ClosedChannelException.)))
-    (or (:unix @st) (InetSocketAddress. "0.0.0.0" (fastbb.impl/sock-port* (fd! st) true))))
+    (or (:unix @st) (InetSocketAddress. "0.0.0.0" (snabb.impl/sock-port* (fd! st) true))))
   (register [this sel ops] (register! this sel ops nil))
   (register [this sel ops att] (register! this sel ops att))
   (accept [_]
     (let [fd (fd! st)]
-      (when (or (:blocking @st true) (fastbb.impl/sock-ready* fd true 0))
-        (when-let [c (fastbb.impl/sock-accept* fd 0)]
+      (when (or (:blocking @st true) (snabb.impl/sock-ready* fd true 0))
+        (when-let [c (snabb.impl/sock-accept* fd 0)]
           (new* SocketChannelImpl (volatile! {:fd c :blocking true}))))))
   (socket [_] (new* ServerSocket st))
   (isOpen [_] (not (:closed @st)))
-  (close [_] (when-let [fd (:fd @st)] (fastbb.impl/sock-close* fd)) (vswap! st assoc :fd nil :closed true) nil))
+  (close [_] (when-let [fd (:fd @st)] (snabb.impl/sock-close* fd)) (vswap! st assoc :fd nil :closed true) nil))
 
 ;; A Unix domain socket's address: its path (Java 16).
 (defhost UnixDomainSocketAddress "java.net.UnixDomainSocketAddress" [path]
@@ -997,7 +997,7 @@
   (isBlocking [_] (:blocking @st true))
   (connect [_ addr]
     (if (instance? UnixDomainSocketAddress addr)
-      (vswap! st assoc :fd (fastbb.impl/sock-connect-unix* (str (.getPath addr))) :unix (str (.getPath addr)))
+      (vswap! st assoc :fd (snabb.impl/sock-connect-unix* (str (.getPath addr))) :unix (str (.getPath addr)))
       (let [[h p] (endpoint addr)] (socket-connect! st h p 0)))
     true)
   (finishConnect [_] true)
@@ -1007,32 +1007,32 @@
   (register [this sel ops att] (register! this sel ops att))
   (read [_ buf]
     (let [fd (fd! st)]
-      (if (and (not (:blocking @st true)) (not (fastbb.impl/sock-ready* fd true 0)))
+      (if (and (not (:blocking @st true)) (not (snabb.impl/sock-ready* fd true 0)))
         0
-        (if-let [b (fastbb.impl/sock-read* fd (.remaining buf) 0)]
+        (if-let [b (snabb.impl/sock-read* fd (.remaining buf) 0)]
           (do (.put buf b) (alength b))
           -1))))
   (write [_ buf]
     (let [a (byte-array (.remaining buf))]
       (.get buf a)
-      (fastbb.impl/sock-write* (fd! st) a)
+      (snabb.impl/sock-write* (fd! st) a)
       (alength a)))
   (socket [_] (new* Socket st))
-  (getRemoteAddress [_] (InetSocketAddress. "127.0.0.1" (fastbb.impl/sock-port* (fd! st) false)))
+  (getRemoteAddress [_] (InetSocketAddress. "127.0.0.1" (snabb.impl/sock-port* (fd! st) false)))
   (isOpen [_] (not (:closed @st)))
-  (close [_] (when-let [fd (:fd @st)] (fastbb.impl/sock-close* fd)) (vswap! st assoc :fd nil :closed true) nil))
+  (close [_] (when-let [fd (:fd @st)] (snabb.impl/sock-close* fd)) (vswap! st assoc :fd nil :closed true) nil))
 
 ;; Streams over a channel: its socket's (blocking reads and writes).
-(def Channels (fastbb.impl/host-class* "java.nio.channels.Channels" nil [] [] {}))
-(fastbb.impl/host-statics!* Channels {"newInputStream" (fn [ch] (new* SocketInputStream (fastbb.impl/field* ch 0)))
-                                      "newOutputStream" (fn [ch] (new* SocketOutputStream (fastbb.impl/field* ch 0)))})
+(def Channels (snabb.impl/host-class* "java.nio.channels.Channels" nil [] [] {}))
+(snabb.impl/host-statics!* Channels {"newInputStream" (fn [ch] (new* SocketInputStream (snabb.impl/field* ch 0)))
+                                      "newOutputStream" (fn [ch] (new* SocketOutputStream (snabb.impl/field* ch 0)))})
 
-(def ServerSocketChannel (fastbb.host/interface* "java.nio.channels.ServerSocketChannel"))
+(def ServerSocketChannel (snabb.host/interface* "java.nio.channels.ServerSocketChannel"))
 ;; open takes a protocol family too (UNIX for a Unix domain socket).
-(fastbb.impl/host-statics!* ServerSocketChannel {"open" (fn ([] (new* ServerSocketChannelImpl (volatile! {:blocking true})))
+(snabb.impl/host-statics!* ServerSocketChannel {"open" (fn ([] (new* ServerSocketChannelImpl (volatile! {:blocking true})))
                                                            ([_family] (new* ServerSocketChannelImpl (volatile! {:blocking true}))))})
-(def SocketChannel (fastbb.host/interface* "java.nio.channels.SocketChannel"))
-(fastbb.impl/host-statics!* SocketChannel {"open" (fn ([] (new* SocketChannelImpl (volatile! {:blocking true})))
+(def SocketChannel (snabb.host/interface* "java.nio.channels.SocketChannel"))
+(snabb.impl/host-statics!* SocketChannel {"open" (fn ([] (new* SocketChannelImpl (volatile! {:blocking true})))
                                                      ([x] (if (instance? StandardProtocolFamily x)
                                                             (new* SocketChannelImpl (volatile! {:blocking true}))
                                                             (doto (new* SocketChannelImpl (volatile! {:blocking true})) (.connect x)))))})
@@ -1043,7 +1043,7 @@
 
 (defhost SSLSocket "sun.security.ssl.SSLSocketImpl" [sock host port]
   {:ifaces [java.io.Closeable]}
-  (startHandshake [_] (fastbb.impl/tls-handshake* host port) nil)
+  (startHandshake [_] (snabb.impl/tls-handshake* host port) nil)
   (isConnected [_] (.isConnected sock))
   (getPort [_] port)
   (close [_] (.close sock)))
@@ -1055,17 +1055,17 @@
 
 (def ^:private default-ssl-factory (new* SSLSocketFactory))
 
-(def SSLSocketFactoryClass (fastbb.impl/host-class* "javax.net.ssl.SSLSocketFactory" nil [] [] {}))
-(fastbb.impl/host-statics!* SSLSocketFactoryClass {"getDefault" (fn [] default-ssl-factory)})
+(def SSLSocketFactoryClass (snabb.impl/host-class* "javax.net.ssl.SSLSocketFactory" nil [] [] {}))
+(snabb.impl/host-statics!* SSLSocketFactoryClass {"getDefault" (fn [] default-ssl-factory)})
 
 ;; SecureRandom on the kernel's CSPRNG (random-bytes*).
 (defn- random-long []
-  (reduce (fn [acc b] (bit-or (bit-shift-left acc 8) (bit-and b 0xff))) 0 (fastbb.impl/random-bytes* 8)))
+  (reduce (fn [acc b] (bit-or (bit-shift-left acc 8) (bit-and b 0xff))) 0 (snabb.impl/random-bytes* 8)))
 
 (defhost SecureRandom "java.security.SecureRandom" []
   {:new (fn ([] (new* SecureRandom)) ([_seed] (new* SecureRandom)))}
   (nextBytes [_ arr]
-    (let [bs (fastbb.impl/random-bytes* (alength arr))]
+    (let [bs (snabb.impl/random-bytes* (alength arr))]
       (dotimes [i (alength arr)] (aset-byte arr i (aget bs i)))
       nil))
   (nextLong [_] (random-long))
@@ -1078,23 +1078,23 @@
   (getAlgorithm [_] "NativePRNG")
   (toString [_] "NativePRNG"))
 
-(fastbb.impl/host-statics!* SecureRandom {"getInstanceStrong" (fn [] (new* SecureRandom))
+(snabb.impl/host-statics!* SecureRandom {"getInstanceStrong" (fn [] (new* SecureRandom))
                                           "getInstance" (fn [& _] (new* SecureRandom))})
 
 ;; TLS here verifies servers against the system's CA certificates (lib_net.zig).
 ;; The trust and key manager types exist so code that builds an SSLContext
 ;; from them loads and runs; key and trust stores themselves cannot be
 ;; loaded, so code that reads one fails there, where it reads the store.
-(def TrustManager (fastbb.host/interface* "javax.net.ssl.TrustManager"))
-(def X509TrustManager (fastbb.host/interface* "javax.net.ssl.X509TrustManager"))
-(def KeyManager (fastbb.host/interface* "javax.net.ssl.KeyManager"))
-(def X509Certificate (fastbb.host/interface* "java.security.cert.X509Certificate"))
+(def TrustManager (snabb.host/interface* "javax.net.ssl.TrustManager"))
+(def X509TrustManager (snabb.host/interface* "javax.net.ssl.X509TrustManager"))
+(def KeyManager (snabb.host/interface* "javax.net.ssl.KeyManager"))
+(def X509Certificate (snabb.host/interface* "java.security.cert.X509Certificate"))
 
 (defhost KeyStore "java.security.KeyStore" [type]
   {}
   (getType [_] type)
-  (load [_ _in _pass] (throw (java.security.GeneralSecurityException. "fastbb loads no key stores"))))
-(fastbb.impl/host-statics!* KeyStore {"getInstance" (fn [t] (new* KeyStore t))
+  (load [_ _in _pass] (throw (java.security.GeneralSecurityException. "snabb loads no key stores"))))
+(snabb.impl/host-statics!* KeyStore {"getInstance" (fn [t] (new* KeyStore t))
                                       "getDefaultType" (fn [] "pkcs12")})
 
 (defhost KeyManagerFactory "javax.net.ssl.KeyManagerFactory" [alg]
@@ -1102,7 +1102,7 @@
   (getAlgorithm [_] alg)
   (init [_ _ks _pass] nil)
   (getKeyManagers [_] (into-array KeyManager [])))
-(fastbb.impl/host-statics!* KeyManagerFactory {"getInstance" (fn [a] (new* KeyManagerFactory a))
+(snabb.impl/host-statics!* KeyManagerFactory {"getInstance" (fn [a] (new* KeyManagerFactory a))
                                                "getDefaultAlgorithm" (fn [] "SunX509")})
 
 (defhost TrustManagerFactory "javax.net.ssl.TrustManagerFactory" [alg]
@@ -1110,7 +1110,7 @@
   (getAlgorithm [_] alg)
   (init [_ _ks] nil)
   (getTrustManagers [_] (into-array TrustManager [])))
-(fastbb.impl/host-statics!* TrustManagerFactory {"getInstance" (fn [a] (new* TrustManagerFactory a))
+(snabb.impl/host-statics!* TrustManagerFactory {"getInstance" (fn [a] (new* TrustManagerFactory a))
                                                  "getDefaultAlgorithm" (fn [] "PKIX")})
 
 ;; An SSLContext keeps what init was given; HttpClient's sslContext takes it.
@@ -1131,5 +1131,5 @@
   (getCipherSuites [_] (:ciphers @st))
   (setProtocols [_ ps] (vswap! st assoc :protocols ps) nil)
   (getProtocols [_] (:protocols @st)))
-(fastbb.impl/host-statics!* SSLContext {"getInstance" (fn ([p] (new* SSLContext p (volatile! {}))) ([p _provider] (new* SSLContext p (volatile! {}))))
+(snabb.impl/host-statics!* SSLContext {"getInstance" (fn ([p] (new* SSLContext p (volatile! {}))) ([p _provider] (new* SSLContext p (volatile! {}))))
                                         "getDefault" (fn [] default-ssl-context)})

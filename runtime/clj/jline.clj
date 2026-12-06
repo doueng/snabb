@@ -2,10 +2,10 @@
 ;; a line reader that reads plain lines, attributed strings and styles,
 ;; JLine's colors, key maps and enums. Interactive line editing (vi and
 ;; emacs keymaps, widgets, history) is stage 5's, for interactive shells.
-(ns fastbb.jline
-  (:require [fastbb.host :refer [defhost defenum new*]]))
+(ns snabb.jline
+  (:require [snabb.host :refer [defhost defenum new*]]))
 
-(defn- iface [cname & supers] (fastbb.impl/host-class* cname nil (vec supers) [] {}))
+(defn- iface [cname & supers] (snabb.impl/host-class* cname nil (vec supers) [] {}))
 
 (def ^:private Terminal (iface "org.jline.terminal.Terminal" java.io.Closeable))
 (def ^:private SignalHandler (iface "org.jline.terminal.Terminal$SignalHandler"))
@@ -135,7 +135,7 @@
   (backgroundOff [_] (style* (dissoc st :bg)))
   (backgroundDefault [_] (style* (dissoc st :bg)))
   (toAnsi [_] (let [c (sgr st)] (if (seq c) (str "\u001b[" (clojure.string/join ";" c) "m") "")))
-  (equals [_ o] (and (instance? AttributedStyle o) (= st (fastbb.impl/field* o 0))))
+  (equals [_ o] (and (instance? AttributedStyle o) (= st (snabb.impl/field* o 0))))
   (hashCode [_] (hash st))
   (toString [_] (str "AttributedStyle{" (pr-str st) "}")))
 
@@ -143,7 +143,7 @@
 
 (def ^:private default-style (style* {}))
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  AttributedStyle
  {"BLACK" 0 "RED" 1 "GREEN" 2 "YELLOW" 3 "BLUE" 4 "MAGENTA" 5 "CYAN" 6 "WHITE" 7 "BRIGHT" 8
          "DEFAULT" default-style
@@ -154,7 +154,7 @@
          "HIDDEN" (style* {:conceal true})
   "HIDDEN_OFF" default-style})
 
-(defn- style-map [s] (if s (fastbb.impl/field* s 0) {}))
+(defn- style-map [s] (if s (snabb.impl/field* s 0) {}))
 
 ;; ---------------------------------------------------------------- AttributedString
 
@@ -229,14 +229,14 @@
   (toAnsi [_ _colors _force] (ansi text styles))
   (toString [_] text)
   (compareTo [_ o] (compare text (str o)))
-  (equals [_ o] (and (instance? AttributedString o) (= text (str o)) (= styles (fastbb.impl/field* o 1))))
+  (equals [_ o] (and (instance? AttributedString o) (= text (str o)) (= styles (snabb.impl/field* o 1))))
   (hashCode [_] (hash [text styles])))
 
 (defn- astr* [text styles] (new* AttributedString text styles))
 
 (defn- strip-ansi [s] (clojure.string/replace s #"\u001b\[[0-9;]*m" ""))
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  AttributedString
  {"EMPTY" (astr* "" [])
          "NEWLINE" (astr* "\n" [{}])
@@ -245,7 +245,7 @@
          "join" (fn [delim parts]
                   (let [parts (interpose delim parts)]
                     (astr* (apply str (map str parts))
-                           (vec (mapcat #(if (instance? AttributedString %) (fastbb.impl/field* % 1) (repeat (count (str %)) {})) parts)))))})
+                           (vec (mapcat #(if (instance? AttributedString %) (snabb.impl/field* % 1) (repeat (count (str %)) {})) parts)))))})
 
 (defhost AttributedStringBuilder "org.jline.utils.AttributedStringBuilder" [text styles cur]
   {:ifaces [CharSequence]
@@ -253,7 +253,7 @@
           ([_n] (new* AttributedStringBuilder (volatile! "") (volatile! []) (volatile! {}))))}
   (append [this x]
     (if (instance? AttributedString x)
-      (do (vswap! text str x) (vswap! styles into (fastbb.impl/field* x 1)))
+      (do (vswap! text str x) (vswap! styles into (snabb.impl/field* x 1)))
       (let [s (str x)] (vswap! text str s) (vswap! styles into (repeat (count s) @cur))))
     this)
   (append [this x style]
@@ -284,7 +284,7 @@
 
 (defn- size* [c r] (new* Size (volatile! c) (volatile! r)))
 
-(defn- copy-attrs [a] (new* Attributes (volatile! @(fastbb.impl/field* a 0)) (volatile! @(fastbb.impl/field* a 1))))
+(defn- copy-attrs [a] (new* Attributes (volatile! @(snabb.impl/field* a 0)) (volatile! @(snabb.impl/field* a 1))))
 
 (defhost Size "org.jline.terminal.Size" [cols rows]
   {:new (fn ([] (new* Size (volatile! 0) (volatile! 0)))
@@ -304,7 +304,7 @@
 
 (defhost Attributes "org.jline.terminal.Attributes" [lflags iflags]
   {:new (fn ([] (new* Attributes (volatile! #{}) (volatile! #{})))
-          ([o] (new* Attributes (volatile! @(fastbb.impl/field* o 0)) (volatile! @(fastbb.impl/field* o 1)))))}
+          ([o] (new* Attributes (volatile! @(snabb.impl/field* o 0)) (volatile! @(snabb.impl/field* o 1)))))}
   (getLocalFlag [_ f] (contains? @lflags (str f)))
   (setLocalFlag [_ f on] (vswap! lflags (if on conj disj) (str f)) nil)
   (getLocalFlags [_] (set (map #(org.jline.terminal.Attributes$LocalFlag/valueOf %) @lflags)))
@@ -313,7 +313,7 @@
   (setInputFlag [_ f on] (vswap! iflags (if on conj disj) (str f)) nil)
   (getInputFlags [_] (set (map #(org.jline.terminal.Attributes$InputFlag/valueOf %) @iflags)))
   (setInputFlags [_ fs on] (doseq [f fs] (vswap! iflags (if on conj disj) (str f))) nil)
-  (copy [_ o] (vreset! lflags @(fastbb.impl/field* o 0)) (vreset! iflags @(fastbb.impl/field* o 1)) nil)
+  (copy [_ o] (vreset! lflags @(snabb.impl/field* o 0)) (vreset! iflags @(snabb.impl/field* o 1)) nil)
   (toString [_]
     (let [in-order (fn [values flags] (->> values (map str) (filter flags) (map clojure.string/lower-case) (clojure.string/join " ")))]
       (str "Attributes[lflags: " (in-order (org.jline.terminal.Attributes$LocalFlag/values) @lflags)
@@ -360,7 +360,7 @@
 (def ^:private sig-dfl (reify))
 (def ^:private sig-ign (reify))
 
-(fastbb.impl/host-statics!* SignalHandler {"SIG_DFL" sig-dfl "SIG_IGN" sig-ign})
+(snabb.impl/host-statics!* SignalHandler {"SIG_DFL" sig-dfl "SIG_IGN" sig-ign})
 
 (defhost DumbTerminal "org.jline.terminal.impl.DumbTerminal" [st reader writer attrs size handlers]
   {:ifaces [Terminal java.io.Closeable]}
@@ -473,7 +473,7 @@
          "HISTORY_FILE" "HISTORY_SIZE" "HISTORY_FILE_SIZE" "HISTORY_IGNORE" "SECONDARY_PROMPT_PATTERN"
          "BELL_STYLE" "LIST_MAX" "COMPLETION_STYLE_STARTING" "ERRORS" "WORDCHARS" "BLINK_MATCHING_PAREN"]))
 
-(fastbb.impl/host-statics!* LineReader line-reader-constants)
+(snabb.impl/host-statics!* LineReader line-reader-constants)
 
 (declare KeyMap)
 
@@ -612,4 +612,4 @@
       get-status (fn [t create]
                    (or (some (fn [[k s]] (when (identical? k t) s)) @statuses)
                        (when create (let [s (new* Status t (volatile! []))] (vswap! statuses conj [t s]) s))))]
-  (fastbb.impl/host-statics!* Status {"getStatus" (fn ([t] (get-status t true)) ([t create] (get-status t create)))}))
+  (snabb.impl/host-statics!* Status {"getStatus" (fn ([t] (get-status t true)) ([t create] (get-status t create)))}))

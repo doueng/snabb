@@ -1,4 +1,4 @@
-//! fbb: fastbb's runtime. Usage as bb's: fbb [-cp PATH] [-e EXPR | FILE] [ARGS...]
+//! snabb: snabb's runtime. Usage as bb's: snabb [-cp PATH] [-e EXPR | FILE] [ARGS...]
 //! Start-up maps the heap, interns the core's symbols, defines the natives
 //! and loads clojure.core's Clojure part (core.clj, embedded), then runs
 //! the script on a thread with a stack sized for limits.call_depth_max.
@@ -49,7 +49,7 @@ pub const Lib = struct { name: []const u8, src: []const u8 };
 /// Clojure: its main sets embed, then calls this
 /// file's main. init runs at the end of a boot from source, so the core
 /// image keeps the natives it defines and the namespaces it loads; main
-/// runs on the evaluator thread instead of fbb's command line, with the
+/// runs on the evaluator thread instead of snabb's command line, with the
 /// arguments after the program name. --dump-image still saves the image.
 pub const Embed = struct {
     init: *const fn () anyerror!void,
@@ -114,12 +114,12 @@ pub const embedded_libs = [_]Lib{
     .{ .name = "sci.core", .src = lib("clj/sci_core.clj") },
     .{ .name = "clojure.data.csv", .src = lib("clj/data_csv.clj") },
     .{ .name = "clojure.data.json", .src = lib("clj/data_json.clj") },
-    .{ .name = "fastbb.tools-reader.impl.utils", .src = lib("clj/tr_impl_utils.clj") },
-    .{ .name = "fastbb.tools-reader.impl.inspect", .src = lib("clj/tr_impl_inspect.clj") },
-    .{ .name = "fastbb.tools-reader.impl.errors", .src = lib("clj/tr_impl_errors.clj") },
-    .{ .name = "fastbb.tools-reader.impl.commons", .src = lib("clj/tr_impl_commons.clj") },
-    .{ .name = "fastbb.tools-reader.reader-types", .src = lib("clj/tr_reader_types.clj") },
-    .{ .name = "fastbb.tools-reader.edn", .src = lib("clj/tr_edn.clj") },
+    .{ .name = "snabb.tools-reader.impl.utils", .src = lib("clj/tr_impl_utils.clj") },
+    .{ .name = "snabb.tools-reader.impl.inspect", .src = lib("clj/tr_impl_inspect.clj") },
+    .{ .name = "snabb.tools-reader.impl.errors", .src = lib("clj/tr_impl_errors.clj") },
+    .{ .name = "snabb.tools-reader.impl.commons", .src = lib("clj/tr_impl_commons.clj") },
+    .{ .name = "snabb.tools-reader.reader-types", .src = lib("clj/tr_reader_types.clj") },
+    .{ .name = "snabb.tools-reader.edn", .src = lib("clj/tr_edn.clj") },
     .{ .name = "edamame.impl.macros", .src = lib("clj/edamame_macros.clj") },
     .{ .name = "edamame.impl.ns-parser", .src = lib("clj/edamame_ns_parser.clj") },
     .{ .name = "edamame.impl.read-fn", .src = lib("clj/edamame_read_fn.clj") },
@@ -130,7 +130,7 @@ pub const embedded_libs = [_]Lib{
     .{ .name = "babashka.process", .src = lib("clj/babashka_process.clj") },
     .{ .name = "clojure.java.shell", .src = lib("clj/java_shell.clj") },
     .{ .name = "babashka.classpath", .src = lib("clj/babashka_classpath.clj") },
-    .{ .name = "fastbb.watch", .src = lib("clj/watch.clj") },
+    .{ .name = "snabb.watch", .src = lib("clj/watch.clj") },
     .{ .name = "org.httpkit.server", .src = lib("clj/httpkit_server.clj") },
     .{ .name = "babashka.nrepl.server", .src = lib("clj/nrepl_server.clj") },
     .{ .name = "org.httpkit.client", .src = lib("clj/httpkit_client.clj") },
@@ -214,19 +214,19 @@ fn boot() !void {
     rt.booting = true;
     _ = try rt.loadString(core_src, try str.fromBytes("clojure/core.clj"));
     rt.booting = false;
-    _ = try rt.loadString(host_src, try str.fromBytes("fastbb/host.clj"));
-    _ = try rt.loadString(jdk_src, try str.fromBytes("fastbb/jdk.clj"));
-    _ = try rt.loadString(jline_src, try str.fromBytes("fastbb/jline.clj"));
-    _ = try rt.loadString(time_src, try str.fromBytes("fastbb/time.clj"));
-    _ = try rt.loadString(nio_src, try str.fromBytes("fastbb/nio.clj"));
-    _ = try rt.loadString(files_src, try str.fromBytes("fastbb/files.clj"));
-    _ = try rt.loadString(net_src, try str.fromBytes("fastbb/net.clj"));
-    _ = try rt.loadString(process_src, try str.fromBytes("fastbb/process.clj"));
-    _ = try rt.loadString(cli_src, try str.fromBytes("fastbb/cli.clj"));
+    _ = try rt.loadString(host_src, try str.fromBytes("snabb/host.clj"));
+    _ = try rt.loadString(jdk_src, try str.fromBytes("snabb/jdk.clj"));
+    _ = try rt.loadString(jline_src, try str.fromBytes("snabb/jline.clj"));
+    _ = try rt.loadString(time_src, try str.fromBytes("snabb/time.clj"));
+    _ = try rt.loadString(nio_src, try str.fromBytes("snabb/nio.clj"));
+    _ = try rt.loadString(files_src, try str.fromBytes("snabb/files.clj"));
+    _ = try rt.loadString(net_src, try str.fromBytes("snabb/net.clj"));
+    _ = try rt.loadString(process_src, try str.fromBytes("snabb/process.clj"));
+    _ = try rt.loadString(cli_src, try str.fromBytes("snabb/cli.clj"));
     eval.popBindings();
-    // bb preloads its libraries; fastbb creates their namespaces empty and
+    // bb preloads its libraries; snabb creates their namespaces empty and
     // fills one on first use (rt.ensureLoaded). The user namespace starts
-    // with bb's default aliases for the ones fastbb has.
+    // with bb's default aliases for the ones snabb has.
     for (embedded_libs) |l| _ = try ns.findOrCreateNs(try ns.intern(null, l.name));
     // The libraries most scripts require go into the image loaded, so a
     // require of them costs nothing at start (bench/programs/libs.clj).
@@ -338,7 +338,7 @@ fn run() void {
             memcap.reportTooSmall("reserving the heap");
             exit_code = 1;
         } else {
-            std.debug.print("fbb: {s}\n", .{@errorName(e)});
+            std.debug.print("snabb: {s}\n", .{@errorName(e)});
             exit_code = 1;
         }
     }
@@ -346,24 +346,24 @@ fn run() void {
     lib_str.flushStdout();
 }
 
-/// bb --version: the bb version fastbb follows (babashka.version).
+/// bb --version: the bb version snabb follows (babashka.version).
 fn version() void {
     lib_str.flushStdout();
     _ = sys.write(1, "babashka v1.13.229\n") catch {};
 }
 
 fn usage() noreturn {
-    std.debug.print("usage: fbb [-cp PATH] [-e EXPR | FILE] [ARGS...]\n", .{});
+    std.debug.print("usage: snabb [-cp PATH] [-e EXPR | FILE] [ARGS...]\n", .{});
     sys.exit(2);
 }
 
 /// FBB_STATS=1: heap and code use on stderr, after boot and at exit.
 fn stats(when: []const u8) void {
     if (std.c.getenv("FBB_STATS") == null) return;
-    std.debug.print("fbb {s}: heap {d} KB, code {d} KB, {d} collections in {d} ms, {d} KB released, {d} mark rescans\n", .{ when, heap.used() >> 10, heap.codeUsed() >> 10, gc.collections, gc.collect_ns / std.time.ns_per_ms, gc.released_bytes >> 10, gc.mark_rescans });
+    std.debug.print("snabb {s}: heap {d} KB, code {d} KB, {d} collections in {d} ms, {d} KB released, {d} mark rescans\n", .{ when, heap.used() >> 10, heap.codeUsed() >> 10, gc.collections, gc.collect_ns / std.time.ns_per_ms, gc.released_bytes >> 10, gc.mark_rescans });
     if (std.mem.eql(u8, when, "boot")) {
         const s = memcap.sizes;
-        std.debug.print("fbb sizes: heap {d} MB, code {d} MB, eval stack {d} MB, fiber stack {d} MB; caps: address space {?d} MB, memory.max {?d} MB\n", .{ s.heap >> 20, s.code >> 20, s.eval_stack >> 20, s.fiber_stack >> 20, if (memcap.caps.as_bytes) |a| a >> 20 else null, if (memcap.caps.mem_bytes) |m| m >> 20 else null });
+        std.debug.print("snabb sizes: heap {d} MB, code {d} MB, eval stack {d} MB, fiber stack {d} MB; caps: address space {?d} MB, memory.max {?d} MB\n", .{ s.heap >> 20, s.code >> 20, s.eval_stack >> 20, s.fiber_stack >> 20, if (memcap.caps.as_bytes) |a| a >> 20 else null, if (memcap.caps.mem_bytes) |m| m >> 20 else null });
     }
 }
 
@@ -379,9 +379,9 @@ fn absolute(buf: []u8, path: []const u8) []const u8 {
     return std.fmt.bufPrint(buf, "{s}/{s}", .{ cwd, path }) catch path;
 }
 
-/// Calls fastbb.cli/NAME (clj/cli.clj) on args.
+/// Calls snabb.cli/NAME (clj/cli.clj) on args.
 fn cli(name: []const u8, args: []const Value) !Value {
-    const n = ns.findNs(try ns.intern(null, "fastbb.cli")).?;
+    const n = ns.findNs(try ns.intern(null, "snabb.cli")).?;
     const v = ns.lookup(n, try ns.intern(null, name)).?;
     return eval.call(try eval.deref(v.as(value.Var)), args);
 }
@@ -453,7 +453,7 @@ fn runChecked() !void {
         } else if (std.mem.eql(u8, a, "--version") or std.mem.eql(u8, a, "version")) {
             return version();
         } else if (std.mem.startsWith(u8, a, "-X") or std.mem.startsWith(u8, a, "-J")) {
-            // bb's native-image options (-Xmx32m): fastbb's heap is its own
+            // bb's native-image options (-Xmx32m): snabb's heap is its own
             // (FBB_HEAP_MB), so they are accepted and do nothing.
         } else if (std.mem.startsWith(u8, a, "-D") and a.len > 2) {
             // -Dkey=value, as bb's: a system property (-Djava.io.tmpdir=DIR).

@@ -1,4 +1,4 @@
-;; Built-in calls from fastbb.gens.builtins at seed 249, by bb gen. Regenerate, do not edit.
+;; Built-in calls from snabb.gens.builtins at seed 249, by bb gen. Regenerate, do not edit.
 [{:id :gen-0000, :layer :builtins, :program "(set [-15 15])"}
  {:id :gen-0001, :layer :builtins, :program "(max 1.5 0 -0.25)"}
  {:id :gen-0002, :layer :builtins, :program "(inc 11)"}

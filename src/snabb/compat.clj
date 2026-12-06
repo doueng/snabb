@@ -1,4 +1,4 @@
-(ns fastbb.compat
+(ns snabb.compat
   "Compatibility runs over the corpora. bb golden records bb's Outcome for
   every case, twice, and marks cases whose two runs differ as
   nondeterministic. bb diff RUNTIME runs every case on RUNTIME, compares with
@@ -8,8 +8,8 @@
             [clojure.edn :as edn]
             [clojure.pprint :as pp]
             [clojure.string :as str]
-            [fastbb.diff :as diff]
-            [fastbb.local :as local]))
+            [snabb.diff :as diff]
+            [snabb.local :as local]))
 
 (def corpora ["corpus/core.edn" "corpus/mined.edn" "corpus/generated.edn" "corpus/model.edn" "corpus/effects.edn"])
 
@@ -28,7 +28,7 @@
             :else :builtins)))
 
 (defn cases
-  "Every case: the repo's corpora, then the local ones (fastbb.local), each
+  "Every case: the repo's corpora, then the local ones (snabb.local), each
   of those marked :local."
   []
   (vec (concat
@@ -115,12 +115,12 @@
     (empty? below)))
 
 (defn capped!
-  "Whether RUNTIME-ID's results (fastbb under an address-space cap, after
-  bb diff RUNTIME-ID) are fastbb's, but for corpus/capped.edn's cases, which
+  "Whether RUNTIME-ID's results (snabb under an address-space cap, after
+  bb diff RUNTIME-ID) are snabb's, but for corpus/capped.edn's cases, which
   must not crash."
   [runtime-id]
   (let [read (fn [f] (edn/read-string {:default (fn [_ v] v)} (slurp f)))
-        plain (read "results/diff-fastbb.edn")
+        plain (read "results/diff-snabb.edn")
         capped (read (str "results/diff-" (name runtime-id) ".edn"))
         allowed (get (edn/read-string (slurp "corpus/capped.edn")) runtime-id {})
         golden (golden)
@@ -136,7 +136,7 @@
                     (str (name id) ": " (pr-str (:crash o)) " under the cap, which must fail cleanly if at all")))]
     (doseq [p problems] (println "capped FAIL" (name runtime-id) p))
     (when (empty? problems)
-      (println (format "capped %s: fastbb's results, %d cases excused (corpus/capped.edn)" (name runtime-id)
+      (println (format "capped %s: snabb's results, %d cases excused (corpus/capped.edn)" (name runtime-id)
                        (count (filter (set (:failing capped)) (keys allowed))))))
     (empty? problems)))
 

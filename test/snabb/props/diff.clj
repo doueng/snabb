@@ -1,9 +1,9 @@
-(ns fastbb.props.diff
+(ns snabb.props.diff
   "Properties only: a program is compatible when the candidate runtime gives
   bb's Outcome. check returns problems ([] when it holds); observe labels what
   a run reached, for agentic generator rounds. Generators
-  live in fastbb.gens and never judge; this file never generates."
-  (:require [fastbb.diff :as diff]))
+  live in snabb.gens and never judge; this file never generates."
+  (:require [snabb.diff :as diff]))
 
 (defn check
   "Problems with PROGRAM on CANDIDATE against ORACLE (runtime ids)."

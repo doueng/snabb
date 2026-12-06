@@ -13,12 +13,12 @@
   "Returns the current classpath as set by --classpath, BABASHKA_CLASSPATH
   and add-classpath, or nil when it is empty."
   []
-  (let [cp (fastbb.impl/classpath*)]
+  (let [cp (snabb.impl/classpath*)]
     (when (seq cp) (str/join (System/getProperty "path.separator") cp))))
 
 (defn add-classpath
   "Adds extra-classpath, a string as for example returned by clojure
   -Spath, to the current classpath."
   [extra-classpath]
-  (fastbb.impl/add-classpath* extra-classpath)
+  (snabb.impl/add-classpath* extra-classpath)
   nil)

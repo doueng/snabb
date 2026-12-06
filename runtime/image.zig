@@ -57,7 +57,7 @@ const roots = .{
     &classes.host_count,                 &interop.builtin_methods,     &ns.var_serial,
     &num.byte_boxes,                     &num.short_boxes,             &classes.host_full_hash,
     &classes.host_short_hash,            &printer.print_hook,          &printer.print_hook_classes,
-    // fastbb.watch sets it as it loads (ns_image.zig).
+    // snabb.watch sets it as it loads (ns_image.zig).
     &@import("lib_proc.zig").watch_hook, &eval.prims_intact,
 };
 

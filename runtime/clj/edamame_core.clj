@@ -1,13 +1,13 @@
 ;; Vendored from borkdude/edamame 1.6.44 (edamame/core.cljc), the version bb bundles,
 ;; under the Eclipse Public License 1.0, as its project.clj declares.
-;; Changes: it reads through fastbb's private tools.reader copy
-;; (clojure.tools.reader.* renamed to fastbb.tools-reader.*).
+;; Changes: it reads through snabb's private tools.reader copy
+;; (clojure.tools.reader.* renamed to snabb.tools-reader.*).
 
 (ns edamame.core
   (:require
    [clojure.string :as str]
    #?(:cljd [edamame.impl.cljd-reader-types :as rt]
-      :default [fastbb.tools-reader.reader-types :as rt])
+      :default [snabb.tools-reader.reader-types :as rt])
    [edamame.impl.ns-parser :as nsp]
    [edamame.impl.parser :as p]))
 

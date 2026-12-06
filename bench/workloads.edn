@@ -1,10 +1,10 @@
 ;; The benchmark workloads. Each runs on every runtime in runtimes.edn as
 ;; RUNTIME [-cp CP] FILE, as RUNTIME ARGS... for :args (bb's command line:
-;; --config, -m), or as :cmd in :dir for a tool fastbb does not run yet
+;; --config, -m), or as :cmd in :dir for a tool snabb does not run yet
 ;; (:only :bb). :tags say what a workload stresses. A workload
 ;; {:idle {:args :require :program}} measures the private memory of a process
 ;; idling with those namespaces loaded. Workloads on your own code go in
-;; ~/.config/fastbb/bench/workloads.edn (fastbb.local).
+;; ~/.config/snabb/bench/workloads.edn (snabb.local).
 [{:id :hello    :file "bench/programs/hello.clj"    :tags #{:startup}}
  {:id :libs     :file "bench/programs/libs.clj"     :tags #{:startup :builtins}}
  {:id :sandbox  :file "bench/programs/sandbox.clj"  :tags #{:startup :eval}}

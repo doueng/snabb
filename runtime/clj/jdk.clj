@@ -1,17 +1,17 @@
 ;; The mutable JDK classes scripts make: java.util collections and the
 ;; java.io byte streams, as host classes (host.clj) over a volatile holding
 ;; a Clojure value. Collections print as that value, as bb prints them.
-(ns fastbb.jdk
-  (:require [fastbb.host :refer [defhost defenum new*]]))
+(ns snabb.jdk
+  (:require [snabb.host :refer [defhost defenum new*]]))
 
 (declare stream*)
 
-(defn- state [this] (fastbb.impl/field* this 0))
+(defn- state [this] (snabb.impl/field* this 0))
 
 (defn- call-fn
   "A Clojure fn or a functional interface object (Function, Consumer...)."
   [f & args]
-  (if-let [m (and (not (fn? f)) (some #(fastbb.impl/method* f %) [:apply :accept :test :compare :run :call :get :applyAsInt :applyAsLong :applyAsDouble :applyAsBoolean]))]
+  (if-let [m (and (not (fn? f)) (some #(snabb.impl/method* f %) [:apply :accept :test :compare :run :call :get :applyAsInt :applyAsLong :applyAsDouble :applyAsBoolean]))]
     (apply m f args)
     (apply f args)))
 
@@ -206,7 +206,7 @@
 ;; Its keys are held strongly: no collector here sees a weak reference.
 (defmap WeakHashMap "java.util.WeakHashMap" false)
 
-(def ^:private Comparator (fastbb.host/interface* "java.util.Comparator"))
+(def ^:private Comparator (snabb.host/interface* "java.util.Comparator"))
 
 ;; ---------------------------------------------------------------- sets
 
@@ -353,10 +353,10 @@
   {:super InputStream
    :ifaces [java.io.Closeable]
    :new (fn ([] (new* PipedInputStream (volatile! nil) (volatile! 0)))
-          ([out] (new* PipedInputStream (volatile! (fastbb.impl/field* out 0)) (volatile! 0)))
-          ([out _size] (new* PipedInputStream (volatile! (fastbb.impl/field* out 0)) (volatile! 0))))}
+          ([out] (new* PipedInputStream (volatile! (snabb.impl/field* out 0)) (volatile! 0)))
+          ([out _size] (new* PipedInputStream (volatile! (snabb.impl/field* out 0)) (volatile! 0))))}
   (if-let [b @src] @b [])
-  (connect [_ out] (vreset! src (fastbb.impl/field* out 0)) nil))
+  (connect [_ out] (vreset! src (snabb.impl/field* out 0)) nil))
 
 ;; Files: a regular file's input stream holds its bytes from when it
 ;; opened (up to whole-file-max; a larger one reads through its
@@ -372,10 +372,10 @@
   special file is, not held whole: a script may list a 200 MB file from its head."
   (* 4 1024 1024))
 
-(defn- special-file? [abs] (= :other (first (fastbb.impl/file-stat* abs true))))
+(defn- special-file? [abs] (= :other (first (snabb.impl/file-stat* abs true))))
 
 (defn- read-by-fd? [abs]
-  (let [[kind size] (fastbb.impl/file-stat* abs true)]
+  (let [[kind size] (snabb.impl/file-stat* abs true)]
     (or (= :other kind) (and (= :file kind) (> size whole-file-max)))))
 
 ;; An fd field: the descriptor, -2 once readAllBytes has read it to its end
@@ -385,7 +385,7 @@
         (= -2 @fd) -1
         (neg? @fd) (throw (java.io.IOException. "Stream Closed"))
         :else (loop []
-                (let [c (fastbb.impl/fd-read* @fd len)]
+                (let [c (snabb.impl/fd-read* @fd len)]
                   (cond (nil? c) -1
                         (zero? (alength c)) (recur)
                         :else (do (System/arraycopy c 0 arr off (alength c)) (alength c)))))))
@@ -411,12 +411,12 @@
 (defn- fd-read-all [fd]
   (cond (= -2 @fd) (byte-array 0)
         (neg? @fd) (throw (java.io.IOException. "Stream Closed"))
-        :else (let [id (fastbb.impl/pump-capture* @fd)]
+        :else (let [id (snabb.impl/pump-capture* @fd)]
                 (vreset! fd -2)
-                (fastbb.impl/pump-take* id))))
+                (snabb.impl/pump-take* id))))
 
 (defn- fd-close [fd]
-  (when (and @fd (>= @fd 0)) (fastbb.impl/fd-close* @fd))
+  (when (and @fd (>= @fd 0)) (snabb.impl/fd-close* @fd))
   (vreset! fd -1)
   nil)
 
@@ -426,7 +426,7 @@
    ['read 4] `(fd-read-into ~'fd ~'arr ~'off ~'len)
    ['readAllBytes 1] `(fd-read-all ~'fd)
    ['readNBytes 2] `(fd-read-n ~'fd ~'n)
-   ['available 1] `(if (neg? @~'fd) 0 (fastbb.impl/fd-available* @~'fd))
+   ['available 1] `(if (neg? @~'fd) 0 (snabb.impl/fd-available* @~'fd))
    ['skip 2] `(long (alength (fd-read-n ~'fd ~'n)))
    ['transferTo 2] `(let [b# (fd-read-all ~'fd)] (.write ~'out b#) (long (alength b#)))
    ['close 1] `(fd-close ~'fd)})
@@ -449,10 +449,10 @@
 
 (defn- new-file-input [f]
   (let [p (path-of-file f)
-        abs (fastbb.host/absolute* p)]
+        abs (snabb.host/absolute* p)]
     (if (read-by-fd? abs)
-      (new* FileInputStream [] (volatile! 0) p (volatile! (fastbb.impl/fd-open* abs 0)))
-      (let [b (when-not (.isDirectory (java.io.File. p)) (fastbb.impl/file-read-bytes* abs))]
+      (new* FileInputStream [] (volatile! 0) p (volatile! (snabb.impl/fd-open* abs 0)))
+      (let [b (when-not (.isDirectory (java.io.File. p)) (snabb.impl/file-read-bytes* abs))]
         (when-not b
           (throw (java.io.FileNotFoundException. (str p (if (.isDirectory (java.io.File. p)) " (Is a directory)" " (No such file or directory)")))))
         (new* FileInputStream (vec b) (volatile! 0) p (volatile! nil))))))
@@ -470,17 +470,17 @@
       (if-let [d @fd]
         (if (neg? d)
           (throw (java.io.IOException. "Stream Closed"))
-          (when (pos? len) (fastbb.impl/fd-write* d bs)))
-        (fastbb.impl/file-write-bytes* path bs true)))
+          (when (pos? len) (snabb.impl/fd-write* d bs)))
+        (snabb.impl/file-write-bytes* path bs true)))
     nil)
   (flush [_] nil)
   (close [_] (when @fd (fd-close fd)) nil))
 
 (defn- new-file-output [f append]
-  (let [p (fastbb.host/absolute* (path-of-file f))]
+  (let [p (snabb.host/absolute* (path-of-file f))]
     (if (special-file? p)
-      (new* FileOutputStream p (volatile! (fastbb.impl/fd-open* p (if append 2 1))))
-      (do (fastbb.impl/file-write-bytes* p (byte-array 0) (boolean append))
+      (new* FileOutputStream p (volatile! (snabb.impl/fd-open* p (if append 2 1))))
+      (do (snabb.impl/file-write-bytes* p (byte-array 0) (boolean append))
           (new* FileOutputStream p (volatile! nil))))))
 
 ;; Buffered and filter streams pass through to the stream they wrap.
@@ -599,8 +599,8 @@
 (definput GZIPInputStream "java.util.zip.GZIPInputStream" [bs pos]
   {:super InputStream
    :ifaces [java.io.Closeable]
-   :new (fn ([in] (new* GZIPInputStream (vec (fastbb.impl/zip-inflate* (.readAllBytes in) :gzip)) (volatile! 0)))
-          ([in _size] (new* GZIPInputStream (vec (fastbb.impl/zip-inflate* (.readAllBytes in) :gzip)) (volatile! 0))))}
+   :new (fn ([in] (new* GZIPInputStream (vec (snabb.impl/zip-inflate* (.readAllBytes in) :gzip)) (volatile! 0)))
+          ([in _size] (new* GZIPInputStream (vec (snabb.impl/zip-inflate* (.readAllBytes in) :gzip)) (volatile! 0))))}
   bs)
 
 ;; An Inflater only says which framing to expect: zlib, or raw deflate
@@ -615,11 +615,11 @@
 (definput InflaterInputStream "java.util.zip.InflaterInputStream" [src pos]
   {:super InputStream
    :ifaces [java.io.Closeable]
-   :new (fn ([in] (new* InflaterInputStream (delay (vec (fastbb.impl/zip-inflate* (.readAllBytes in) :zlib))) (volatile! 0)))
-          ([in inflater] (let [kind (if (fastbb.impl/field* inflater 0) :raw :zlib)]
-                           (new* InflaterInputStream (delay (vec (fastbb.impl/zip-inflate* (.readAllBytes in) kind))) (volatile! 0))))
-          ([in inflater _size] (let [kind (if (fastbb.impl/field* inflater 0) :raw :zlib)]
-                                 (new* InflaterInputStream (delay (vec (fastbb.impl/zip-inflate* (.readAllBytes in) kind))) (volatile! 0)))))}
+   :new (fn ([in] (new* InflaterInputStream (delay (vec (snabb.impl/zip-inflate* (.readAllBytes in) :zlib))) (volatile! 0)))
+          ([in inflater] (let [kind (if (snabb.impl/field* inflater 0) :raw :zlib)]
+                           (new* InflaterInputStream (delay (vec (snabb.impl/zip-inflate* (.readAllBytes in) kind))) (volatile! 0))))
+          ([in inflater _size] (let [kind (if (snabb.impl/field* inflater 0) :raw :zlib)]
+                                 (new* InflaterInputStream (delay (vec (snabb.impl/zip-inflate* (.readAllBytes in) kind))) (volatile! 0)))))}
   (force src))
 
 (defmacro ^:private defzip-out [vname cname container]
@@ -632,7 +632,7 @@
      (~'write [~'_ ~'b] (if (integer? ~'b) (vswap! ~'buf conj (signed-byte ~'b)) (write-bytes ~'buf ~'b 0 (alength ~'b))) nil)
      (~'write [~'_ ~'b ~'off ~'len] (write-bytes ~'buf ~'b ~'off ~'len) nil)
      (~'flush [~'_] nil)
-     (~'finish [~'_] (when-not @~'done (vreset! ~'done true) (.write ~'out (fastbb.impl/zip-deflate* (byte-array @~'buf) ~container))) nil)
+     (~'finish [~'_] (when-not @~'done (vreset! ~'done true) (.write ~'out (snabb.impl/zip-deflate* (byte-array @~'buf) ~container))) nil)
      (~'close [~'this] (.finish ~'this) (.close ~'out) nil)))
 
 (defzip-out GZIPOutputStream "java.util.zip.GZIPOutputStream" :gzip)
@@ -643,10 +643,10 @@
   {:new (fn [] (new* CRC32 (volatile! 0)))}
   (update [_ b]
     (vreset! v (if (integer? b)
-                 (fastbb.impl/zip-crc32* @v (byte-array [(unchecked-byte b)]) 0 1)
-                 (fastbb.impl/zip-crc32* @v b 0 (alength b))))
+                 (snabb.impl/zip-crc32* @v (byte-array [(unchecked-byte b)]) 0 1)
+                 (snabb.impl/zip-crc32* @v b 0 (alength b))))
     nil)
-  (update [_ b off len] (vreset! v (fastbb.impl/zip-crc32* @v b off len)) nil)
+  (update [_ b off len] (vreset! v (snabb.impl/zip-crc32* @v b off len)) nil)
   (getValue [_] @v)
   (reset [_] (vreset! v 0) nil))
 
@@ -713,7 +713,7 @@
   (close [_] (run! #(.close %) @ins) (vreset! ins ()) nil))
 
 ;; ---------------------------------------------------------------- threads
-;; fastbb runs one thread (docs/index.html#threads): a Thread runs its body when
+;; snabb runs one thread (docs/index.html#threads): a Thread runs its body when
 ;; started, an executor when a task is submitted, so join and get find the
 ;; work done. Code that waits on a thread that never finishes cannot run.
 
@@ -721,9 +721,9 @@
   "Run a Runnable, Callable or fn; its value."
   [t]
   (cond (fn? t) (t)
-        (fastbb.impl/method* t :call) (.call t)
-        (fastbb.impl/method* t :run) (.run t)
-        (fastbb.impl/method* t :get) (.get t)
+        (snabb.impl/method* t :call) (.call t)
+        (snabb.impl/method* t :run) (.run t)
+        (snabb.impl/method* t :get) (.get t)
         :else (t)))
 
 (declare Thread)
@@ -740,12 +740,12 @@
 (def ^:private by-fiber (volatile! {}))
 
 ;; The main fiber's id (slot 0, generation 1: lib_fiber.zig's init).
-(def ^:private main-fiber (fastbb.impl/fiber-current*))
+(def ^:private main-fiber (snabb.impl/fiber-current*))
 
 (declare adopt)
 
 (defn- current []
-  (let [id (fastbb.impl/fiber-current*)]
+  (let [id (snabb.impl/fiber-current*)]
     (or (get @by-fiber id)
         (if (= id main-fiber) @main-thread (adopt id)))))
 
@@ -760,7 +760,7 @@
   that fiber (a shell's Ctrl+C interrupted the main thread). Ones whose fiber
   ended are dropped first."
   [id]
-  (vswap! by-fiber (fn [m] (into {} (filter (fn [[k t]] (or (not (:adopted @(state t))) (fastbb.impl/fiber-alive?* k)))) m)))
+  (vswap! by-fiber (fn [m] (into {} (filter (fn [[k t]] (or (not (:adopted @(state t))) (snabb.impl/fiber-alive?* k)))) m)))
   (let [t (new* Thread (volatile! {:name (str "CLI-agent-send-off-pool-" (dec (vswap! pool-ids inc)))
                                    :id (vswap! thread-ids inc) :state :runnable :daemon true
                                    :interrupted false :fiber id :adopted true}))]
@@ -781,9 +781,9 @@
    :statics {"currentThread" current
              "interrupted" (fn [] (let [t (current) i (:interrupted @(state t))]
                                     (vswap! (state t) assoc :interrupted false)
-                                    (boolean (or (fastbb.impl/fiber-interrupted?* (fastbb.impl/fiber-current*) true) i))))
-             "onSpinWait" (fn [] (fastbb.impl/fiber-yield*))
-             "yield" (fn [] (fastbb.impl/fiber-yield*))
+                                    (boolean (or (snabb.impl/fiber-interrupted?* (snabb.impl/fiber-current*) true) i))))
+             "onSpinWait" (fn [] (snabb.impl/fiber-yield*))
+             "yield" (fn [] (snabb.impl/fiber-yield*))
              "activeCount" (fn [] (inc (count @by-fiber)))
              "setDefaultUncaughtExceptionHandler" (fn [h] (vreset! default-handler h) nil)
              "getDefaultUncaughtExceptionHandler" (fn [] @default-handler)
@@ -796,19 +796,19 @@
     (when-not (= :new (:state @st)) (throw (IllegalStateException. "Thread already started")))
     (vswap! st assoc :state :runnable)
     (let [body (fn []
-                 (vswap! by-fiber assoc (fastbb.impl/fiber-current*) this)
+                 (vswap! by-fiber assoc (snabb.impl/fiber-current*) this)
                  (try (when-let [f (:f @st)] (run-task f))
                       (catch Throwable e
                         (if-let [h (or (:handler @st) @default-handler)] (.uncaughtException h this e) (uncaught this e)))
                       (finally
-                        (vswap! by-fiber dissoc (fastbb.impl/fiber-current*))
+                        (vswap! by-fiber dissoc (snabb.impl/fiber-current*))
                         (vswap! st assoc :state :terminated))))]
-      (vswap! st assoc :fiber (fastbb.impl/fiber-spawn* body (boolean (:daemon @st)) false)))
+      (vswap! st assoc :fiber (snabb.impl/fiber-spawn* body (boolean (:daemon @st)) false)))
     nil)
   (run [_] (when-let [f (:f @st)] (run-task f)) nil)
-  (join [_] (when-let [id (:fiber @st)] (fastbb.impl/fiber-join* id -1)) nil)
-  (join [_ ms] (when-let [id (:fiber @st)] (fastbb.impl/fiber-join* id (if (pos? ms) ms -1))) nil)
-  (isAlive [_] (boolean (and (= :runnable (:state @st)) (or (nil? (:fiber @st)) (fastbb.impl/fiber-alive?* (:fiber @st))))))
+  (join [_] (when-let [id (:fiber @st)] (snabb.impl/fiber-join* id -1)) nil)
+  (join [_ ms] (when-let [id (:fiber @st)] (snabb.impl/fiber-join* id (if (pos? ms) ms -1))) nil)
+  (isAlive [_] (boolean (and (= :runnable (:state @st)) (or (nil? (:fiber @st)) (snabb.impl/fiber-alive?* (:fiber @st))))))
   (getName [_] (:name @st))
   (setName [_ n] (vswap! st assoc :name n) nil)
   (isDaemon [_] (:daemon @st))
@@ -816,12 +816,12 @@
   ;; A started thread's flag is its fiber's, which its waits see.
   (interrupt [this]
     (if-let [id (if (identical? this @main-thread) main-fiber (:fiber @st))]
-      (fastbb.impl/fiber-interrupt* id)
+      (snabb.impl/fiber-interrupt* id)
       (vswap! st assoc :interrupted true))
     nil)
   (isInterrupted [this]
     (if-let [id (if (identical? this @main-thread) main-fiber (:fiber @st))]
-      (fastbb.impl/fiber-interrupted?* id false)
+      (snabb.impl/fiber-interrupted?* id false)
       (boolean (:interrupted @st))))
   (getId [_] (:id @st))
   (threadId [_] (:id @st))
@@ -836,7 +836,7 @@
 
 ;; ---------------------------------------------------------------- futures
 
-(def ^:private Future (fastbb.impl/host-class* "java.util.concurrent.Future" nil [] [] {}))
+(def ^:private Future (snabb.impl/host-class* "java.util.concurrent.Future" nil [] [] {}))
 
 (declare time-unit-ms)
 
@@ -850,13 +850,13 @@
     (loop []
       (cond (ready?) true
             (and deadline (>= (System/currentTimeMillis) deadline)) false
-            :else (do (fastbb.impl/fiber-park* obj (if deadline (max 0 (- deadline (System/currentTimeMillis))) -1) interruptible)
+            :else (do (snabb.impl/fiber-park* obj (if deadline (max 0 (- deadline (System/currentTimeMillis))) -1) interruptible)
                       (recur))))))
 
 (defn- await! [obj ready? ms] (await-wait obj ready? ms true))
 (defn- await-u! [obj ready? ms] (await-wait obj ready? ms false))
 
-(defn- wake! [obj] (fastbb.impl/fiber-unpark* obj) nil)
+(defn- wake! [obj] (snabb.impl/fiber-unpark* obj) nil)
 
 (defn- task-done? [st] (not (contains? @st :task)))
 
@@ -875,7 +875,7 @@
   after, if given, runs when it ends."
   [cls f & [after]]
   (let [st (volatile! {:task f})]
-    (fastbb.impl/fiber-spawn* (fn [] (try (run-task! st) (finally (when after (after))))) true false)
+    (snabb.impl/fiber-spawn* (fn [] (try (run-task! st) (finally (when after (after))))) true false)
     (new* cls st)))
 
 (defn- future-get [st]
@@ -906,13 +906,13 @@
   (resultNow [_] (future-get st))
   (state [_] (cond (not (task-done? st)) "RUNNING" (:cancelled @st) "CANCELLED" (:error @st) "FAILED" :else "SUCCESS")))
 
-(def Executor (fastbb.host/interface* "java.util.concurrent.Executor"))
-(def ExecutorServiceIface (fastbb.host/interface* "java.util.concurrent.ExecutorService"))
+(def Executor (snabb.host/interface* "java.util.concurrent.Executor"))
+(def ExecutorServiceIface (snabb.host/interface* "java.util.concurrent.ExecutorService"))
 
 ;; A pool without :max runs each task in a fiber of its own. One with :max
 ;; (newFixedThreadPool, newSingleThreadExecutor) queues its tasks and runs at
 ;; most :max at once, in submission order, as Java's workers take them from
-;; their queue (a vector: fastbb's PersistentQueue/EMPTY is the empty list):
+;; their queue (a vector: snabb's PersistentQueue/EMPTY is the empty list):
 ;; a fixed pool of 4 given 2000 tasks runs 4 children at a time,
 ;; not 2000 fibers, and a single thread runs its tasks one after another.
 (defn- pool-take! [st]
@@ -922,7 +922,7 @@
       (nth q 0))))
 
 (defn- pool-worker [st]
-  (fastbb.impl/fiber-spawn*
+  (snabb.impl/fiber-spawn*
    (fn []
      (try (loop []
             (when-let [t (pool-take! st)]
@@ -956,7 +956,7 @@
   [st task delay unit]
   (let [ft (volatile! {:task ::delayed})]
     (vswap! st update :live (fnil inc 0))
-    (fastbb.impl/fiber-spawn*
+    (snabb.impl/fiber-spawn*
      (fn []
        (try (Thread/sleep (long (max 0 (time-unit-ms unit delay))))
             (when-not (or (task-done? ft) (:shutdown @st))
@@ -969,7 +969,7 @@
 (defn- periodic [st task delay period unit]
   (let [ft (volatile! {:task ::periodic})]
     (vswap! st update :live (fnil inc 0))
-    (fastbb.impl/fiber-spawn*
+    (snabb.impl/fiber-spawn*
      (fn []
        (try (Thread/sleep (long (time-unit-ms unit delay)))
             (loop []
@@ -1131,13 +1131,13 @@
 
 ;; {:owner fiber :holds n}; free when :owner is nil.
 (defn- lock-take! [st]
-  (let [me (fastbb.impl/fiber-current*) {:keys [owner]} @st]
+  (let [me (snabb.impl/fiber-current*) {:keys [owner]} @st]
     (when (or (nil? owner) (= owner me))
       (vswap! st #(assoc % :owner me :holds (inc (:holds % 0))))
       true)))
 
 (defn- lock-release! [st]
-  (when-not (= (:owner @st) (fastbb.impl/fiber-current*))
+  (when-not (= (:owner @st) (snabb.impl/fiber-current*))
     (throw (IllegalMonitorStateException.)))
   (vswap! st update :holds dec)
   (when (zero? (:holds @st)) (vswap! st assoc :owner nil) (wake! st)))
@@ -1150,8 +1150,8 @@
   (tryLock [_ timeout unit] (await! st #(lock-take! st) (time-unit-ms unit timeout)))
   (unlock [_] (lock-release! st) nil)
   (isLocked [_] (some? (:owner @st)))
-  (isHeldByCurrentThread [_] (= (:owner @st) (fastbb.impl/fiber-current*)))
-  (getHoldCount [_] (if (= (:owner @st) (fastbb.impl/fiber-current*)) (:holds @st) 0))
+  (isHeldByCurrentThread [_] (= (:owner @st) (snabb.impl/fiber-current*)))
+  (getHoldCount [_] (if (= (:owner @st) (snabb.impl/fiber-current*)) (:holds @st) 0))
   (newCondition [_] (new* Condition st (volatile! 0))))
 
 ;; await gives up the lock, parks until a signal comes after it began (or
@@ -1193,11 +1193,11 @@
 (defhost ThreadLocal "java.lang.ThreadLocal" [vs init]
   {:new (fn [] (new* ThreadLocal (volatile! {}) nil))
    :statics {"withInitial" (fn [f] (new* ThreadLocal (volatile! {}) f))}}
-  (get [_] (let [me (fastbb.impl/fiber-current*)]
+  (get [_] (let [me (snabb.impl/fiber-current*)]
              (when-not (contains? @vs me) (vswap! vs assoc me (when init (run-task init))))
              (get @vs me)))
-  (set [_ x] (vswap! vs assoc (fastbb.impl/fiber-current*) x) nil)
-  (remove [_] (vswap! vs dissoc (fastbb.impl/fiber-current*)) nil))
+  (set [_ x] (vswap! vs assoc (snabb.impl/fiber-current*) x) nil)
+  (remove [_] (vswap! vs dissoc (snabb.impl/fiber-current*)) nil))
 
 (defhost ThreadLocalRandom "java.util.concurrent.ThreadLocalRandom" []
   {:statics {"current" (fn [] (new* ThreadLocalRandom))}}
@@ -1278,7 +1278,7 @@
           (recur (+ i 4)))))
     nil))
 
-;; java.math.BigInteger past fbb's BigInt (127 bits), as BigInteger(signum,
+;; java.math.BigInteger past snabb's BigInt (127 bits), as BigInteger(signum,
 ;; byte[]) makes them from a digest: a magnitude of bytes, big-endian, and a
 ;; sign. Printing and toString(radix), format's %x %d %s, testBit, bitLength,
 ;; signum, toByteArray, equals; no arithmetic (no use needs it).
@@ -1302,7 +1302,7 @@
         (let [[q r] (mag-divmod m radix)]
           (recur q (cons (nth "0123456789abcdefghijklmnopqrstuvwxyz" r) ds)))))))
 
-;; Its own class name: the built-in java.math.BigInteger is fbb's BigInt.
+;; Its own class name: the built-in java.math.BigInteger is snabb's BigInt.
 (defhost WideBigInteger "java.math.BigInteger$Wide" [sign mag]
   {:pr (fn [this w] (.write w (.toString this)))}
   (toString [this] (.toString this 10))
@@ -1317,7 +1317,7 @@
       (and (>= i 0) (bit-test (mag i) (rem n 8)))))
   (toByteArray [_] (byte-array (map unchecked-byte (if (and (seq mag) (>= (mag 0) 128)) (cons 0 mag) mag))))
   (hashCode [_] (hash [sign mag]))
-  (equals [_ o] (and (instance? WideBigInteger o) (= sign (.signum o)) (= mag (fastbb.impl/field* o 1)))))
+  (equals [_ o] (and (instance? WideBigInteger o) (= sign (.signum o)) (= mag (snabb.impl/field* o 1)))))
 
 (defn big-integer-of-bytes
   "new BigInteger(signum, magnitude): a BigInt while it fits, else wide."
@@ -1399,7 +1399,7 @@
        (~'drainTo [~'_ ~'c] (let [xs# @~'a] (vreset! ~'a []) (wake! ~'a) (doseq [x# xs#] (.add ~'c x#)) (count xs#)))
        (~'drainTo [~'_ ~'c ~'n] (let [xs# (take ~'n @~'a)] (vswap! ~'a #(vec (drop ~'n %))) (wake! ~'a) (doseq [x# xs#] (.add ~'c x#)) (count xs#))))))
 
-(def ^:private Queue (fastbb.impl/host-class* "java.util.Queue" nil [java.util.Collection] [] {}))
+(def ^:private Queue (snabb.impl/host-class* "java.util.Queue" nil [java.util.Collection] [] {}))
 
 (defqueue LinkedBlockingQueue "java.util.concurrent.LinkedBlockingQueue")
 (defqueue ArrayBlockingQueue "java.util.concurrent.ArrayBlockingQueue")
@@ -1414,9 +1414,9 @@
 
 (defn- refill! [l xs] (.clear l) (doseq [x xs] (.add l x)) nil)
 
-(def ^:private Collections (fastbb.impl/host-class* "java.util.Collections" nil [] [] {}))
+(def ^:private Collections (snabb.impl/host-class* "java.util.Collections" nil [] [] {}))
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  Collections
  {"emptyList" (fn [] [])
   "emptyMap" (fn [] {})
@@ -1463,8 +1463,8 @@
                 (every? (fn [e] (let [k (key e)] (and (contains? o k) (= (val e) (get o k))))) m))))
 
 (defn- statics-class [nm statics]
-  (let [c (or (resolve (symbol nm)) (fastbb.impl/host-class* nm nil [] [] {}))]
-    (fastbb.impl/host-statics!* c statics)))
+  (let [c (or (resolve (symbol nm)) (snabb.impl/host-class* nm nil [] [] {}))]
+    (snabb.impl/host-statics!* c statics)))
 
 (statics-class "clojure.lang.Numbers"
                {"add" + "minus" - "multiply" * "inc" inc "dec" dec "remainder" rem
@@ -1520,7 +1520,7 @@
   (let [[l c] (clojure.string/split (str t) #"[-_]")]
     (if (= l "und") (new* Locale "" "") (Locale. (or l "") (or c "")))))
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  Locale
  {"ENGLISH" (new* Locale "en" "")
   "US" (new* Locale "en" "US")
@@ -1552,7 +1552,7 @@
   {}
   (toString [_] nm))
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  CodingErrorAction
  {"REPORT" (new* CodingErrorAction "REPORT")
   "REPLACE" (new* CodingErrorAction "REPLACE")
@@ -1605,15 +1605,15 @@
     (charsets c)
     (throw (java.nio.charset.UnsupportedCharsetException. (str n)))))
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  Charset
  {"forName" charset-for
   "defaultCharset" (fn [] (charsets "UTF-8"))
   "isSupported" (fn [n] (contains? charset-names (clojure.string/upper-case (str n))))})
 
-(def StandardCharsets (fastbb.impl/host-class* "java.nio.charset.StandardCharsets" nil [] [] {}))
+(def StandardCharsets (snabb.impl/host-class* "java.nio.charset.StandardCharsets" nil [] [] {}))
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  StandardCharsets
  {"UTF_8" (charsets "UTF-8")
   "ISO_8859_1" (charsets "ISO-8859-1")
@@ -1659,26 +1659,26 @@
                (recur j))
              :else (do (.append sb c) (recur (inc i))))))))))
 
-(def URLEncoder (fastbb.impl/host-class* "java.net.URLEncoder" nil [] [] {}))
-(def URLDecoder (fastbb.impl/host-class* "java.net.URLDecoder" nil [] [] {}))
-(fastbb.impl/host-statics!* URLEncoder {"encode" url-encode})
-(fastbb.impl/host-statics!* URLDecoder {"decode" url-decode})
+(def URLEncoder (snabb.impl/host-class* "java.net.URLEncoder" nil [] [] {}))
+(def URLDecoder (snabb.impl/host-class* "java.net.URLDecoder" nil [] [] {}))
+(snabb.impl/host-statics!* URLEncoder {"encode" url-encode})
+(snabb.impl/host-statics!* URLDecoder {"decode" url-decode})
 
 ;; ---------------------------------------------------------------- Base64
 
 (defhost Base64Encoder "java.util.Base64$Encoder" [url pad]
   {}
-  (encodeToString [_ bs] (fastbb.impl/base64-encode* bs url pad))
-  (encode [_ bs] (.getBytes (fastbb.impl/base64-encode* bs url pad) "ISO-8859-1"))
+  (encodeToString [_ bs] (snabb.impl/base64-encode* bs url pad))
+  (encode [_ bs] (.getBytes (snabb.impl/base64-encode* bs url pad) "ISO-8859-1"))
   (withoutPadding [_] (new* Base64Encoder url false)))
 
 (defhost Base64Decoder "java.util.Base64$Decoder" [url mime]
   {}
-  (decode [_ x] (fastbb.impl/base64-decode* x url mime)))
+  (decode [_ x] (snabb.impl/base64-decode* x url mime)))
 
-(def Base64 (fastbb.impl/host-class* "java.util.Base64" nil [] [] {}))
+(def Base64 (snabb.impl/host-class* "java.util.Base64" nil [] [] {}))
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  Base64
  {"getEncoder" (fn [] (new* Base64Encoder false true))
   "getUrlEncoder" (fn [] (new* Base64Encoder true true))
@@ -1725,9 +1725,9 @@
             (recur (+ filled k)))))))
   nil)
 
-(def Arrays (fastbb.impl/host-class* "java.util.Arrays" nil [] [] {}))
+(def Arrays (snabb.impl/host-class* "java.util.Arrays" nil [] [] {}))
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  Arrays
  {"equals" (fn [a b] (or (identical? a b) (and a b (= (alength a) (alength b)) (= (seq a) (seq b)))))
   "copyOf" (fn [a n] (arrays-copy-range a 0 n))
@@ -1755,7 +1755,7 @@
   (withLowerCase [_] (new* HexFormat false))
   (toHexDigits [_ b] (let [s (format "%02x" (bit-and b 0xff))] (if upper (clojure.string/upper-case s) s))))
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  HexFormat
  {"of" (fn [] (new* HexFormat false))
   "fromHexDigits" (fn [s] (Long/parseLong (str s) 16))})
@@ -1764,8 +1764,8 @@
 ;; java.lang.reflect as far as scripts look: a class's methods are Object's,
 ;; and String's constructors are the JDK's, by parameter count only.
 
-(def Executable (fastbb.host/interface* "java.lang.reflect.Executable"))
-(def Member (fastbb.host/interface* "java.lang.reflect.Member"))
+(def Executable (snabb.host/interface* "java.lang.reflect.Executable"))
+(def Member (snabb.host/interface* "java.lang.reflect.Member"))
 
 (defhost Method "java.lang.reflect.Method" [cls nm n]
   {:ifaces [Executable Member]}
@@ -1792,10 +1792,10 @@
   (to-array (map #(new* Constructor c %) (if (= c String) [1 4 2 2 3 1 1 3 1 1 0 4 2 4 3] [0]))))
 
 ;; ---------------------------------------------------------------- built-in classes
-;; Methods of fastbb's built-in classes that are simplest in Clojure, found
+;; Methods of snabb's built-in classes that are simplest in Clojure, found
 ;; by interop after its own (interop.zig, builtinMethod).
 
-(fastbb.impl/builtin-methods!*
+(snabb.impl/builtin-methods!*
  {clojure.lang.MultiFn
   {"addMethod" (fn [mf k f] (swap! (multifn-state* mf) assoc-in [:methods k] f) mf)
    "removeMethod" (fn [mf k] (remove-method mf k) mf)
@@ -1813,7 +1813,7 @@
    "isDynamic" (fn [v] (boolean (:dynamic (meta v))))
    "toSymbol" (fn [v] (symbol (str (ns-name (:ns (meta v)))) (str (:name (meta v)))))}
   clojure.lang.Atom
-  {"getWatches" (fn [a] (fastbb.impl/ref-watches* a))}
+  {"getWatches" (fn [a] (snabb.impl/ref-watches* a))}
   java.lang.Iterable
   {"iterator" (fn [c] (iterator* c))
    "stream" (fn [c] (stream* c))
@@ -1824,8 +1824,8 @@
    "values" (fn [m] (vec (vals m)))
    "getOrDefault" (fn [m k d] (get m k d))}})
 
-;; clojure.lang.RT/iter (interop.zig resolves RT/x to fastbb.impl/rt-x).
-(intern 'fastbb.impl 'rt-iter (fn [c] (iterator* (if (nil? c) () c))))
+;; clojure.lang.RT/iter (interop.zig resolves RT/x to snabb.impl/rt-x).
+(intern 'snabb.impl 'rt-iter (fn [c] (iterator* (if (nil? c) () c))))
 
 ;; ---------------------------------------------------------------- Optional
 
@@ -1844,7 +1844,7 @@
   (equals [_ o] (and (instance? Optional o) (= v (.orElse o nil))))
   (hashCode [_] (hash v)))
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  Optional
  {"of" (fn [v] (when (nil? v) (throw (NullPointerException.))) (new* Optional v))
   "ofNullable" (fn [v] (new* Optional v))
@@ -1854,9 +1854,9 @@
 ;; java.util.stream over a lazy seq: lazy until a terminal operation, like
 ;; Java's, and run once.
 
-(def Stream (fastbb.host/interface* "java.util.stream.Stream"))
-(def IntStream (fastbb.host/interface* "java.util.stream.IntStream"))
-(def BaseStream (fastbb.host/interface* "java.util.stream.BaseStream"))
+(def Stream (snabb.host/interface* "java.util.stream.Stream"))
+(def IntStream (snabb.host/interface* "java.util.stream.IntStream"))
+(def BaseStream (snabb.host/interface* "java.util.stream.BaseStream"))
 
 (defhost Collector "java.util.stream.Collectors$CollectorImpl" [f]
   {})
@@ -1871,7 +1871,7 @@
   (mapToInt [_ f] (stream-of (map #(call-fn f %) s)))
   (mapToLong [_ f] (stream-of (map #(call-fn f %) s)))
   (mapToDouble [_ f] (stream-of (map #(double (call-fn f %)) s)))
-  (flatMap [_ f] (stream-of (mapcat #(seq (fastbb.impl/field* (call-fn f %) 0)) s)))
+  (flatMap [_ f] (stream-of (mapcat #(seq (snabb.impl/field* (call-fn f %) 0)) s)))
   (boxed [this] this)
   (parallel [this] this)
   (sequential [this] this)
@@ -1907,23 +1907,23 @@
   (toList [_] (java.util.ArrayList. (vec s)))
   (toArray [_] (to-array s))
   (toArray [_ _gen] (to-array s))
-  (collect [_ c] ((fastbb.impl/field* c 0) s)))
+  (collect [_ c] ((snabb.impl/field* c 0) s)))
 
 (defn- stream-of [s] (new* StreamImpl s))
 
 (defn stream* [coll] (stream-of (seq coll)))
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  Stream
  {"of" (fn [& xs] (stream-of (if (and (= 1 (count xs)) (some-> (first xs) class .isArray)) (seq (first xs)) xs)))
   "empty" (fn [] (stream-of ()))
   "iterate" (fn ([x f] (stream-of (iterate #(call-fn f %) x)))
                 ([x p f] (stream-of (take-while #(call-fn p %) (iterate #(call-fn f %) x)))))
   "generate" (fn [f] (stream-of (repeatedly #(call-fn f))))
-  "concat" (fn [a b] (stream-of (concat (fastbb.impl/field* a 0) (fastbb.impl/field* b 0))))
+  "concat" (fn [a b] (stream-of (concat (snabb.impl/field* a 0) (snabb.impl/field* b 0))))
   "ofNullable" (fn [x] (stream-of (when (some? x) [x])))})
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  IntStream
  {"range" (fn [a b] (stream-of (range a b)))
   "rangeClosed" (fn [a b] (stream-of (range a (inc b))))
@@ -1932,11 +1932,11 @@
   "iterate" (fn [x f] (stream-of (iterate #(call-fn f %) x)))
   "generate" (fn [f] (stream-of (repeatedly #(call-fn f))))})
 
-(def Collectors (fastbb.impl/host-class* "java.util.stream.Collectors" nil [] [] {}))
+(def Collectors (snabb.impl/host-class* "java.util.stream.Collectors" nil [] [] {}))
 
 (defn- collector [f] (new* Collector f))
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  Collectors
  {"toList" (fn [] (collector #(java.util.ArrayList. (vec %))))
   "toUnmodifiableList" (fn [] (collector vec))
@@ -1951,26 +1951,26 @@
                                                                                       (assoc m k (if (contains? m k) (call-fn merge-f (m k) v) v))))
                                                                        {} %)))))
   "groupingBy" (fn ([kf] (collector #(java.util.HashMap. (update-vals (group-by (fn [x] (call-fn kf x)) %) (fn [v] (java.util.ArrayList. v))))))
-                   ([kf down] (collector #(java.util.HashMap. (update-vals (group-by (fn [x] (call-fn kf x)) %) (fn [v] ((fastbb.impl/field* down 0) v)))))))
-  "mapping" (fn [f down] (collector #((fastbb.impl/field* down 0) (map (fn [x] (call-fn f x)) %))))
+                   ([kf down] (collector #(java.util.HashMap. (update-vals (group-by (fn [x] (call-fn kf x)) %) (fn [v] ((snabb.impl/field* down 0) v)))))))
+  "mapping" (fn [f down] (collector #((snabb.impl/field* down 0) (map (fn [x] (call-fn f x)) %))))
   "summingInt" (fn [f] (collector #(reduce + 0 (map (fn [x] (call-fn f x)) %))))
   "summingLong" (fn [f] (collector #(reduce + 0 (map (fn [x] (call-fn f x)) %))))})
 
 (intern 'clojure.core 'stream-seq!
-        (fn stream-seq! [stream] (fastbb.impl/field* stream 0)))
+        (fn stream-seq! [stream] (snabb.impl/field* stream 0)))
 
 ;; ---------------------------------------------------------------- System
-;; System/x resolves to fastbb.impl/system-x (interop.zig): properties set
+;; System/x resolves to snabb.impl/system-x (interop.zig): properties set
 ;; here shadow the native ones, and System/out, err and in are streams over
 ;; the root *out*, *err* and *in*.
 
-(let [native-get fastbb.impl/system-getProperty
+(let [native-get snabb.impl/system-getProperty
       props (atom {})
       get-prop (fn ([k] (if (contains? @props k) (@props k) (native-get k)))
                  ([k d] (if (contains? @props k) (if (nil? (@props k)) d (@props k)) (native-get k d))))]
-  (intern 'fastbb.impl 'system-getProperty get-prop)
-  (intern 'fastbb.impl 'system-setProperty (fn [k v] (let [old (get-prop k)] (swap! props assoc k v) old)))
-  (intern 'fastbb.impl 'system-clearProperty (fn [k] (let [old (get-prop k)] (swap! props assoc k nil) old))))
+  (intern 'snabb.impl 'system-getProperty get-prop)
+  (intern 'snabb.impl 'system-setProperty (fn [k v] (let [old (get-prop k)] (swap! props assoc k v) old)))
+  (intern 'snabb.impl 'system-clearProperty (fn [k] (let [old (get-prop k)] (swap! props assoc k nil) old))))
 
 ;; System/console: a Console when stdin and stdout are terminals, as Java's,
 ;; else nil. Its reader and writer are *in* and *out*'s.
@@ -1987,8 +1987,8 @@
   (writer [_] *out*)
   (reader [_] *in*))
 
-(intern 'fastbb.impl 'system-console
-        (fn [] (when (and (fastbb.impl/isatty* 0) (fastbb.impl/isatty* 1)) (new* Console))))
+(intern 'snabb.impl 'system-console
+        (fn [] (when (and (snabb.impl/isatty* 0) (snabb.impl/isatty* 1)) (new* Console))))
 
 ;; bb's System.out is unbuffered: what it prints shows at once, so each
 ;; write flushes the root *out* it goes through.
@@ -2019,7 +2019,7 @@
 
 (defhost StdinStream "java.io.FileInputStream$Stdin" [fd]
   {:super InputStream}
-  (available [_] (fastbb.impl/fd-available* 0))
+  (available [_] (snabb.impl/fd-available* 0))
   (read [_] (let [a (byte-array 1) n (fd-read-into fd a 0 1)] (if (pos? n) (bit-and (aget a 0) 0xff) -1)))
   (read [_ arr] (fd-read-into fd arr 0 (alength arr)))
   (read [_ arr off len] (fd-read-into fd arr off len))
@@ -2028,10 +2028,10 @@
   (transferTo [_ out] (let [b (stdin-read-all fd)] (.write out b) (long (alength b))))
   (close [_] nil))
 
-(intern 'fastbb.impl 'system-out (new* PrintStream #(.getRawRoot #'*out*)))
-(intern 'fastbb.impl 'system-err (new* PrintStream #(.getRawRoot #'*err*)))
+(intern 'snabb.impl 'system-out (new* PrintStream #(.getRawRoot #'*out*)))
+(intern 'snabb.impl 'system-err (new* PrintStream #(.getRawRoot #'*err*)))
 ;; Java's System/in is a BufferedInputStream over fd 0.
-(intern 'fastbb.impl 'system-in (new* BufferedInputStream (new* StdinStream (volatile! 0))))
+(intern 'snabb.impl 'system-in (new* BufferedInputStream (new* StdinStream (volatile! 0))))
 
 ;; ---------------------------------------------------------------- security
 ;; MessageDigest, Mac, SecretKeyFactory (PBKDF2) on lib_crypto.zig. A
@@ -2047,17 +2047,17 @@
   {}
   (update [_ x] (vswap! chunks conj (if (int? x) (byte-array [x]) (bytes-of x))) nil)
   (update [_ bs off len] (vswap! chunks conj (bytes-range bs off len)) nil)
-  (digest [_] (let [d (fastbb.impl/digest* alg (gathered @chunks))] (vreset! chunks []) d))
+  (digest [_] (let [d (snabb.impl/digest* alg (gathered @chunks))] (vreset! chunks []) d))
   (digest [this bs] (.update this bs) (.digest this))
   (reset [_] (vreset! chunks []) nil)
   (getAlgorithm [_] alg)
-  (getDigestLength [_] (fastbb.impl/digest-length* alg))
+  (getDigestLength [_] (snabb.impl/digest-length* alg))
   (toString [_] (str alg " Message Digest from SUN")))
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  MessageDigest
- {"getInstance" (fn ([alg] (fastbb.impl/digest-length* alg) (new* MessageDigest alg (volatile! [])))
-                    ([alg _provider] (fastbb.impl/digest-length* alg) (new* MessageDigest alg (volatile! []))))
+ {"getInstance" (fn ([alg] (snabb.impl/digest-length* alg) (new* MessageDigest alg (volatile! [])))
+                    ([alg _provider] (snabb.impl/digest-length* alg) (new* MessageDigest alg (volatile! []))))
   "isEqual" (fn [a b] (java.util.Arrays/equals a b))})
 
 (defhost DigestOutputStream "java.security.DigestOutputStream" [out md]
@@ -2076,7 +2076,7 @@
   (flush [_] nil)
   (close [_] nil))
 
-(fastbb.impl/host-statics!* OutputStream {"nullOutputStream" (fn [] (new* NullOutputStream))})
+(snabb.impl/host-statics!* OutputStream {"nullOutputStream" (fn [] (new* NullOutputStream))})
 
 (defhost SecretKeySpec "javax.crypto.spec.SecretKeySpec" [k alg]
   {:new (fn ([k alg] (new* SecretKeySpec (bytes-of k) alg))
@@ -2094,15 +2094,15 @@
   (update [_ bs off len] (vswap! st update :chunks conj (bytes-range bs off len)) nil)
   (doFinal [_]
     (when-not (:key @st) (throw (IllegalStateException. "MAC not initialized")))
-    (let [r (fastbb.impl/hmac* alg (:key @st) (gathered (:chunks @st)))] (vswap! st assoc :chunks []) r))
+    (let [r (snabb.impl/hmac* alg (:key @st) (gathered (:chunks @st)))] (vswap! st assoc :chunks []) r))
   (doFinal [this bs] (.update this bs) (.doFinal this))
   (reset [_] (vswap! st assoc :chunks []) nil)
   (getAlgorithm [_] alg)
-  (getMacLength [_] (alength (fastbb.impl/hmac* alg (byte-array 0) (byte-array 0)))))
+  (getMacLength [_] (alength (snabb.impl/hmac* alg (byte-array 0) (byte-array 0)))))
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  Mac
- {"getInstance" (fn [alg] (fastbb.impl/hmac* alg (byte-array 0) (byte-array 0)) (new* Mac alg (volatile! {})))})
+ {"getInstance" (fn [alg] (snabb.impl/hmac* alg (byte-array 0) (byte-array 0)) (new* Mac alg (volatile! {})))})
 
 (defhost PBEKeySpec "javax.crypto.spec.PBEKeySpec" [pw salt iterations bits]
   {:new (fn ([pw] (new* PBEKeySpec pw nil 0 0))
@@ -2118,15 +2118,15 @@
   {}
   (generateSecret [_ spec]
     (let [hmac (subs alg (count "PBKDF2With"))]
-      (new* SecretKeySpec (fastbb.impl/pbkdf2* hmac (.getBytes (String. (.getPassword spec)) "UTF-8") (.getSalt spec)
+      (new* SecretKeySpec (snabb.impl/pbkdf2* hmac (.getBytes (String. (.getPassword spec)) "UTF-8") (.getSalt spec)
                                                (.getIterationCount spec) (.getKeyLength spec))
             alg)))
   (getAlgorithm [_] alg))
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  SecretKeyFactory
  {"getInstance" (fn [alg]
-                    (when-not (and (.startsWith (str alg) "PBKDF2With") (fastbb.impl/hmac* (subs alg 10) (byte-array 0) (byte-array 0)))
+                    (when-not (and (.startsWith (str alg) "PBKDF2With") (snabb.impl/hmac* (subs alg 10) (byte-array 0) (byte-array 0)))
                       (throw (java.security.NoSuchAlgorithmException. (str alg " SecretKeyFactory not available"))))
                     (new* SecretKeyFactory alg))})
 
@@ -2135,6 +2135,6 @@
 (defhost CertificateFactory "java.security.cert.CertificateFactory" [type]
   {}
   (getType [_] type)
-  (generateCertificate [_ _in] (throw (java.security.GeneralSecurityException. "fastbb parses no certificates"))))
+  (generateCertificate [_ _in] (throw (java.security.GeneralSecurityException. "snabb parses no certificates"))))
 
-(fastbb.impl/host-statics!* CertificateFactory {"getInstance" (fn [t] (new* CertificateFactory t))})
+(snabb.impl/host-statics!* CertificateFactory {"getInstance" (fn [t] (new* CertificateFactory t))})

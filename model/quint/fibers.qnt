@@ -1,5 +1,5 @@
 // -*- mode: quint; -*-
-// The fibers of lib_fiber.zig: green threads on fastbb's one OS thread.
+// The fibers of lib_fiber.zig: green threads on snabb's one OS thread.
 // Fiber 0 is the script's main fiber; it spawns the others (futures are
 // daemons, Threads are not), sleeps, then sets a flag and unparks whoever
 // waits on it, as a promise's deliver does. Each other fiber may sleep,

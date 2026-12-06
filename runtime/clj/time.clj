@@ -2,18 +2,18 @@
 ;; local dates and times, zones (offsets from the zone files, by musl in
 ;; lib_time.zig), formatters and adjusters. Calendar arithmetic is the
 ;; proleptic Gregorian of Howard Hinnant's civil-date algorithms.
-(ns fastbb.time
-  (:require [fastbb.host :refer [defhost defenum new*]]))
+(ns snabb.time
+  (:require [snabb.host :refer [defhost defenum new*]]))
 
 ;; The interfaces of the date-times, for instance?.
-(def TemporalAccessor (fastbb.host/interface* "java.time.temporal.TemporalAccessor"))
-(def Temporal (fastbb.host/interface* "java.time.temporal.Temporal"))
+(def TemporalAccessor (snabb.host/interface* "java.time.temporal.TemporalAccessor"))
+(def Temporal (snabb.host/interface* "java.time.temporal.Temporal"))
 
 (declare Instant Duration LocalDate LocalTime LocalDateTime ZonedDateTime ZoneId ZoneOffset
          DayOfWeek Month ChronoUnit instant* duration* duration-of-nanos local-date* local-time* ldt* zdt* zone-offset*
          zdt-of-instant zdt-of-local call-op odt*)
 
-(defn- fld [x i] (fastbb.impl/field* x i))
+(defn- fld [x i] (snabb.impl/field* x i))
 
 (defn- dt-ex [msg] (throw (java.time.DateTimeException. msg)))
 
@@ -85,7 +85,7 @@
                      (let [full (nth day-names (.ordinal this))]
                        (case (str style) ("SHORT" "SHORT_STANDALONE") (subs full 0 3) ("NARROW" "NARROW_STANDALONE") (subs full 0 1) full)))})
 
-(fastbb.impl/host-statics!* DayOfWeek {"of" (fn [n] (if (<= 1 n 7) (aget (DayOfWeek/values) (dec n)) (dt-ex (str "Invalid value for DayOfWeek: " n))))})
+(snabb.impl/host-statics!* DayOfWeek {"of" (fn [n] (if (<= 1 n 7) (aget (DayOfWeek/values) (dec n)) (dt-ex (str "Invalid value for DayOfWeek: " n))))})
 
 (defenum Month "java.time.Month" ["JANUARY" "FEBRUARY" "MARCH" "APRIL" "MAY" "JUNE" "JULY" "AUGUST" "SEPTEMBER" "OCTOBER" "NOVEMBER" "DECEMBER"]
   {:getValue (fn [this] (inc (.ordinal this)))
@@ -97,7 +97,7 @@
                      (let [full (nth month-names (.ordinal this))]
                        (case (str style) ("SHORT" "SHORT_STANDALONE") (subs full 0 3) ("NARROW" "NARROW_STANDALONE") (subs full 0 1) full)))})
 
-(fastbb.impl/host-statics!* Month {"of" (fn [n] (if (<= 1 n 12) (aget (Month/values) (dec n)) (dt-ex (str "Invalid value for MonthOfYear: " n))))})
+(snabb.impl/host-statics!* Month {"of" (fn [n] (if (<= 1 n 12) (aget (Month/values) (dec n)) (dt-ex (str "Invalid value for MonthOfYear: " n))))})
 
 (defenum TextStyle "java.time.format.TextStyle" ["FULL" "FULL_STANDALONE" "SHORT" "SHORT_STANDALONE" "NARROW" "NARROW_STANDALONE"])
 
@@ -107,7 +107,7 @@
 
 (defenum ChronoUnit "java.time.temporal.ChronoUnit"
   ["NANOS" "MICROS" "MILLIS" "SECONDS" "MINUTES" "HOURS" "HALF_DAYS" "DAYS" "WEEKS" "MONTHS" "YEARS" "DECADES" "CENTURIES" "MILLENNIA" "ERAS" "FOREVER"]
-  {:toString (fn [this] (-> (fastbb.impl/field* this 0) clojure.string/lower-case (clojure.string/split #"_")
+  {:toString (fn [this] (-> (snabb.impl/field* this 0) clojure.string/lower-case (clojure.string/split #"_")
                             (->> (map clojure.string/capitalize) (apply str))))
    :getDuration (fn [this] (duration-of-nanos (unit-nanos (.name this))))
    :between (fn [this a b] (.until a b this))
@@ -119,7 +119,7 @@
 (defn- region-offset
   "[offset-seconds abbreviation] of zone id at epoch second sec, or nil."
   [id sec]
-  (fastbb.impl/tz-offset* id sec))
+  (snabb.impl/tz-offset* id sec))
 
 (defn- parse-offset
   "Seconds of an offset id: Z, +h, +hh, +hh:mm, +hhmm, +hh:mm:ss; or nil."
@@ -130,7 +130,7 @@
       (let [t (+ (* 3600 (parse-long h)) (* 60 (or (some-> m parse-long) 0)) (or (some-> sec parse-long) 0))]
         (when (<= t 64800) (if (= sign "-") (- t) t))))))
 
-(def ZoneId (fastbb.impl/host-class* "java.time.ZoneId" nil [] [] {}))
+(def ZoneId (snabb.impl/host-class* "java.time.ZoneId" nil [] [] {}))
 
 (defhost ZoneRegion "java.time.ZoneRegion" [id]
   {:super ZoneId}
@@ -186,12 +186,12 @@
 (defn- system-zone []
   ;; user.timezone wins when set, as Java reads it for the default zone.
   (let [p (System/getProperty "user.timezone")]
-    (zone-of (if (seq p) p (fastbb.impl/tz-default*)))))
+    (zone-of (if (seq p) p (snabb.impl/tz-default*)))))
 
-(fastbb.impl/host-statics!* ZoneId {"of" (fn ([s] (zone-of s)) ([s _aliases] (zone-of s)))
+(snabb.impl/host-statics!* ZoneId {"of" (fn ([s] (zone-of s)) ([s _aliases] (zone-of s)))
                                     "systemDefault" system-zone
                                     "SHORT_IDS" {}})
-(fastbb.impl/host-statics!* ZoneOffset {"UTC" (zone-offset* 0)
+(snabb.impl/host-statics!* ZoneOffset {"UTC" (zone-offset* 0)
                                         "MIN" (zone-offset* -64800)
                                         "MAX" (zone-offset* 64800)
                                         "of" (fn [s] (zone-offset* (or (parse-offset s) (dt-ex (str "Invalid ID for ZoneOffset, invalid format: " s)))))
@@ -291,7 +291,7 @@
           dur (duration* total fr)]
       (if (= sign "-") (.negated dur) dur))))
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  Duration
  {"ZERO" (duration* 0 0)
   "ofNanos" (fn [n] (duration-of-nanos n))
@@ -349,12 +349,12 @@
 
 (declare parse-iso-instant)
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  Instant
  {"EPOCH" (instant* 0 0)
   "MIN" (instant* -31557014167219200 0)
   "MAX" (instant* 31556889864403199 999999999)
-  "now" (fn ([] (let [[s n] (fastbb.impl/time-now*)] (instant* s n))) ([_clock] (let [[s n] (fastbb.impl/time-now*)] (instant* s n))))
+  "now" (fn ([] (let [[s n] (snabb.impl/time-now*)] (instant* s n))) ([_clock] (let [[s n] (snabb.impl/time-now*)] (instant* s n))))
   "ofEpochMilli" (fn [ms] (instant* (Math/floorDiv (long ms) 1000) (* 1000000 (Math/floorMod (long ms) 1000))))
   "ofEpochSecond" (fn ([s] (instant* s 0)) ([s n] (instant* s n)))
   "parse" (fn [s] (parse-iso-instant s))
@@ -1064,7 +1064,7 @@
         :zdt (zdt-of-local (ldt* (parsed-date p s) (parsed-time p)) (or (:zone p) (some-> (:off p) zone-offset*) (fld f 2)
                                                                         (throw (java.time.format.DateTimeParseException. (str "Text '" s "' could not be parsed: Unable to obtain ZonedDateTime from TemporalAccessor")))))))))
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  DateTimeFormatter
  {"ofPattern" (fn ([p] (formatter-of p)) ([p _locale] (formatter-of p)))
   "ISO_LOCAL_DATE" (iso-formatter :iso-local-date)
@@ -1091,7 +1091,7 @@
   (cond (instance? TemporalAdjuster adj) ((fld adj 0) date)
         (instance? LocalDate adj) adj
         (instance? DayOfWeek adj) (date-plus date (- (.getValue adj) (.getValue (.getDayOfWeek date))) ChronoUnit/DAYS)
-        (fastbb.impl/method* adj :adjustInto) (.adjustInto adj date)
+        (snabb.impl/method* adj :adjustInto) (.adjustInto adj date)
         :else (dt-ex (str "Unsupported adjuster: " adj))))
 
 (defn- dow-shift [date dow pred]
@@ -1123,7 +1123,7 @@
 
 (defn- now-zdt ([] (now-zdt (system-zone))) ([zone] (zdt-of-instant (Instant/now) (if (instance? ZoneId zone) zone (if (instance? ZoneOffset zone) zone (system-zone))))))
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  LocalDate
  {"now" (fn ([] (.toLocalDate (now-zdt))) ([z] (.toLocalDate (now-zdt z))))
   "of" (fn [y m d] (local-date* y m d))
@@ -1136,7 +1136,7 @@
   "MIN" (new* LocalDate -999999999 1 1)
   "MAX" (new* LocalDate 999999999 12 31)})
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  LocalTime
  {"now" (fn ([] (.toLocalTime (now-zdt))) ([z] (.toLocalTime (now-zdt z))))
   "of" (fn ([h m] (local-time* h m 0 0)) ([h m s] (local-time* h m s 0)) ([h m s n] (local-time* h m s n)))
@@ -1149,7 +1149,7 @@
   "NOON" (new* LocalTime 12 0 0 0)
   "MAX" (new* LocalTime 23 59 59 999999999)})
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  LocalDateTime
  {"now" (fn ([] (.toLocalDateTime (now-zdt))) ([z] (.toLocalDateTime (now-zdt z))))
   "of" (fn ([d t] (ldt* d t))
@@ -1163,7 +1163,7 @@
   "MIN" (ldt* (new* LocalDate -999999999 1 1) (new* LocalTime 0 0 0 0))
   "MAX" (ldt* (new* LocalDate 999999999 12 31) (new* LocalTime 23 59 59 999999999))})
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  ZonedDateTime
  {"now" (fn ([] (now-zdt)) ([z] (now-zdt z)))
   "of" (fn ([ldt z] (zdt-of-local ldt z))
@@ -1180,12 +1180,12 @@
 (defmacro ^:private odt-methods
   "Methods that hand the call to the ZonedDateTime, wrapping what it returns."
   [& specs]
-  `(fastbb.impl/host-methods!* OffsetDateTime
+  `(snabb.impl/host-methods!* OffsetDateTime
                                ~(into {} (for [[m & arities] specs]
                                            [(keyword (name m))
                                             `(fn ~@(for [n arities]
                                                      (let [as (repeatedly n gensym)]
-                                                       `([this# ~@as] (odt-wrap (. (fastbb.impl/field* this# 0) ~m ~@as))))))]))))
+                                                       `([this# ~@as] (odt-wrap (. (snabb.impl/field* this# 0) ~m ~@as))))))]))))
 
 (defhost OffsetDateTime "java.time.OffsetDateTime" [z]
   {:ifaces [Comparable Temporal TemporalAccessor]

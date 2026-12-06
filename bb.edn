@@ -1,34 +1,34 @@
 {:paths ["src" "test"]
  :tasks {pbt {:doc "test.check: built-in programs on a runtime against bb: bb pbt [RUNTIME] [TRIALS]"
-              :requires ([fastbb.pbt])
-              :task (apply fastbb.pbt/-main *command-line-args*)}
+              :requires ([snabb.pbt])
+              :task (apply snabb.pbt/-main *command-line-args*)}
          verify {:doc "Quint checks of model/quint: bb verify [--quick|--mc] [MODEL...]"
-                 :requires ([fastbb.verify])
-                 :task (apply fastbb.verify/-main *command-line-args*)}
+                 :requires ([snabb.verify])
+                 :task (apply snabb.verify/-main *command-line-args*)}
          model {:doc "Generate core programs, bb's answers, and model/quint/generated.qnt"
-                :requires ([fastbb.model.agree])
-                :task (apply fastbb.model.agree/-main *command-line-args*)}
-         capped {:doc "After bb diff fastbb and bb diff CAPPED: CAPPED's results are fastbb's but for corpus/capped.edn"
-                 :requires ([fastbb.compat])
-                 :task (apply fastbb.compat/-main "capped" *command-line-args*)}
+                :requires ([snabb.model.agree])
+                :task (apply snabb.model.agree/-main *command-line-args*)}
+         capped {:doc "After bb diff snabb and bb diff CAPPED: CAPPED's results are snabb's but for corpus/capped.edn"
+                 :requires ([snabb.compat])
+                 :task (apply snabb.compat/-main "capped" *command-line-args*)}
          golden {:doc "Record bb's outcome for every corpus case into corpus/golden.edn"
-                 :requires ([fastbb.compat])
-                 :task (apply fastbb.compat/-main "golden" *command-line-args*)}
-         diff {:doc "Compare a runtime with the golden outcomes: bb diff [bb|fastbb]"
-               :requires ([fastbb.compat])
-               :task (apply fastbb.compat/-main "diff" *command-line-args*)}
+                 :requires ([snabb.compat])
+                 :task (apply snabb.compat/-main "golden" *command-line-args*)}
+         diff {:doc "Compare a runtime with the golden outcomes: bb diff [bb|snabb]"
+               :requires ([snabb.compat])
+               :task (apply snabb.compat/-main "diff" *command-line-args*)}
          gen {:doc "Programs from the generators at a fixed seed into corpus/generated.edn"
-              :requires ([fastbb.corpus.generate])
-              :task (apply fastbb.corpus.generate/-main *command-line-args*)}
+              :requires ([snabb.corpus.generate])
+              :task (apply snabb.corpus.generate/-main *command-line-args*)}
          mine {:doc "Mine programs from the SCI and bb test suites into corpus/mined.edn"
-               :requires ([fastbb.corpus.mine])
-               :task (fastbb.corpus.mine/-main)}
+               :requires ([snabb.corpus.mine])
+               :task (snabb.corpus.mine/-main)}
          usage {:doc "Scan Clojure source for built-in use into usage/usage.edn"
-                :requires ([fastbb.usage])
-                :task (fastbb.usage/-main)}
+                :requires ([snabb.usage])
+                :task (snabb.usage/-main)}
          gen-meta {:doc "bb's var metadata for the built-in namespaces into runtime/clj/meta.edn"
-                   :requires ([fastbb.gen-meta])
-                   :task (fastbb.gen-meta/-main)}
+                   :requires ([snabb.gen-meta])
+                   :task (snabb.gen-meta/-main)}
          bench {:doc "Benchmarks: bb bench baseline | bb bench check"
-                :requires ([fastbb.bench])
-                :task (apply fastbb.bench/-main *command-line-args*)}}}
+                :requires ([snabb.bench])
+                :task (apply snabb.bench/-main *command-line-args*)}}}

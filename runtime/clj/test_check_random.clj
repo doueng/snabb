@@ -1,7 +1,7 @@
 ;; Vendored from org.clojure/test.check 1.1.1 (clojure/test/check/random.clj), the version bb
 ;; bundles, under the Eclipse Public License 1.0 below.
 ;; Changes: + and * of the generator's state are unchecked-add and
-;; unchecked-multiply, since fbb, like bb's interpreter, ignores
+;; unchecked-multiply, since snabb, like bb's interpreter, ignores
 ;; *unchecked-math* and these must wrap as compiled Clojure does; next-rng
 ;; seeds lazily, as babashka.impl.clojure.test.check does.
 ;   Copyright (c) Rich Hickey, Reid Draper, and contributors.

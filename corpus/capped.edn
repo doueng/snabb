@@ -1,14 +1,14 @@
 ;; Cases whose outcome under an address-space cap (bench/runtimes.edn's
-;; fastbb-2g and fastbb-512m, runtime/memcap.zig) may differ from fastbb's
+;; snabb-2g and snabb-512m, runtime/memcap.zig) may differ from snabb's
 ;; uncapped one, and why. bb capped CAP-RUNTIME holds every other case to
-;; fastbb's own result (results/diff-fastbb.edn), and these to an outcome
-;; that is no crash: a case here may fail, cleanly, never panic or hang fbb.
-{:fastbb-2g
+;; snabb's own result (results/diff-snabb.edn), and these to an outcome
+;; that is no crash: a case here may fail, cleanly, never panic or hang snabb.
+{:snabb-2g
  {:effects-httpkit-websocket
   "node, its client, inherits the cap, and its WebSocket cannot connect under 2 GB of address space"
   :effects-httpkit-many-requests-full-fibers
   "254 futures at once fill the fiber table, more stacks than 2 GB of address space holds: OutOfMemoryError, no memory for a thread's stack"}
- :fastbb-512m
+ :snabb-512m
  {:effects-httpkit-websocket "as under 2 GB"
   :effects-many-processes-at-once
   "pmap starts 120 fibers, more than 512 MB of address space holds at 4.6 MB each: OutOfMemoryError, no memory for a thread's stack"

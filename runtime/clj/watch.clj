@@ -1,7 +1,7 @@
 ;; Descriptors the script serves while it waits (lib_proc.zig): each watched
 ;; descriptor has a fn, called with it when it is ready to read. A server
 ;; (clj/httpkit_server.clj) watches its listening socket and connections.
-(ns fastbb.watch)
+(ns snabb.watch)
 
 (def ^:private handlers (atom {}))
 
@@ -9,16 +9,16 @@
   (when-let [f (get @handlers fd)]
     (try (f fd)
          (catch Throwable e
-           (binding [*out* *err*] (println "fastbb: a watched socket's handler threw:" (ex-message e)))))))
+           (binding [*out* *err*] (println "snabb: a watched socket's handler threw:" (ex-message e)))))))
 
-(fastbb.impl/set-watch-hook* ready!)
+(snabb.impl/set-watch-hook* ready!)
 
 (defn watch!
   "Calls f with fd each time fd is ready to read, while the script waits."
   [fd f]
   (swap! handlers assoc fd f)
-  (fastbb.impl/watch-fd* fd))
+  (snabb.impl/watch-fd* fd))
 
 (defn unwatch! [fd]
   (swap! handlers dissoc fd)
-  (fastbb.impl/unwatch-fd* fd))
+  (snabb.impl/unwatch-fd* fd))

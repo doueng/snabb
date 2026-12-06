@@ -1,4 +1,4 @@
-; clojure.core's Clojure part for fastbb, loaded at start into clojure.core.
+; clojure.core's Clojure part for snabb, loaded at start into clojure.core.
 ; The natives (runtime/builtins.zig and lib_*.zig) are already defined; this
 ; file adds the macros and the long tail. Until destructure is defined, the
 ; code below uses only fn*, let* and loop*.
@@ -13,9 +13,9 @@
            add-env (fn* [arity] (cons (vec (list* '&form '&env (first arity))) (rest arity)))]
       (list 'do
             (list 'def (with-meta name (if doc {:doc doc} nil)) (cons 'fn* (cons name (map add-env arities))))
-            (list 'fastbb.impl/set-macro* (list 'var name))
+            (list 'snabb.impl/set-macro* (list 'var name))
             (list 'var name)))))
-(fastbb.impl/set-macro* (var defmacro))
+(snabb.impl/set-macro* (var defmacro))
 
 (defmacro comment [& body] nil)
 (defmacro when [test & body] (list 'if test (cons 'do body)))
@@ -49,8 +49,8 @@
    (let* [g (gensym "or__")]
      (list 'let* [g x] (list 'if g g (cons 'clojure.core/or next))))))
 
-(defmacro lazy-seq [& body] (list 'fastbb.impl/lazy-seq* (list* 'fn* [] body)))
-(defmacro delay [& body] (list 'fastbb.impl/delay* (list* 'fn* [] body)))
+(defmacro lazy-seq [& body] (list 'snabb.impl/lazy-seq* (list* 'fn* [] body)))
+(defmacro delay [& body] (list 'snabb.impl/delay* (list* 'fn* [] body)))
 (def merge-meta* (fn* [a b] (if a (if b (reduce (fn* [m e] (assoc m (key e) (val e))) a b) a) b)))
 (def vary-meta* (fn* [x m] (with-meta x (merge-meta* (meta x) m))))
 (defmacro declare [& names] (cons 'do (map (fn* [n] (list 'def (vary-meta* n {:declared true}))) names)))
@@ -436,9 +436,9 @@
            add-env (fn* [arity] (cons (vec (list* '&form '&env (first arity))) (rest arity)))]
       (list 'do
             (list 'def (with-meta name (merge-meta* (merge-meta* (assoc (assoc (or (meta name) {}) :macro true) :arglists (list 'quote (map first arities))) (if doc {:doc doc} nil)) attr)) (cons 'clojure.core/fn (cons name (map add-env arities))))
-            (list 'fastbb.impl/set-macro* (list 'var name))
+            (list 'snabb.impl/set-macro* (list 'var name))
             (list 'var name)))))
-(fastbb.impl/set-macro* (var defmacro))
+(snabb.impl/set-macro* (var defmacro))
 
 (defmacro loop [bindings & body]
   (when-not (vector? bindings) (throw (ex-info "let requires a vector for its binding" {:type :sci/error})))
@@ -689,13 +689,13 @@
 (defn- sorted-key* [sc e] (if (map? sc) (key e) e))
 (defn- seq-from* [sc k asc]
   ;; Clojure's Sorted.seqFrom: from the first entry at or past k, walking
-  ;; the order (asc) or against it. A linear walk: fbb's sorted
+  ;; the order (asc) or against it. A linear walk: snabb's sorted
   ;; collections are sorted arrays without a seek.
   (if asc
-    (seq (drop-while #(neg? (fastbb.impl/sorted-compare* sc (sorted-key* sc %) k)) (seq sc)))
-    (seq (drop-while #(pos? (fastbb.impl/sorted-compare* sc (sorted-key* sc %) k)) (rseq sc)))))
+    (seq (drop-while #(neg? (snabb.impl/sorted-compare* sc (sorted-key* sc %) k)) (seq sc)))
+    (seq (drop-while #(pos? (snabb.impl/sorted-compare* sc (sorted-key* sc %) k)) (rseq sc)))))
 (defn- mk-bound-fn [sc test key]
-  (fn [e] (test (fastbb.impl/sorted-compare* sc (sorted-key* sc e) key) 0)))
+  (fn [e] (test (snabb.impl/sorted-compare* sc (sorted-key* sc e) key) 0)))
 (defn subseq
   ([sc test key]
    (let [include (mk-bound-fn sc test key)]
@@ -735,16 +735,16 @@
          (finally ~@(map (fn [n o] `(.bindRoot (var ~n) ~o)) names olds))))))
 
 (defmacro with-out-str [& body]
-  `(let [s# (fastbb.impl/new-writer*)]
+  `(let [s# (snabb.impl/new-writer*)]
      (binding [*out* s#] ~@body)
-     (fastbb.impl/writer-string* s#)))
+     (snabb.impl/writer-string* s#)))
 
-(defmacro with-in-str [s & body] `(binding [*in* (fastbb.impl/string-reader* ~s)] ~@body))
+(defmacro with-in-str [s & body] `(binding [*in* (snabb.impl/string-reader* ~s)] ~@body))
 
 (defmacro time [expr]
-  `(let [start# (fastbb.impl/system-nanoTime)
+  `(let [start# (snabb.impl/system-nanoTime)
          ret# ~expr]
-     (prn (str "Elapsed time: " (/ (double (- (fastbb.impl/system-nanoTime) start#)) 1000000.0) " msecs"))
+     (prn (str "Elapsed time: " (/ (double (- (snabb.impl/system-nanoTime) start#)) 1000000.0) " msecs"))
      ret#))
 
 (defmacro assert
@@ -765,15 +765,15 @@
   (when-not (or (future? f) (instance? java.util.concurrent.Future f))
     (throw (ClassCastException. (str (.getName (class f)) " cannot be cast to java.util.concurrent.Future"))))
   f)
-(defn future-cancel [f] (if (future? (as-future* f)) (fastbb.impl/future-cancel* f) (.cancel f true)))
-(defn future-cancelled? [f] (if (future? (as-future* f)) (fastbb.impl/future-cancelled?* f) (.isCancelled f)))
+(defn future-cancel [f] (if (future? (as-future* f)) (snabb.impl/future-cancel* f) (.cancel f true)))
+(defn future-cancelled? [f] (if (future? (as-future* f)) (snabb.impl/future-cancelled?* f) (.isCancelled f)))
 ;; No agent threads run here, so there are none to stop.
 (defn shutdown-agents [] nil)
 (defmacro io! [& body] `(do ~@body))
 (defmacro locking [x & body]
   `(let [lockee# ~x]
-     (fastbb.impl/monitor-enter* lockee#)
-     (try ~@body (finally (fastbb.impl/monitor-exit* lockee#)))))
+     (snabb.impl/monitor-enter* lockee#)
+     (try ~@body (finally (snabb.impl/monitor-exit* lockee#)))))
 (defmacro memfn [name & args] `(fn [target# ~@args] (. target# (~name ~@args))))
 (defmacro vswap! [vol f & args] `(let [v# ~vol] (vreset! v# (~f (deref v#) ~@args))))
 (defmacro with-open [bindings & body]
@@ -799,10 +799,10 @@
   ;; Real vars, unnamed in a hidden namespace, bound for the body as
   ;; Clojure's are, so var-get and var-set work.
   `(let [~@(interleave (take-nth 2 name-vals-vec)
-                       (repeat '(.setDynamic (clojure.core/intern (clojure.core/create-ns 'fastbb.locals) (gensym "local")))))]
+                       (repeat '(.setDynamic (clojure.core/intern (clojure.core/create-ns 'snabb.locals) (gensym "local")))))]
      (push-thread-bindings (hash-map ~@(mapcat (fn [[n v]] [n v]) (partition 2 name-vals-vec))))
      (try ~@body (finally (pop-thread-bindings)))))
-(defmacro refer-clojure [& filters] `(fastbb.impl/refer* 'clojure.core (hash-map ~@filters)))
+(defmacro refer-clojure [& filters] `(snabb.impl/refer* 'clojure.core (hash-map ~@filters)))
 (defmacro trampoline* [& body] `(do ~@body))
 
 ;; ---------------------------------------------------------------- seq library
@@ -1000,7 +1000,7 @@
   ([xform coll] (or (seq (into-xf* [] xform coll)) ()))
   ([xform coll & colls] (or (seq (into-xf* [] xform (apply map vector coll colls))) ())))
 (defn eduction [& xforms] (sequence (apply comp (butlast xforms)) (last xforms)))
-;; Clojure's Eduction constructor; fbb's eduction is a lazy sequence.
+;; Clojure's Eduction constructor; snabb's eduction is a lazy sequence.
 (defn ->Eduction [xform coll] (sequence xform coll))
 (defn halt-when
   ([pred] (halt-when pred nil))
@@ -1019,14 +1019,14 @@
 (defn make-hierarchy [] {:parents {} :descendants {} :ancestors {}})
 (def global-hierarchy (atom (make-hierarchy)))
 (defn- class-isa* [child parent]
-  (and (class? child) (class? parent) (some #(= % parent) (fastbb.impl/class-supers* child))))
+  (and (class? child) (class? parent) (some #(= % parent) (snabb.impl/class-supers* child))))
 (defn isa?
   ([child parent] (isa? @global-hierarchy child parent))
   ([h child parent]
    (or (= child parent)
        (class-isa* child parent)
        (contains? ((:ancestors h) child) parent)
-       (and (class? child) (some #(contains? ((:ancestors h) %) parent) (fastbb.impl/class-supers* child)))
+       (and (class? child) (some #(contains? ((:ancestors h) %) parent) (snabb.impl/class-supers* child)))
        (and (vector? parent) (vector? child) (= (count parent) (count child))
             (loop [ret true i 0]
               (if (or (not ret) (= i (count parent))) ret (recur (isa? h (child i) (parent i)) (inc i))))))))
@@ -1066,7 +1066,7 @@
 
 ;; ---------------------------------------------------------------- multimethods
 
-(defn multifn-state* [mf] (:fastbb.impl/multifn (meta mf)))
+(defn multifn-state* [mf] (:snabb.impl/multifn (meta mf)))
 (defn- dominates* [h prefers x y]
   (or (contains? (get prefers x) y) (isa? h x y)))
 (defn- find-method* [state dv]
@@ -1110,11 +1110,11 @@
         no-method (fn [dv] (throw (new IllegalArgumentException (str "No method in multimethod '" name "' for dispatch value: " (pr-str dv)))))
         f (fn
             ([] (let [dv (dispatch-fn) m (lookup dv)] (if m (m) (no-method dv))))
-            ([a] (let [dv (dispatch-fn a) m (or (fastbb.impl/multi-hit* state cache dv) (lookup dv))] (if m (m a) (no-method dv))))
-            ([a b] (let [dv (dispatch-fn a b) m (or (fastbb.impl/multi-hit* state cache dv) (lookup dv))] (if m (m a b) (no-method dv))))
+            ([a] (let [dv (dispatch-fn a) m (or (snabb.impl/multi-hit* state cache dv) (lookup dv))] (if m (m a) (no-method dv))))
+            ([a b] (let [dv (dispatch-fn a b) m (or (snabb.impl/multi-hit* state cache dv) (lookup dv))] (if m (m a b) (no-method dv))))
             ([a b c] (let [dv (dispatch-fn a b c) m (lookup dv)] (if m (m a b c) (no-method dv))))
             ([a b c & more] (let [dv (apply dispatch-fn a b c more) m (lookup dv)] (if m (apply m a b c more) (no-method dv)))))]
-    (with-meta f {:fastbb.impl/multifn state})))
+    (with-meta f {:snabb.impl/multifn state})))
 (defmacro defmulti [mm-name & options]
   (let [docstring (if (string? (first options)) (first options) nil)
         options (if (string? (first options)) (next options) options)
@@ -1134,7 +1134,7 @@
 ;; method to print-method, the watch below hands it print-hook*, which it
 ;; asks for each value it prints.
 (defmulti print-method (fn [x writer] (let [t (get (meta x) :type)] (if (keyword? t) t (class x)))))
-(defmethod print-method :default [x w] (fastbb.impl/print-default* x w))
+(defmethod print-method :default [x w] (snabb.impl/print-default* x w))
 (defmulti print-dup (fn [x writer] (class x)))
 (defmethod print-dup :default [x w] (binding [*print-length* nil *print-level* nil *print-meta* false] (print-method x w)))
 (defn- print-hook* [x]
@@ -1142,16 +1142,16 @@
         s @state
         m (find-method* state ((:dispatch-fn s) x nil))]
     (when-not (identical? m (get (:methods s) :default))
-      (let [w (fastbb.impl/new-writer*)]
+      (let [w (snabb.impl/new-writer*)]
         (m x w)
-        (fastbb.impl/writer-string* w)))))
-(add-watch (multifn-state* print-method) :fastbb/print-hook
+        (snabb.impl/writer-string* w)))))
+(add-watch (multifn-state* print-method) :snabb/print-hook
            (fn [_ _ _ s]
              (let [ks (keys (dissoc (:methods s) :default))]
                ;; Methods only for record classes: the printer asks for those
                ;; records alone, and prints everything else natively.
-               (fastbb.impl/set-print-hook* (when (seq ks) print-hook*)
-                                            (when (every? #(and (class? %) (isa? % clojure.lang.IRecord)) ks) (vec ks))))))
+               (snabb.impl/set-print-hook* (when (seq ks) print-hook*)
+                                           (when (every? #(and (class? %) (isa? % clojure.lang.IRecord)) ks) (vec ks))))))
 (defn get-method [mf dv] (find-method* (multifn-state* mf) dv))
 (defn remove-method [mf dv] (swap! (multifn-state* mf) update :methods dissoc dv) mf)
 (defn remove-all-methods [mf] (swap! (multifn-state* mf) assoc :methods {}) mf)
@@ -1163,7 +1163,7 @@
 (defn- protocol-impl* [proto mk x]
   (let [impls @(:impls proto)
         c (class x)]
-    (or (fastbb.impl/method* x mk)
+    (or (snabb.impl/method* x mk)
         ;; An inline implementation (defrecord, deftype) wins over metadata.
         (when (contains? @(:inline proto) c) (get-in impls [c mk]))
         (when (:extend-via-metadata proto)
@@ -1172,7 +1172,7 @@
         (get-in impls [c mk])
         ;; Superclasses, then interfaces; Object only when nothing else has
         ;; it, as Clojure's protocol lookup goes.
-        (some (fn [k] (when-not (identical? k java.lang.Object) (get-in impls [k mk]))) (fastbb.impl/class-supers* c))
+        (some (fn [k] (when-not (identical? k java.lang.Object) (get-in impls [k mk]))) (snabb.impl/class-supers* c))
         (get-in impls [java.lang.Object mk]))))
 (defn- protocol-cached* [proto mk x]
   ;; By class, while the protocol's impls and inline sets are the values it
@@ -1192,7 +1192,7 @@
 (defn protocol-dispatch* [proto mk pvar x]
   (or (if (or (:extend-via-metadata proto) (nil? (:cache proto)))
         (protocol-impl* proto mk x)
-        (or (fastbb.impl/method* x mk) (protocol-cached* proto mk x)))
+        (or (snabb.impl/method* x mk) (protocol-cached* proto mk x)))
       (throw (new IllegalArgumentException
                   (if (= 'clojure.core (:ns proto))
                     (str "No implementation of method: " mk " of protocol: " (pr-str pvar) " found for class: " (if (nil? x) "nil" (.getName (class x))))
@@ -1219,7 +1219,7 @@
                   `(defn ~(with-meta mname {:protocol `(var ~pname)})
                      ~@(map (fn [args]
                               (let [as (vec (map (fn [_] (gensym "a")) args))]
-                                `(~as (let [f# (fastbb.impl/protocol-hit* ~pname ~mk ~(first as))]
+                                `(~as (let [f# (snabb.impl/protocol-hit* ~pname ~mk ~(first as))]
                                         (if f# (f# ~@as) ((protocol-dispatch* ~pname ~mk (var ~pname) ~(first as)) ~@as))))))
                             arglists))))
               sigs)
@@ -1251,11 +1251,11 @@
 (declare extends?)
 (defn satisfies? [proto x] (boolean (or (extends? proto (class x)) (some #(protocol-impl* proto % x) (map keyword (:methods proto))))))
 (declare satisfies?)
-(defn extends? [proto atype] (boolean (or (get @(:impls proto) atype) (some #(get @(:impls proto) %) (fastbb.impl/class-supers* atype)))))
+(defn extends? [proto atype] (boolean (or (get @(:impls proto) atype) (some #(get @(:impls proto) %) (snabb.impl/class-supers* atype)))))
 
 ;; clojure.core's Inst protocol; java.util.Date implements it.
 (defprotocol Inst (inst-ms* [inst]))
-(extend java.util.Date Inst {:inst-ms* (fn [d] (fastbb.impl/date-ms* d))})
+(extend java.util.Date Inst {:inst-ms* (fn [d] (snabb.impl/date-ms* d))})
 (defn inst-ms [inst] (inst-ms* inst))
 (defn inst? [x] (satisfies? Inst x))
 
@@ -1264,7 +1264,7 @@
 (defn- munge-ns* [s] (apply str (map #(if (= % \-) \_ %) (str s))))
 (defn- field-binds* [this fields]
   (mapcat (fn [f i] (when-not (or (:volatile-mutable (meta f)) (:unsynchronized-mutable (meta f)))
-                      [(with-meta f nil) `(fastbb.impl/field* ~this ~i)]))
+                      [(with-meta f nil) `(snabb.impl/field* ~this ~i)]))
           fields (range)))
 (defn- mutable-walk*
   ;; A method body with a deftype's mutable fields read from, and set! into,
@@ -1274,8 +1274,8 @@
   (let [w #(mutable-walk* this m %)]
     (cond (and (seq? form) (= 'quote (first form))) form
           (and (seq? form) (= 'set! (first form)) (contains? m (second form)))
-          `(fastbb.impl/set-field!* ~this ~(m (second form)) ~(w (nth form 2)))
-          (symbol? form) (if-let [i (m form)] `(fastbb.impl/field* ~this ~i) form)
+          `(snabb.impl/set-field!* ~this ~(m (second form)) ~(w (nth form 2)))
+          (symbol? form) (if-let [i (m form)] `(snabb.impl/field* ~this ~i) form)
           ;; a macro call is expanded first, so a set! it writes is seen
           (and (seq? form) (symbol? (first form)) (not (m (first form)))
                (let [v (resolve (first form))] (and (var? v) (.isMacro ^clojure.lang.Var v))))
@@ -1354,12 +1354,12 @@
   (let [cname (symbol (str (munge-ns* (ns-name *ns*)) "." rname))
         fields (vec (map #(with-meta % nil) fields))]
     `(do
-       (fastbb.impl/def-class* '~rname (fastbb.impl/make-record-class* '~cname '~fields true ~(iface-classes* specs)))
+       (snabb.impl/def-class* '~rname (snabb.impl/make-record-class* '~cname '~fields true ~(iface-classes* specs)))
        ;; After the class, so a method can name its own type.
-       (fastbb.impl/set-methods* ~rname ~(iface-methods* fields specs))
+       (snabb.impl/set-methods* ~rname ~(iface-methods* fields specs))
        ~@(emit-type-impls* rname fields specs)
        (defn ~(symbol (str "->" rname)) [~@fields] (new ~rname ~@fields))
-       (defn ~(symbol (str "map->" rname)) [m#] (fastbb.impl/record-from-map* ~rname m#))
+       (defn ~(symbol (str "map->" rname)) [m#] (snabb.impl/record-from-map* ~rname m#))
        ~rname)))
 (defmacro deftype [tname fields & specs]
   (check-impls* specs)
@@ -1368,8 +1368,8 @@
         mfields fields
         fields (vec (map #(with-meta % nil) fields))]
     `(do
-       (fastbb.impl/def-class* '~tname (fastbb.impl/make-record-class* '~cname '~fields false ~(iface-classes* specs)))
-       (fastbb.impl/set-methods* ~tname ~(iface-methods* mfields specs))
+       (snabb.impl/def-class* '~tname (snabb.impl/make-record-class* '~cname '~fields false ~(iface-classes* specs)))
+       (snabb.impl/set-methods* ~tname ~(iface-methods* mfields specs))
        ~@(emit-type-impls* tname mfields specs)
        (defn ~(symbol (str "->" tname)) [~@fields] (new ~tname ~@fields))
        ~tname)))
@@ -1382,18 +1382,18 @@
         ;; protocols in SCI, so they do not count.
         _ (when (< 1 (count (remove #{clojure.lang.IDeref clojure.lang.IAtom} ifaces)))
             (throw (UnsupportedOperationException. "babashka reify only supports implementing a single interface")))
-        cls (fastbb.impl/make-reify-class* (gensym (str (munge-ns* (ns-name *ns*)) "$reify__")) ifaces)
+        cls (snabb.impl/make-reify-class* (gensym (str (munge-ns* (ns-name *ns*)) "$reify__")) ifaces)
         ms (mapcat val impls)]
     (doseq [p (keys impls) :when (protocol-sym?* p)]
       (extend cls @(resolve p) {})
       (swap! (:inline @(resolve p)) conj cls))
-    `(fastbb.impl/reify* ~cls
+    `(snabb.impl/reify* ~cls
                          ~(into {} (map (fn [[mname arities]]
                                           [(keyword (name mname))
                                            `(fn ~@(map (fn [[_ params & body]] `(~params ~@body)) arities))])
                                         (group-by first ms))))))
 (defmacro definterface [name & sigs]
-  `(fastbb.impl/def-class* '~name (fastbb.impl/host-class* ~(str (munge-ns* (ns-name *ns*)) "." name) nil [] [] {})))
+  `(snabb.impl/def-class* '~name (snabb.impl/host-class* ~(str (munge-ns* (ns-name *ns*)) "." name) nil [] [] {})))
 (defn Throwable->map
   "Constructs a data representation for a Throwable with keys:
   :cause, :via, :trace and :data."
@@ -1419,12 +1419,12 @@
     `(ThreadLocal/withInitial (fn [] ~@(drop 2 (first fs))))
     (let [named (map #(if (symbol? %) % (symbol (str %))) class-and-interfaces)
           ifaces (vec (keep (fn [p] (let [r (resolve p)] (when (class? r) r))) named))
-          cls (fastbb.impl/make-reify-class* (gensym (str (munge-ns* (ns-name *ns*)) ".proxy$")) ifaces)
+          cls (snabb.impl/make-reify-class* (gensym (str (munge-ns* (ns-name *ns*)) ".proxy$")) ifaces)
           arities (fn [f] (let [body (rest f)] (if (vector? (first body)) [body] body)))]
       (doseq [p named :when (protocol-sym?* p)]
         (extend cls @(resolve p) {})
         (swap! (:inline @(resolve p)) conj cls))
-      `(fastbb.impl/reify* ~cls
+      `(snabb.impl/reify* ~cls
                            ~(into {} (map (fn [[mname fs]]
                                             [(keyword (name mname))
                                              `(fn ~@(map (fn [[params & body]] `([~'this ~@params] ~@body))
@@ -1444,9 +1444,9 @@
 
 ;; ---------------------------------------------------------------- namespaces
 
-(defn refer [ns-sym & filters] (fastbb.impl/refer* ns-sym (apply hash-map filters)))
+(defn refer [ns-sym & filters] (snabb.impl/refer* ns-sym (apply hash-map filters)))
 (defn- load-lib* [lib opts]
-  (when-not (:as-alias opts) (fastbb.impl/require* lib (:reload opts)))
+  (when-not (:as-alias opts) (snabb.impl/require* lib (:reload opts)))
   (when-let [a (:as opts)] (alias a lib))
   (when-let [a (:as-alias opts)] (create-ns lib) (alias a lib))
   (when-let [r (:refer opts)]
@@ -1456,8 +1456,8 @@
       (let [pubs (ns-publics lib)]
         (doseq [s r] (when-not (contains? pubs s) (throw (new Exception (str s " does not exist")))))))
     (if (= r :all)
-      (fastbb.impl/refer* lib {:rename (:rename opts)})
-      (fastbb.impl/refer* lib {:only r :rename (:rename opts)}))))
+      (snabb.impl/refer* lib {:rename (:rename opts)})
+      (snabb.impl/refer* lib {:only r :rename (:rename opts)}))))
 (defn require [& args]
   (let [flags (set (filter keyword? args))
         bad (remove #{:reload :reload-all :verbose} flags)]
@@ -1482,10 +1482,10 @@
 (defn use [& args]
   (doseq [spec (remove keyword? args)]
     (if (symbol? spec)
-      (do (fastbb.impl/require* spec false) (fastbb.impl/refer* spec {}))
+      (do (snabb.impl/require* spec false) (snabb.impl/refer* spec {}))
       (let [lib (first spec) opts (apply hash-map (rest spec))]
-        (fastbb.impl/require* lib false)
-        (fastbb.impl/refer* lib (select-keys opts [:only :exclude :rename]))))))
+        (snabb.impl/require* lib false)
+        (snabb.impl/refer* lib (select-keys opts [:only :exclude :rename]))))))
 (defmacro ns [name & references]
   (when-not (symbol? name)
     (throw (new IllegalArgumentException (str "Namespace name must be symbol, got: " (pr-str name)))))
@@ -1498,7 +1498,7 @@
                   (case kname
                     :require `(require ~@(map #(list 'quote %) args))
                     :use `(use ~@(map #(list 'quote %) args))
-                    :refer-clojure `(fastbb.impl/refer* 'clojure.core (hash-map ~@(map #(list 'quote %) args)))
+                    :refer-clojure `(snabb.impl/refer* 'clojure.core (hash-map ~@(map #(list 'quote %) args)))
                     :import `(import ~@(map #(list 'quote %) args))
                     :gen-class nil
                     :load nil
@@ -1510,7 +1510,7 @@
 
 ;; ---------------------------------------------------------------- misc
 
-(defn print-method* [x w] (fastbb.impl/write* w (pr-str x)))
+(defn print-method* [x w] (snabb.impl/write* w (pr-str x)))
 (defn printf* [fmt & args] (print (apply format fmt args)))
 (defn char-escape-string* [c] nil)
 (defn ex-triage [x] x)
@@ -1619,11 +1619,11 @@
 (defmacro pvalues [& exprs] `(pcalls ~@(map (fn [e] (list 'fn [] e)) exprs)))
 (defn seque ([s] s) ([n-or-q s] s))
 (defn iterator-seq [it]
-  (if (fastbb.impl/method* it :hasNext)
+  (if (snabb.impl/method* it :hasNext)
     (seq ((fn step [] (lazy-seq (when (.hasNext it) (cons (.next it) (step)))))))
     (seq it)))
 (defn enumeration-seq [e] (seq e))
-(defn supers [c] (when-let [s (seq (rest (fastbb.impl/class-supers* c)))] (set s)))
+(defn supers [c] (when-let [s (seq (rest (snabb.impl/class-supers* c)))] (set s)))
 
 (defn unchecked-inc-int [x] (unchecked-int (unchecked-inc x)))
 (defn unchecked-dec-int [x] (unchecked-int (unchecked-dec x)))
@@ -1660,9 +1660,9 @@
                    (if (string? s)
                      (read-string (str "#uuid " (pr-str s)))
                      (throw (RuntimeException. "#uuid data reader expected string")))))})
-(defn hash-combine [seed hash] (fastbb.impl/hash-combine* seed hash))
-(defn hash-ordered-coll [coll] (fastbb.impl/hash-ordered* coll))
-(defn hash-unordered-coll [coll] (fastbb.impl/hash-unordered* coll))
+(defn hash-combine [seed hash] (snabb.impl/hash-combine* seed hash))
+(defn hash-ordered-coll [coll] (snabb.impl/hash-ordered* coll))
+(defn hash-unordered-coll [coll] (snabb.impl/hash-unordered* coll))
 
 ;; clojure.pprint calls these private helpers of Clojure's core_print.clj.
 (defn- strip-ns [named]

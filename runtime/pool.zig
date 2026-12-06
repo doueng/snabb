@@ -194,11 +194,11 @@ pub fn formatMode(mode: u32, buf: *[9]u8) void {
     for (0..9) |i| buf[i] = if (mode & bits[i] != 0) chars[i] else '-';
 }
 
-/// (fastbb.parallel/dir-stat dir-path all?) -> vector of maps
+/// (snabb.parallel/dir-stat dir-path all?) -> vector of maps
 /// {:name :type :size :mtime-ms :mode-bits :uid :gid [:target]} sorted by name.
 /// All fstatat calls run in parallel across OS worker threads!
 fn dirStatF(args: []Value) E!Value {
-    if (args.len < 1 or args.len > 2) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: fastbb.parallel/dir-stat", .{args.len});
+    if (args.len < 1 or args.len > 2) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: snabb.parallel/dir-stat", .{args.len});
     if (!args[0].is(.string)) return err.throwf(.IllegalArgumentException, "dir-stat: path must be a string", .{});
     const path = str.bytesOf(args[0]);
     const all = args.len >= 2 and args[1].truthy();
@@ -370,10 +370,10 @@ fn duWorker(raw: *anyopaque, start: usize, end: usize) void {
     }
 }
 
-/// (fastbb.parallel/du path) -> [apparent-bytes file-count]
+/// (snabb.parallel/du path) -> [apparent-bytes file-count]
 /// Walks immediate children in parallel across OS worker threads.
 fn duF(args: []Value) E!Value {
-    if (args.len != 1) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: fastbb.parallel/du", .{args.len});
+    if (args.len != 1) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: snabb.parallel/du", .{args.len});
     if (!args[0].is(.string)) return err.throwf(.IllegalArgumentException, "du: path must be a string", .{});
     const path = str.bytesOf(args[0]);
     var pbuf: [posix.PATH_MAX + 1]u8 = undefined;
@@ -442,10 +442,10 @@ fn readFilesWorker(raw: *anyopaque, start: usize, end: usize) void {
     }
 }
 
-/// (fastbb.parallel/slurp-many paths) -> vector of strings (or nil on error),
+/// (snabb.parallel/slurp-many paths) -> vector of strings (or nil on error),
 /// read in parallel across OS worker threads.
 fn slurpManyF(args: []Value) E!Value {
-    if (args.len != 1) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: fastbb.parallel/slurp-many", .{args.len});
+    if (args.len != 1) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: snabb.parallel/slurp-many", .{args.len});
     const items = try @import("seq.zig").toSlice(args[0]);
     if (items.len == 0) return coll.empty_vector;
     const gpa = std.heap.page_allocator;
@@ -472,7 +472,7 @@ fn slurpManyF(args: []Value) E!Value {
 }
 
 pub const entries = [_]Entry{
-    .{ .name = "fastbb.parallel/dir-stat", .f = dirStatF },
-    .{ .name = "fastbb.parallel/du", .f = duF },
-    .{ .name = "fastbb.parallel/slurp-many", .f = slurpManyF },
+    .{ .name = "snabb.parallel/dir-stat", .f = dirStatF },
+    .{ .name = "snabb.parallel/du", .f = duF },
+    .{ .name = "snabb.parallel/slurp-many", .f = slurpManyF },
 };

@@ -24,7 +24,7 @@ const gpa = std.heap.page_allocator;
 var client: ?std.http.Client = null;
 
 fn arity(args: []Value, n: usize, name: []const u8) E!void {
-    if (args.len != n) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: fastbb.impl/{s}", .{ args.len, name });
+    if (args.len != n) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: snabb.impl/{s}", .{ args.len, name });
 }
 
 fn strArg(v: Value, what: []const u8) E![]const u8 {

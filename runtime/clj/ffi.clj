@@ -1,6 +1,6 @@
-;; babashka.ffi over lib_ffi.zig: C functions linked into fbb (SQLite and
+;; babashka.ffi over lib_ffi.zig: C functions linked into snabb (SQLite and
 ;; part of libc), called by name or by function pointer, native memory in
-;; arenas, and callbacks. fbb is a static binary and cannot dlopen, so
+;; arenas, and callbacks. snabb is a static binary and cannot dlopen, so
 ;; load-library accepts the libraries it links and refuses the rest.
 ;; A pointer is a java.lang.foreign.MemorySegment: an address, a size that
 ;; read and write check, and the arena that owns it, if any. Struct and
@@ -8,13 +8,13 @@
 (ns babashka.ffi
   (:refer-clojure :exclude [read with-open])
   (:require [clojure.string :as str]
-            [fastbb.host :refer [defhost new*]]))
+            [snabb.host :refer [defhost new*]]))
 
 (declare arena-open?)
 
 (defhost MemorySegment "java.lang.foreign.MemorySegment" [addr size arena]
-  {:pr (fn [s] (str "MemorySegment{ address: 0x" (Long/toHexString (fastbb.impl/field* s 0))
-                    ", byteSize: " (fastbb.impl/field* s 1) " }"))
+  {:pr (fn [s] (str "MemorySegment{ address: 0x" (Long/toHexString (snabb.impl/field* s 0))
+                    ", byteSize: " (snabb.impl/field* s 1) " }"))
    :statics {"ofAddress" (fn [a] (new* MemorySegment (long a) 0 nil))}}
   (address [_] addr)
   (byteSize [_] size)
@@ -33,16 +33,16 @@
     (let [{:keys [addrs cbs cleanups]} @state]
       (vswap! state assoc :open? false)
       (doseq [f (reverse cleanups)] (f))
-      (doseq [c cbs] (fastbb.impl/ffi-callback-free* c))
-      (doseq [a addrs] (fastbb.impl/ffi-free* a)))
+      (doseq [c cbs] (snabb.impl/ffi-callback-free* c))
+      (doseq [a addrs] (snabb.impl/ffi-free* a)))
     nil))
 
-(defn- arena-open? [a] (or (nil? a) (:open? @(fastbb.impl/field* a 1))))
+(defn- arena-open? [a] (or (nil? a) (:open? @(snabb.impl/field* a 1))))
 
 (defn- own! [arena k x]
   (when-not (arena-open? arena)
     (throw (IllegalStateException. "Already closed")))
-  (vswap! (fastbb.impl/field* arena 1) update k conj x)
+  (vswap! (snabb.impl/field* arena 1) update k conj x)
   x)
 
 (defn- seg [addr size arena] (new* MemorySegment (long addr) (long size) arena))
@@ -50,7 +50,7 @@
 (def null "The NULL pointer." (seg 0 0 nil))
 
 (defn- native-segment? [p]
-  (and (instance? MemorySegment p) (arena-open? (fastbb.impl/field* p 2))))
+  (and (instance? MemorySegment p) (arena-open? (snabb.impl/field* p 2))))
 
 (defn- pointer-ex [p]
   (ex-info (if (instance? MemorySegment p)
@@ -97,7 +97,7 @@
   "Returns a view of segment seg with byte size size. With an arena, the view
   is valid only while that arena is open, and the arena calls the optional
   cleanup function with the view when it closes."
-  ([p size] (let [p (as-pointer p)] (seg (.address p) size (fastbb.impl/field* p 2))))
+  ([p size] (let [p (as-pointer p)] (seg (.address p) size (snabb.impl/field* p 2))))
   ([p size arena] (reinterpret p size arena nil))
   ([p size arena cleanup]
    (let [v (seg (.address (as-pointer p)) size arena)]
@@ -114,7 +114,7 @@
    (let [p (as-pointer p)
          n (long (if (integer? len) len (sizeof len)))]
      (check-bounds! p offset n)
-     (seg (+ (.address p) offset) n (fastbb.impl/field* p 2)))))
+     (seg (+ (.address p) offset) n (snabb.impl/field* p 2)))))
 
 (defn address "Returns the native address of pointer p as a long." [p] (.address (as-pointer p)))
 (defn size "Returns the size of pointer p in bytes. A pointer that C returned has size 0." [p] (.byteSize (as-pointer p)))
@@ -128,15 +128,15 @@
    (let [p (as-pointer p)]
      (when-not (zero? (.address p))
        (if (zero? (.byteSize p))
-         (fastbb.impl/ffi-string-at* (.address p) -1)
-         (or (fastbb.impl/ffi-string-at* (.address p) (.byteSize p))
+         (snabb.impl/ffi-string-at* (.address p) -1)
+         (or (snabb.impl/ffi-string-at* (.address p) (.byteSize p))
              (throw (IndexOutOfBoundsException. (str "No NUL byte in segment " p))))))))
   ([p limit]
    (let [p (as-pointer p)
          size (.byteSize p)
          limit (if (zero? size) (long limit) (min (long limit) size))]
      (when-not (zero? (.address p))
-       (or (fastbb.impl/ffi-string-at* (.address p) limit)
+       (or (snabb.impl/ffi-string-at* (.address p) limit)
            (throw (ex-info (str "babashka.ffi: no NUL byte in the first " limit
                                 " bytes at address " (.address p))
                            {:limit limit})))))))
@@ -152,7 +152,7 @@
    :bool [1 9] :double [8 8] :float [4 7]})
 
 (defn- unsupported-layout [t]
-  (ex-info (str "babashka.ffi: fastbb does not support the layout " (pr-str t)) {:type t}))
+  (ex-info (str "babashka.ffi: snabb does not support the layout " (pr-str t)) {:type t}))
 
 (defn sizeof
   "Returns the size of a type keyword or layout, in bytes."
@@ -175,7 +175,7 @@
 
 (defn confined-arena "Returns an arena for one thread." [] (new* Arena :confined (volatile! {:open? true})))
 (defn shared-arena "Returns an arena for multiple threads." [] (new* Arena :shared (volatile! {:open? true})))
-(defn auto-arena "Returns an arena that is never released here (fbb has no finalizers)." [] (new* Arena :auto (volatile! {:open? true})))
+(defn auto-arena "Returns an arena that is never released here (snabb has no finalizers)." [] (new* Arena :auto (volatile! {:open? true})))
 (def ^:private the-global-arena (new* Arena :global (volatile! {:open? true})))
 (defn global-arena "Returns the global arena." [] the-global-arena)
 
@@ -189,7 +189,7 @@
   (when-not (instance? Arena arena)
     (throw (ex-info (str "babashka.ffi: expected an arena, got " (pr-str arena)) {:arena arena})))
   (when-not (arena-open? arena) (throw (IllegalStateException. "Already closed")))
-  (let [a (fastbb.impl/ffi-malloc* n align)]
+  (let [a (snabb.impl/ffi-malloc* n align)]
     (own! arena :addrs a)
     (seg a n arena)))
 
@@ -207,7 +207,7 @@
 (defn string->ptr
   "Copies s into arena as a NUL-terminated UTF-8 string and returns its pointer."
   [arena s]
-  (let [a (fastbb.impl/ffi-cstr* s)
+  (let [a (snabb.impl/ffi-cstr* s)
         n (inc (alength (.getBytes s "UTF-8")))]
     (own! arena :addrs a)
     (seg a n arena)))
@@ -215,7 +215,7 @@
 ;; ---------------------------------------------------------------- memory
 
 (defn- array-read [p t n off]
-  (let [elems (fastbb.impl/ffi-read-vec* (+ (.address p) off) (code t) n)]
+  (let [elems (snabb.impl/ffi-read-vec* (+ (.address p) off) (code t) n)]
     (case t
       (:byte :char :int8 :uint8 :bool) elems
       (:int :uint :int32 :uint32) (int-array elems)
@@ -239,10 +239,10 @@
        (vector? t) (throw (unsupported-layout t))
        :else
        (do (check-bounds! p off (sizeof t))
-           (let [v (fastbb.impl/ffi-read* (+ (.address p) off) (code t))]
+           (let [v (snabb.impl/ffi-read* (+ (.address p) off) (code t))]
              (case t
                :pointer (seg v 0 nil)
-               :string (when-not (zero? v) (fastbb.impl/ffi-string-at* v -1))
+               :string (when-not (zero? v) (snabb.impl/ffi-string-at* v -1))
                v)))))))
 
 (defn write
@@ -261,7 +261,7 @@
        (= :string t) (throw (ex-info "babashka.ffi: cannot write type :string; use write-string or string->ptr" {:type t}))
        :else
        (do (check-bounds! p off (sizeof t))
-           (fastbb.impl/ffi-write* (+ (.address p) off) (code t)
+           (snabb.impl/ffi-write* (+ (.address p) off) (code t)
                                    (if (= :pointer t) (pointer-address v) v))))
      nil)))
 
@@ -287,10 +287,10 @@
          p (accessible-n p n)]
      (when (pos? n)
        (check-bounds! p offset (* n (sizeof t)))
-       (fastbb.impl/ffi-write-seq* (+ (.address p) offset) (code t) arr))
+       (snabb.impl/ffi-write-seq* (+ (.address p) offset) (code t) arr))
      nil)))
 
-(def ^:private memmove (delay (fastbb.impl/ffi-sym* "memmove")))
+(def ^:private memmove (delay (snabb.impl/ffi-sym* "memmove")))
 
 (defn copy
   "Copies bytes from pointer src to pointer dst. Without n, copies the byte
@@ -303,7 +303,7 @@
      (when (pos? n)
        (check-bounds! s 0 n)
        (check-bounds! d 0 n)
-       (fastbb.impl/ffi-call* @memmove "iii" "i" [(.address d) (.address s) n]))
+       (snabb.impl/ffi-call* @memmove "iii" "i" [(.address d) (.address s) n]))
      nil)))
 
 (defn write-string
@@ -315,20 +315,20 @@
          n (alength bs)
          p (accessible p)]
      (check-bounds! p offset (inc n))
-     (fastbb.impl/ffi-write-seq* (+ (.address p) offset) 0 bs)
-     (fastbb.impl/ffi-write* (+ (.address p) offset n) 0 0)
+     (snabb.impl/ffi-write-seq* (+ (.address p) offset) 0 bs)
+     (snabb.impl/ffi-write* (+ (.address p) offset n) 0 0)
      nil)))
 
 ;; ---------------------------------------------------------------- libraries
 
 (def ^:private linked
-  ;; the libraries fbb links: a candidate naming one of them loads
+  ;; the libraries snabb links: a candidate naming one of them loads
   #"(?:^|/)(?:lib)?(?:sqlite3|c|m|pthread|dl)(?:[.-].*)?$")
 
 (defn- os-key [] :linux)
 
 (defn load-library
-  "Loads a shared library and adds it to the symbol search. fbb is static
+  "Loads a shared library and adds it to the symbol search. snabb is static
   and cannot load libraries: a candidate naming one it links (SQLite, libc)
   loads, and any other throws. lib can be a path, a vector of candidates, or
   a map of :mac, :linux and :windows to candidates."
@@ -341,7 +341,7 @@
                 :else [(str lib)])]
     (or (some (fn [p] (when (re-find linked p) {:path p})) paths)
         (throw (ex-info (str "babashka.ffi: cannot load library: " (str/join ", " paths)
-                             " (fbb is a static executable and links only SQLite and libc)")
+                             " (snabb is a static executable and links only SQLite and libc)")
                         {:library lib})))))
 
 (defn load-system-library
@@ -352,7 +352,7 @@
 (defn find-symbol
   "Finds sym and returns a pointer to it. Returns nil for an unknown symbol."
   ([sym] (find-symbol nil sym))
-  ([_lib sym] (some-> (fastbb.impl/ffi-sym* (str sym)) (seg 0 nil))))
+  ([_lib sym] (some-> (snabb.impl/ffi-sym* (str sym)) (seg 0 nil))))
 
 ;; ---------------------------------------------------------------- calls
 
@@ -381,7 +381,7 @@
     (:uint8) (bit-and raw 0xFF)
     :bool (not (zero? (bit-and raw 0xFF)))
     :pointer (seg raw 0 nil)
-    :string (when-not (zero? raw) (fastbb.impl/ffi-string-at* raw -1))
+    :string (when-not (zero? raw) (snabb.impl/ffi-string-at* raw -1))
     :void nil
     raw))
 
@@ -392,7 +392,7 @@
   (case t
     :pointer (pointer-address a)
     :string (cond (nil? a) 0
-                  (string? a) (let [c (fastbb.impl/ffi-cstr* a)] (vswap! tmp conj c) c)
+                  (string? a) (let [c (snabb.impl/ffi-cstr* a)] (vswap! tmp conj c) c)
                   :else (pointer-address a))
     :bool (if a 1 0)
     (:double :float) (double a)
@@ -412,19 +412,19 @@
 (defn- resolve-fn [sym]
   (if (instance? MemorySegment sym)
     (.address sym)
-    (or (fastbb.impl/ffi-sym* sym)
+    (or (snabb.impl/ffi-sym* sym)
         (throw (ex-info (str "babashka.ffi: symbol not found: " sym
-                             " (fbb links SQLite and part of libc, and cannot load libraries)")
+                             " (snabb links SQLite and part of libc, and cannot load libraries)")
                         {:sym sym})))))
 
 (defn- invoke [addr argtypes rettype args]
   (let [tmp (volatile! [])]
     (try
       (narrow rettype
-              (fastbb.impl/ffi-call* addr (apply str (map kind argtypes))
+              (snabb.impl/ffi-call* addr (apply str (map kind argtypes))
                                      (case rettype :void "v" :double "d" :float "f" "i")
                                      (mapv #(arg-value %1 %2 tmp) argtypes args)))
-      (finally (doseq [c @tmp] (fastbb.impl/ffi-free* c))))))
+      (finally (doseq [c @tmp] (snabb.impl/ffi-free* c))))))
 
 (defn cfn
   "Creates a Clojure function that calls the C function sym, a C symbol name
@@ -515,7 +515,7 @@
                 (binding [*out* *err*]
                   (println "babashka.ffi: uncaught exception in a callback:" (ex-message e)))
                 0)))
-        a (fastbb.impl/ffi-callback* g (apply str (map #(if (= :double %) "d" "i") argtypes))
+        a (snabb.impl/ffi-callback* g (apply str (map #(if (= :double %) "d" "i") argtypes))
                                      (case rettype :void "v" :double "d" "i"))]
     (own! arena :cbs a)
     (seg a 0 arena)))

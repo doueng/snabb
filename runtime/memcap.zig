@@ -1,5 +1,5 @@
 //! The memory the process may use, read once at start, and the sizes of
-//! the regions fbb reserves for it (limits.zig names the bounds).
+//! the regions snabb reserves for it (limits.zig names the bounds).
 //!
 //! Two caps bound a process. RLIMIT_AS (ulimit -v, prlimit --as) counts
 //! address space, reserved or touched: a sandbox may run an editor and every
@@ -206,12 +206,12 @@ pub fn initMem() Error!void {
 }
 
 /// The report for a start that cannot fit: which cap, how big, how much
-/// fbb needs. Writes to stderr; the caller exits.
+/// snabb needs. Writes to stderr; the caller exits.
 pub fn reportTooSmall(what: []const u8) void {
     if (caps.as_bytes) |as| {
-        std.debug.print("fbb: out of memory: the address-space limit (ulimit -v) is {d} MB and fbb needs at least {d} MB to start ({s})\n", .{ as / mb, asBytesNeeded() / mb, what });
+        std.debug.print("snabb: out of memory: the address-space limit (ulimit -v) is {d} MB and snabb needs at least {d} MB to start ({s})\n", .{ as / mb, asBytesNeeded() / mb, what });
     } else {
-        std.debug.print("fbb: out of memory: cannot reserve the {d} MB heap and {d} MB code arena ({s}); FBB_HEAP_MB sets the heap's size\n", .{ sizes.heap / mb, sizes.code / mb, what });
+        std.debug.print("snabb: out of memory: cannot reserve the {d} MB heap and {d} MB code arena ({s}); FBB_HEAP_MB sets the heap's size\n", .{ sizes.heap / mb, sizes.code / mb, what });
     }
 }
 

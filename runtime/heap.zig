@@ -413,7 +413,7 @@ fn outOfMemory() err.Error {
         end += reserve_bytes;
         return err.outOfMemory();
     }
-    std.debug.print("fbb: out of memory: the heap's {d} MB are used (FBB_HEAP_MB sets its size)\n", .{heap_len >> 20});
+    std.debug.print("snabb: out of memory: the heap's {d} MB are used (FBB_HEAP_MB sets its size)\n", .{heap_len >> 20});
     sys.exit(1);
 }
 

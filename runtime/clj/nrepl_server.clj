@@ -1,5 +1,5 @@
-;; babashka.nrepl.server for fastbb's one thread: the listening socket and
-;; each connection are watched descriptors (fastbb.watch), so requests are
+;; babashka.nrepl.server for snabb's one thread: the listening socket and
+;; each connection are watched descriptors (snabb.watch), so requests are
 ;; answered while the script waits, as a script that starts a server and
 ;; then loops on (Thread/sleep 500) needs. An eval runs in a fiber of its own, after
 ;; the session's eval before it, as bb's server runs each on a thread: while
@@ -11,7 +11,7 @@
 (ns babashka.nrepl.server
   (:require [bencode.core :as bencode]
             [clojure.string :as str]
-            [fastbb.watch :as watch]))
+            [snabb.watch :as watch]))
 
 (def ^:private version "1.8.0")
 
@@ -33,7 +33,7 @@
     (bencode/write-bencode o (cond-> m
                                (get req "id") (assoc "id" (get req "id"))
                                (get req "session") (assoc "session" (get req "session"))))
-    (fastbb.impl/sock-write* (:fd conn) (.toByteArray o))))
+    (snabb.impl/sock-write* (:fd conn) (.toByteArray o))))
 
 (defn- stream-writer
   "A writer whose text goes to the client as KEY messages, at each flush
@@ -175,7 +175,7 @@
 
 (defn- close-conn! [server conn]
   (watch/unwatch! (:fd conn))
-  (try (fastbb.impl/sock-close* (:fd conn)) (catch Exception _ nil))
+  (try (snabb.impl/sock-close* (:fd conn)) (catch Exception _ nil))
   (swap! (:conns server) disj conn))
 
 (defn- not-nrepl!
@@ -190,7 +190,7 @@
   (close-conn! server conn))
 
 (defn- on-readable [server conn fd]
-  (let [bs (try (fastbb.impl/sock-read* fd 65536 0) (catch Exception _ nil))]
+  (let [bs (try (snabb.impl/sock-read* fd 65536 0) (catch Exception _ nil))]
     (if (nil? bs)
       (close-conn! server conn)
       (let [buf (vswap! (:buf conn) #(byte-array (concat % bs)))]
@@ -213,7 +213,7 @@
                           (when (pos? (alength rest)) (recur rest))))))))))
 
 (defn- on-accept [server lfd]
-  (when-let [fd (fastbb.impl/sock-accept* lfd 0)]
+  (when-let [fd (snabb.impl/sock-accept* lfd 0)]
     (let [conn {:fd fd :buf (volatile! (byte-array 0)) :state (atom {:ns (find-ns 'user)})}]
       (swap! (:conns server) conj conn)
       (watch/watch! fd (fn [fd] (on-readable server conn fd))))))
@@ -225,7 +225,7 @@
   (let [{:keys [host port quiet] :or {host "0.0.0.0" port 1667}} (last (filter map? args))
         addr (java.net.InetAddress/getByName host)
         ss (java.net.ServerSocket. (int port) 0 addr)
-        lfd (:fd @(fastbb.impl/field* ss 0))
+        lfd (:fd @(snabb.impl/field* ss 0))
         server {:sessions (atom {}) :conns (atom #{})}
         stop (fn []
                (watch/unwatch! lfd)

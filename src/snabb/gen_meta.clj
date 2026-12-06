@@ -1,6 +1,6 @@
-(ns fastbb.gen-meta
+(ns snabb.gen-meta
   "Writes runtime/clj/meta.edn: bb's metadata for the public vars of the
-  namespaces fastbb builds in, so (meta #'inc) can answer as bb does. The
+  namespaces snabb builds in, so (meta #'inc) can answer as bb does. The
   runtime adds :ns and :name and fills a var's metadata on first read.
   Values that are host objects (SCI's inlined fns) are dropped."
   (:require [clojure.edn :as edn]

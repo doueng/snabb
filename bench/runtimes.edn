@@ -1,10 +1,10 @@
 ;; How to start each runtime. A runtime whose :bin does not exist is skipped,
 ;; so the new one joins the benchmarks and the differential harness once built.
 {:bb     {:cmd ["bb"] :bin "bb"}
- :fastbb {:cmd ["build/fbb"] :bin "build/fbb"}
- ;; fastbb under address-space caps (runtime/memcap.zig): a sandbox's
- ;; 2 GB, and 512 MB. check.sh holds them to fastbb's own results.
- :fastbb-2g {:cmd ["prlimit" "--as=2147483648" "build/fbb"] :bin "build/fbb"}
- :fastbb-512m {:cmd ["prlimit" "--as=536870912" "build/fbb"] :bin "build/fbb"}
+ :snabb {:cmd ["build/snabb"] :bin "build/snabb"}
+ ;; snabb under address-space caps (runtime/memcap.zig): a sandbox's
+ ;; 2 GB, and 512 MB. check.sh holds them to snabb's own results.
+ :snabb-2g {:cmd ["prlimit" "--as=2147483648" "build/snabb"] :bin "build/snabb"}
+ :snabb-512m {:cmd ["prlimit" "--as=536870912" "build/snabb"] :bin "build/snabb"}
  ;; bb made wrong on purpose (bench/mutant.clj): the harness must fail it.
  :mutant {:cmd ["bb" "--init" "bench/mutant.clj"] :bin "bb"}}

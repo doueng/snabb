@@ -1,7 +1,7 @@
-(ns fastbb.gens.builtins
+(ns snabb.gens.builtins
   "Generators only: programs that call the built-ins scripts use most
   (usage/usage.edn) on typed arguments. A program is source text, one call
-  or a short pipeline. Judging is in fastbb.props.diff. Edit this file to
+  or a short pipeline. Judging is in snabb.props.diff. Edit this file to
   explore more; never the properties."
   (:require [clojure.string :as str]
             [clojure.test.check.generators :as gen]))

@@ -1,12 +1,12 @@
-(ns fastbb.pbt
-  "bb pbt CANDIDATE [TRIALS]: test.check over fastbb.gens.builtins/program
-  with the property fastbb.props.diff/check, oracle bb. A failure is shrunk
+(ns snabb.pbt
+  "bb pbt CANDIDATE [TRIALS]: test.check over snabb.gens.builtins/program
+  with the property snabb.props.diff/check, oracle bb. A failure is shrunk
   by test.check and printed. With CANDIDATE bb it checks the harness itself:
   bb must agree with bb."
   (:require [clojure.test.check :as tc]
             [clojure.test.check.properties :as prop]
-            [fastbb.gens.builtins :as gens]
-            [fastbb.props.diff :as props]))
+            [snabb.gens.builtins :as gens]
+            [snabb.props.diff :as props]))
 
 (defn -main [& [candidate trials]]
   (let [candidate (keyword (or candidate "bb"))

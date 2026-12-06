@@ -10,7 +10,7 @@
    (let [t0 (System/currentTimeMillis)
          pause (or pause 100)]
      (loop [i 0]
-       (let [ok (try (fastbb.impl/sock-close* (fastbb.impl/sock-connect* host port (or timeout 0))) true
+       (let [ok (try (snabb.impl/sock-close* (snabb.impl/sock-connect* host port (or timeout 0))) true
                      (catch java.io.IOException _ false))
              took (- (System/currentTimeMillis) t0)]
          (cond ok {:host host :port port :took took}

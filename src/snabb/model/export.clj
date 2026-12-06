@@ -1,4 +1,4 @@
-(ns fastbb.model.export
+(ns snabb.model.export
   "Turn a core-subset Clojure form into the node table of
   model/quint/eval.qnt, and bb's answer for it into the Quint value the
   machine must reach. Macros of the subset (when, and, or) are expanded here

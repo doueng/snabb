@@ -6,14 +6,14 @@
 ;; HttpClient also sends an idempotent request again, once, on a new
 ;; connection. The race needs a real kill, so each round's servers are
 ;; children; five rounds caught the bug in 99% of runs.
-;;   build/fbb test/runtime/http_pool.clj build/fbb
+;;   build/snabb test/runtime/http_pool.clj build/snabb
 (require '[babashka.process :as p]
          '[org.httpkit.client :as c])
 
-(def fbb (or (first *command-line-args*) "build/fbb"))
+(def snabb (or (first *command-line-args*) "build/snabb"))
 
 (defn serve [port body]
-  (p/process [fbb "-e" (str "(require '[org.httpkit.server :as s]) (s/run-server (fn [_] {:status 200 :body \"" body "\"}) {:ip \"127.0.0.1\" :port " port "}) @(promise)")]))
+  (p/process [snabb "-e" (str "(require '[org.httpkit.server :as s]) (s/run-server (fn [_] {:status 200 :body \"" body "\"}) {:ip \"127.0.0.1\" :port " port "}) @(promise)")]))
 
 (defn hit [url]
   (let [r @(c/get url {:as :text :timeout 2000})]

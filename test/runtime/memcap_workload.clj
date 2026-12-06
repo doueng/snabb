@@ -5,7 +5,7 @@
 (require '[babashka.fs :as fs] '[babashka.process :as p] '[cheshire.core :as json]
          '[clojure.edn :as edn] '[clojure.string :as str] '[clojure.java.io :as io])
 
-(def dir (fs/create-temp-dir {:prefix "fbb-memcap"}))
+(def dir (fs/create-temp-dir {:prefix "snabb-memcap"}))
 (def checks (atom []))
 (defn check! [k ok] (swap! checks conj [k (boolean ok)]))
 

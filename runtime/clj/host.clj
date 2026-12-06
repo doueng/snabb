@@ -1,8 +1,8 @@
 ;; Java classes written in Clojure: the part of the JDK scripts call, as
 ;; deftype-like classes under their Java names (classes.hosts). A class
-;; resolves by its full name and, as fastbb's built-in classes do, by its
+;; resolves by its full name and, as snabb's built-in classes do, by its
 ;; short name. System calls are the natives of lib_fs.zig.
-(ns fastbb.host)
+(ns snabb.host)
 
 (declare new-uri* new-url*)
 
@@ -17,7 +17,7 @@
                                  (let [this (first params)
                                        t (gensym "this")]
                                    `([~t ~@(rest params)]
-                                     (let [~@(mapcat (fn [f i] [f `(fastbb.impl/field* ~t ~i)]) fields (range))
+                                     (let [~@(mapcat (fn [f i] [f `(snabb.impl/field* ~t ~i)]) fields (range))
                                            ~@(when-not (= '_ this) [this t])]
                                        ~@body))))
                                arities))])
@@ -30,35 +30,35 @@
   [vname cname fields opts & methods]
   `(do (declare ~vname)
        (def ~vname
-         (fastbb.impl/host-class* ~cname ~(:super opts) ~(vec (:ifaces opts)) '~fields
+         (snabb.impl/host-class* ~cname ~(:super opts) ~(vec (:ifaces opts)) '~fields
                                   (merge ~(method-fns* fields methods)
-                                         ~(when (:new opts) {:fastbb/new (:new opts)})
-                                         ~(when (:statics opts) {:fastbb/statics (:statics opts)})
-                                         ~(when (:pr opts) {:fastbb/pr (:pr opts)})
-                                         ~(when (:as opts) {:fastbb/as (:as opts)}))))))
+                                         ~(when (:new opts) {:snabb/new (:new opts)})
+                                         ~(when (:statics opts) {:snabb/statics (:statics opts)})
+                                         ~(when (:pr opts) {:snabb/pr (:pr opts)})
+                                         ~(when (:as opts) {:snabb/as (:as opts)}))))))
 
-(defn new* [c & fields] (apply fastbb.impl/host-new* c fields))
+(defn new* [c & fields] (apply snabb.impl/host-new* c fields))
 
-(defn interface* [cname] (fastbb.impl/host-class* cname nil [] [] {}))
+(defn interface* [cname] (snabb.impl/host-class* cname nil [] [] {}))
 
 (defmacro defenum
   "An enum class: its constants as statics, with valueOf and values."
   [vname cname names & [extra-methods]]
-  `(do (def ~vname (fastbb.impl/host-class* ~cname nil [Comparable] '[~'nm ~'ord] {}))
-       (let [consts# (mapv (fn [n# i#] (fastbb.impl/host-new* ~vname n# i#)) ~names (range))
+  `(do (def ~vname (snabb.impl/host-class* ~cname nil [Comparable] '[~'nm ~'ord] {}))
+       (let [consts# (mapv (fn [n# i#] (snabb.impl/host-new* ~vname n# i#)) ~names (range))
              by-name# (zipmap ~names consts#)
-             nm# (fn [this#] (fastbb.impl/field* this# 0))]
-         (fastbb.impl/set-methods*
+             nm# (fn [this#] (snabb.impl/field* this# 0))]
+         (snabb.impl/set-methods*
           ~vname
           {:toString nm#
            :name nm#
-           :ordinal (fn [this#] (fastbb.impl/field* this# 1))
-           :compareTo (fn [this# o#] (compare (fastbb.impl/field* this# 1) (fastbb.impl/field* o# 1)))
-           :fastbb/statics (assoc by-name#
+           :ordinal (fn [this#] (snabb.impl/field* this# 1))
+           :compareTo (fn [this# o#] (compare (snabb.impl/field* this# 1) (snabb.impl/field* o# 1)))
+           :snabb/statics (assoc by-name#
                                   "valueOf" (fn [n#] (or (by-name# n#) (throw (IllegalArgumentException. (str "No enum constant " ~cname "." n#)))))
                                   "values" (fn [] (object-array consts#)))}))
        ;; Separately, so the methods can name the enum's constants.
-       (fastbb.impl/host-methods!* ~vname ~extra-methods)))
+       (snabb.impl/host-methods!* ~vname ~extra-methods)))
 
 ;; ---------------------------------------------------------------- paths
 
@@ -83,8 +83,8 @@
 
 (defn absolute* [p]
   (cond (clojure.string/starts-with? p "/") p
-        (= "" p) (fastbb.impl/file-cwd*)
-        :else (str (fastbb.impl/file-cwd*) "/" p)))
+        (= "" p) (snabb.impl/file-cwd*)
+        :else (str (snabb.impl/file-cwd*) "/" p)))
 
 (defn lexical-normalize*
   "An absolute path without . and .. segments."
@@ -99,11 +99,11 @@
 
 (defn canonical* [p]
   (let [a (absolute* p)]
-    (or (fastbb.impl/file-realpath* a)
+    (or (snabb.impl/file-realpath* a)
         ;; A missing file: its parent's real path, if that exists, then the name.
         (let [n (lexical-normalize* a)
               parent (path-parent* n)]
-          (if-let [rp (and parent (fastbb.impl/file-realpath* parent))]
+          (if-let [rp (and parent (snabb.impl/file-realpath* parent))]
             (str (if (= "/" rp) "" rp) "/" (path-name* n))
             n)))))
 
@@ -113,8 +113,8 @@
 
 (defn- path-of [x]
   (cond (string? x) x
-        (instance? File x) (fastbb.impl/field* x 0)
-        (instance? Path x) (fastbb.impl/field* x 0)
+        (instance? File x) (snabb.impl/field* x 0)
+        (instance? Path x) (snabb.impl/field* x 0)
         :else (throw (IllegalArgumentException. (str "Not a path: " x)))))
 
 (defn file* [p] (new* File (normalize-path* p)))
@@ -122,7 +122,7 @@
 (defn child-file* [parent child]
   (file* (if (= "" parent) (str "/" child) (str parent "/" child))))
 
-(defn- stat [p] (fastbb.impl/file-stat* (absolute* p) true))
+(defn- stat [p] (snabb.impl/file-stat* (absolute* p) true))
 
 (defn- java-string-hash [^String s]
   (reduce (fn [h c] (unchecked-int (+ (unchecked-multiply-int 31 h) (int c)))) 0 s))
@@ -131,7 +131,7 @@
   (let [dir (or (some-> dir path-of) (System/getProperty "java.io.tmpdir") "/tmp")]
     (loop [i 0]
       (let [p (str dir "/" prefix (Math/abs (long (rand-int Integer/MAX_VALUE))) (or suffix ".tmp"))]
-        (cond (fastbb.impl/file-create* p) (file* p)
+        (cond (snabb.impl/file-create* p) (file* p)
               (< i 100) (recur (inc i))
               :else (throw (java.io.IOException. "Could not create a temp file")))))))
 
@@ -139,7 +139,7 @@
 (def FilenameFilter (interface* "java.io.FilenameFilter"))
 ;; java.sql.Date, which nothing here makes: there for libraries that extend
 ;; a protocol to it (clojure.data.json).
-(def SqlDate (fastbb.impl/host-class* "java.sql.Date" java.util.Date [] [] {}))
+(def SqlDate (snabb.impl/host-class* "java.sql.Date" java.util.Date [] [] {}))
 
 (defhost File "java.io.File" [path]
   {:ifaces [Comparable]
@@ -173,42 +173,42 @@
   (isHidden [_] (clojure.string/starts-with? (path-name* path) "."))
   (length [_] (let [s (stat path)] (if s (nth s 1) 0)))
   (lastModified [_] (let [s (stat path)] (if s (nth s 2) 0)))
-  (getTotalSpace [_] (if-let [s (fastbb.impl/file-space* (absolute* path))] (nth s 0) 0))
-  (getFreeSpace [_] (if-let [s (fastbb.impl/file-space* (absolute* path))] (nth s 1) 0))
-  (getUsableSpace [_] (if-let [s (fastbb.impl/file-space* (absolute* path))] (nth s 2) 0))
-  (setLastModified [_ ms] (fastbb.impl/file-set-mtime* (absolute* path) ms))
-  (canRead [_] (fastbb.impl/file-access* (absolute* path) 4))
-  (canWrite [_] (fastbb.impl/file-access* (absolute* path) 2))
-  (canExecute [_] (fastbb.impl/file-access* (absolute* path) 1))
+  (getTotalSpace [_] (if-let [s (snabb.impl/file-space* (absolute* path))] (nth s 0) 0))
+  (getFreeSpace [_] (if-let [s (snabb.impl/file-space* (absolute* path))] (nth s 1) 0))
+  (getUsableSpace [_] (if-let [s (snabb.impl/file-space* (absolute* path))] (nth s 2) 0))
+  (setLastModified [_ ms] (snabb.impl/file-set-mtime* (absolute* path) ms))
+  (canRead [_] (snabb.impl/file-access* (absolute* path) 4))
+  (canWrite [_] (snabb.impl/file-access* (absolute* path) 2))
+  (canExecute [_] (snabb.impl/file-access* (absolute* path) 1))
   (setExecutable [this b] (.setExecutable this b true))
   (setExecutable [_ b owner-only]
     (if-let [s (stat path)]
       (let [m (nth s 3) bits (if owner-only 64 73)]
-        (fastbb.impl/file-chmod* (absolute* path) (if b (bit-or m bits) (bit-and m (bit-not bits)))))
+        (snabb.impl/file-chmod* (absolute* path) (if b (bit-or m bits) (bit-and m (bit-not bits)))))
       false))
   (setReadable [_ b]
     (if-let [s (stat path)]
-      (fastbb.impl/file-chmod* (absolute* path) (if b (bit-or (nth s 3) 256) (bit-and (nth s 3) (bit-not 256))))
+      (snabb.impl/file-chmod* (absolute* path) (if b (bit-or (nth s 3) 256) (bit-and (nth s 3) (bit-not 256))))
       false))
   (setWritable [_ b]
     (if-let [s (stat path)]
-      (fastbb.impl/file-chmod* (absolute* path) (if b (bit-or (nth s 3) 128) (bit-and (nth s 3) (bit-not 128))))
+      (snabb.impl/file-chmod* (absolute* path) (if b (bit-or (nth s 3) 128) (bit-and (nth s 3) (bit-not 128))))
       false))
-  (list [_] (some-> (fastbb.impl/file-list* (absolute* path)) (->> (into-array String))))
+  (list [_] (some-> (snabb.impl/file-list* (absolute* path)) (->> (into-array String))))
   (list [this filt]
-    (some->> (fastbb.impl/file-list* (absolute* path))
+    (some->> (snabb.impl/file-list* (absolute* path))
              (filter #(.accept filt this %))
              (into-array String)))
   (listFiles [this]
-    (some->> (fastbb.impl/file-list* (absolute* path))
+    (some->> (snabb.impl/file-list* (absolute* path))
              (map #(child-file* path %))
              (into-array)))
   (listFiles [this filt]
-    (some->> (fastbb.impl/file-list* (absolute* path))
+    (some->> (snabb.impl/file-list* (absolute* path))
              (map #(child-file* path %))
              (filter #(if (instance? FilenameFilter filt) (.accept filt this (.getName %)) (.accept filt %)))
              (into-array)))
-  (mkdir [_] (fastbb.impl/file-mkdir* (absolute* path)))
+  (mkdir [_] (snabb.impl/file-mkdir* (absolute* path)))
   (mkdirs [this]
     (cond (.exists this) false
           (.mkdir this) true
@@ -216,10 +216,10 @@
                   (and (some? parent)
                        (or (.mkdirs parent) (.exists parent))
                        (.mkdir this)))))
-  (delete [_] (fastbb.impl/file-delete* (absolute* path)))
+  (delete [_] (snabb.impl/file-delete* (absolute* path)))
   (deleteOnExit [_] nil)
-  (renameTo [_ dest] (fastbb.impl/file-rename* (absolute* path) (absolute* (path-of dest))))
-  (createNewFile [_] (fastbb.impl/file-create* (absolute* path)))
+  (renameTo [_ dest] (snabb.impl/file-rename* (absolute* path) (absolute* (path-of dest))))
+  (createNewFile [_] (snabb.impl/file-create* (absolute* path)))
   (toPath [_] (new* Path path))
   (toURI [this] (new-uri* (str "file:" (.getAbsolutePath this) (when (.isDirectory this) "/"))))
   (compareTo [_ other] (compare path (path-of other)))
@@ -246,7 +246,7 @@
   (getRoot [_] (when (clojure.string/starts-with? path "/") (path* "/")))
   (isAbsolute [_] (clojure.string/starts-with? path "/"))
   (toAbsolutePath [_] (path* (absolute* path)))
-  (toRealPath [_ & _] (if-let [r (fastbb.impl/file-realpath* (absolute* path))]
+  (toRealPath [_ & _] (if-let [r (snabb.impl/file-realpath* (absolute* path))]
                         (path* r)
                         (throw (java.nio.file.NoSuchFileException. path))))
   (normalize [_]
@@ -406,7 +406,7 @@
 
 ;; ---------------------------------------------------------------- clojure.lang.Ref
 
-;; fastbb runs Clojure on one thread, so a transaction is a dynamic extent:
+;; snabb runs Clojure on one thread, so a transaction is a dynamic extent:
 ;; dosync marks it, and alter, ref-set and commute check for it.
 (def ^:dynamic *in-tx* false)
 
@@ -416,7 +416,7 @@
 
 (defhost Ref "clojure.lang.Ref" [state]
   {:ifaces [clojure.lang.IRef clojure.lang.IDeref clojure.lang.IMeta]
-   :pr (fn [r] {:status :ready :val (:val @(fastbb.impl/field* r 0))})}
+   :pr (fn [r] {:status :ready :val (:val @(snabb.impl/field* r 0))})}
   (deref [_] (:val @state))
   (meta [_] (:meta @state))
   (getValidator [_] (:validator @state))
@@ -432,7 +432,7 @@
 
 (defn ref-set* [r v]
   (when-not *in-tx* (throw (IllegalStateException. "No transaction running")))
-  (let [st (fastbb.impl/field* r 0)
+  (let [st (snabb.impl/field* r 0)
         old (:val @st)]
     (ref-validate (:validator @st) v)
     (swap! st assoc :val v)
@@ -442,27 +442,27 @@
 (in-ns 'clojure.core)
 
 (defn ref
-  ([x] (fastbb.host/new* fastbb.host/Ref (atom {:val x})))
+  ([x] (snabb.host/new* snabb.host/Ref (atom {:val x})))
   ([x & {:keys [meta validator min-history max-history]}]
-   (when validator (#'fastbb.host/ref-validate validator x))
-   (fastbb.host/new* fastbb.host/Ref (atom (cond-> {:val x :meta meta :validator validator}
+   (when validator (#'snabb.host/ref-validate validator x))
+   (snabb.host/new* snabb.host/Ref (atom (cond-> {:val x :meta meta :validator validator}
                                              min-history (assoc :min-history min-history)
                                              max-history (assoc :max-history max-history))))))
-(defn ref-set [r v] (fastbb.host/ref-set* r v))
-(defn alter [r f & args] (fastbb.host/ref-set* r (apply f @r args)))
-(defn commute [r f & args] (fastbb.host/ref-set* r (apply f @r args)))
+(defn ref-set [r v] (snabb.host/ref-set* r v))
+(defn alter [r f & args] (snabb.host/ref-set* r (apply f @r args)))
+(defn commute [r f & args] (snabb.host/ref-set* r (apply f @r args)))
 (defn ensure [r]
-  (when-not fastbb.host/*in-tx* (throw (IllegalStateException. "No transaction running")))
+  (when-not snabb.host/*in-tx* (throw (IllegalStateException. "No transaction running")))
   @r)
-(defn sync* [f] (if fastbb.host/*in-tx* (f) (binding [fastbb.host/*in-tx* true] (f))))
+(defn sync* [f] (if snabb.host/*in-tx* (f) (binding [snabb.host/*in-tx* true] (f))))
 (defmacro sync [flags & body] `(sync* (fn [] ~@body)))
 (defmacro dosync [& exprs] `(sync nil ~@exprs))
 (defmacro io! [& body]
-  `(if fastbb.host/*in-tx*
+  `(if snabb.host/*in-tx*
      (throw (IllegalStateException. "I/O in transaction"))
      (do ~@body)))
 (defn ref-history-count [r] (.getHistoryCount r))
 (defn ref-min-history ([r] (.getMinHistory r)) ([r n] (.setMinHistory r n)))
 (defn ref-max-history ([r] (.getMaxHistory r)) ([r n] (.setMaxHistory r n)))
 
-(in-ns 'fastbb.host)
+(in-ns 'snabb.host)

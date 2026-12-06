@@ -3,7 +3,7 @@
 ;; bb's does, and -m calls a namespace's -main. main.zig parses the flags,
 ;; sets babashka.file and babashka.config, and calls these only when needed,
 ;; since a start that runs none stays small (bench :idle).
-(ns fastbb.cli
+(ns snabb.cli
   (:require [clojure.edn :as edn]))
 
 (def ^:private config-file (atom nil))
@@ -17,7 +17,7 @@
         cfg (edn/read-string (slurp abs))]
     (reset! config-file [abs cfg])
     (doseq [p (:paths cfg)]
-      (fastbb.impl/add-classpath* (str (java.io.File. dir ^String p))))
+      (snabb.impl/add-classpath* (str (java.io.File. dir ^String p))))
     cfg))
 
 (defn task!

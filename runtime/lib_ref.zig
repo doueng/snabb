@@ -509,7 +509,7 @@ fn defClass(args: []Value) E!Value {
 }
 
 /// (sandbox-ns* 'name): a namespace that resolves only its own mappings,
-/// with no implicit clojure.core, for fastbb's sci.core contexts.
+/// with no implicit clojure.core, for snabb's sci.core contexts.
 fn sandboxNs(args: []Value) E!Value {
     try arity(args, 1, 1, "sandbox-ns*");
     if (!args[0].is(.symbol)) return err.throwf(.IllegalArgumentException, "sandbox-ns* needs a symbol", .{});
@@ -711,7 +711,7 @@ const default_imports = [_][]const u8{
     "AbstractMethodError", "Appendable", "ArithmeticException", "AssertionError", "BigDecimal", "BigInteger", "Boolean", "Byte", "Callable", "CharSequence", "Character", "Class", "ClassCastException", "ClassNotFoundException", "Comparable", "Double", "Error", "Exception", "ExceptionInInitializerError", "File", "Float", "IllegalArgumentException", "IllegalStateException", "IndexOutOfBoundsException", "Integer", "InterruptedException", "Iterable", "LinkageError", "Long", "Math", "NoSuchMethodException", "NullPointerException", "Number", "NumberFormatException", "Object", "Process", "ProcessBuilder", "Runnable", "Runtime", "RuntimeException", "SecurityException", "Short", "StackOverflowError", "StackTraceElement", "String", "StringBuilder", "System", "Thread", "ThreadLocal", "Throwable", "UnsupportedOperationException", "VirtualMachineError",
 };
 
-/// m with n's class imports: the defaults fastbb knows, unless ns-unmap
+/// m with n's class imports: the defaults snabb knows, unless ns-unmap
 /// hid them, and classes import mapped into n.
 fn addImports(n: *value.Namespace, m0: Value) E!Value {
     var m = m0;
@@ -726,7 +726,7 @@ fn addImports(n: *value.Namespace, m0: Value) E!Value {
 }
 
 /// (import* "pkg.Class"): map the short name to the class in the
-/// current namespace (undoing an ns-unmap). A class fastbb lacks is let
+/// current namespace (undoing an ns-unmap). A class snabb lacks is let
 /// through, as scripts import more than they use.
 fn importStar(args: []Value) E!Value {
     try arity(args, 1, 1, "import*");
@@ -1348,7 +1348,7 @@ fn rtReduceBigInt(args: []Value) E!Value {
     const i = num.integerOf(args[0]) orelse return err.throwf(.ClassCastException, "{s} cannot be cast to clojure.lang.BigInt", .{try builtins.showValue(args[0])});
     return if (std.math.cast(i64, i)) |l| num.makeLong(l) else num.makeBig(i);
 }
-// BigInt/fromBigInteger and BigInt/valueOf: fbb's BigInteger is a BigInt.
+// BigInt/fromBigInteger and BigInt/valueOf: snabb's BigInteger is a BigInt.
 fn bigintOf(args: []Value) E!Value {
     try arity(args, 1, 1, "BigInt/fromBigInteger");
     const i = num.integerOf(args[0]) orelse return err.throwf(.ClassCastException, "{s} cannot be cast to java.math.BigInteger", .{try builtins.showValue(args[0])});

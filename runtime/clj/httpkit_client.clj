@@ -23,7 +23,7 @@
                  :as opts}]
   (let [opts (assoc opts :method method)]
     (try
-      (let [r (binding [fastbb.net/*allow-restricted* true]
+      (let [r (binding [snabb.net/*allow-restricted* true]
                 (http/request (cond-> {:method method :uri url :throw false :as :bytes
                                      :client (http/client (assoc http/default-client-opts
                                                                  :follow-redirects (if follow-redirects :normal :never)))}

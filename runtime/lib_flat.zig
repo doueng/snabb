@@ -1,5 +1,5 @@
 //! Flat values (docs/index.html#memory): a value written to a file, memfd,
-//! or pipe in the heap's own object layout, so another fastbb process maps it
+//! or pipe in the heap's own object layout, so another snabb process maps it
 //! and reads the value in place, with no parsing.
 //!
 //! Layout (FBBFLAT1): header | data (nodes + page-aligned leaves) | relocations | symbols.
@@ -115,7 +115,7 @@ const Writer = struct {
             .keyword => return w.put(at, try w.symIndex(v.as(value.Keyword).sym), kind_kw),
             .symbol => {
                 const s = v.as(value.Symbol);
-                if (s.meta != .nil or s.base != s) return err.throwf(.IllegalArgumentException, "fastbb.flat/write: a symbol with metadata is not plain data", .{});
+                if (s.meta != .nil or s.base != s) return err.throwf(.IllegalArgumentException, "snabb.flat/write: a symbol with metadata is not plain data", .{});
                 return w.put(at, try w.symIndex(s), kind_sym);
             },
             else => {},
@@ -220,7 +220,7 @@ const Writer = struct {
                 fields[0..2].* = .{ @offsetOf(value.HashSet, "map"), @offsetOf(value.HashSet, "meta") };
                 nf = 2;
             },
-            else => return err.throwf(.IllegalArgumentException, "fastbb.flat/write: a {s} is not plain data", .{@tagName(o.tag)}),
+            else => return err.throwf(.IllegalArgumentException, "snabb.flat/write: a {s} is not plain data", .{@tagName(o.tag)}),
         }
         if (is_leaf) {
             const at = std.mem.alignForward(usize, w.leaves.items.len, 8);
@@ -277,11 +277,11 @@ const Writer = struct {
 };
 
 fn oom() E {
-    return err.throwf(.OutOfMemoryError, "fastbb.flat: out of memory", .{});
+    return err.throwf(.OutOfMemoryError, "snabb.flat: out of memory", .{});
 }
 
 fn cpath(v: Value, buf: *[posix.PATH_MAX + 1]u8) E![:0]const u8 {
-    if (!v.is(.string)) return err.throwf(.IllegalArgumentException, "fastbb.flat: path must be a string", .{});
+    if (!v.is(.string)) return err.throwf(.IllegalArgumentException, "snabb.flat: path must be a string", .{});
     const s = str.bytesOf(v);
     if (s.len > posix.PATH_MAX) return err.throwf(.IOException, "path too long", .{});
     @memcpy(buf[0..s.len], s);
@@ -351,9 +351,9 @@ fn relocateAndReturn(mem: []align(std.heap.page_size_min) u8, len: usize, label:
     return Value.from(words[0]);
 }
 
-/// (fastbb.flat/write path v): v written flat to path; its size in bytes.
+/// (snabb.flat/write path v): v written flat to path; its size in bytes.
 fn writeF(args: []Value) E!Value {
-    if (args.len != 2) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: fastbb.flat/write", .{args.len});
+    if (args.len != 2) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: snabb.flat/write", .{args.len});
     var pbuf: [posix.PATH_MAX + 1]u8 = undefined;
     const p = try cpath(args[0], &pbuf);
     var w: Writer = .{};
@@ -364,9 +364,9 @@ fn writeF(args: []Value) E!Value {
     return num.makeLong(@intCast(try writeEncoded(fd, &w, false, p)));
 }
 
-/// (fastbb.flat/read path): the value written there, mapped in place.
+/// (snabb.flat/read path): the value written there, mapped in place.
 fn readF(args: []Value) E!Value {
-    if (args.len != 1) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: fastbb.flat/read", .{args.len});
+    if (args.len != 1) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: snabb.flat/read", .{args.len});
     var pbuf: [posix.PATH_MAX + 1]u8 = undefined;
     const p = try cpath(args[0], &pbuf);
     const fd = sys.openZ(p, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0) catch |e| switch (e) {
@@ -382,10 +382,10 @@ fn readF(args: []Value) E!Value {
     return relocateAndReturn(mem, len, p);
 }
 
-/// (fastbb.flat/memfd v [cloexec?]): writes v into an anonymous Linux memfd
+/// (snabb.flat/memfd v [cloexec?]): writes v into an anonymous Linux memfd
 /// and returns its fd (inheritable across exec unless cloexec? is true).
 fn memfdF(args: []Value) E!Value {
-    if (args.len < 1 or args.len > 2) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: fastbb.flat/memfd", .{args.len});
+    if (args.len < 1 or args.len > 2) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: snabb.flat/memfd", .{args.len});
     const cloexec = args.len == 2 and args[1].truthy();
     const flags: u32 = if (cloexec) linux.MFD.CLOEXEC else 0;
     const rc = linux.memfd_create("fbbflat", flags);
@@ -403,14 +403,14 @@ fn memfdF(args: []Value) E!Value {
 fn fdOf(v: Value) E!posix.fd_t {
     const n = try num.toLong(v);
     if (n < 0 or n > std.math.maxInt(posix.fd_t)) {
-        return err.throwf(.IllegalArgumentException, "fastbb.flat: invalid fd {d}", .{n});
+        return err.throwf(.IllegalArgumentException, "snabb.flat: invalid fd {d}", .{n});
     }
     return @intCast(n);
 }
 
-/// (fastbb.flat/write-fd fd v): writes a length-prefixed flat frame to fd (pipe/socket).
+/// (snabb.flat/write-fd fd v): writes a length-prefixed flat frame to fd (pipe/socket).
 fn writeFdF(args: []Value) E!Value {
-    if (args.len != 2) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: fastbb.flat/write-fd", .{args.len});
+    if (args.len != 2) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: snabb.flat/write-fd", .{args.len});
     const fd = try fdOf(args[0]);
     var w: Writer = .{};
     defer w.deinit();
@@ -440,11 +440,11 @@ fn readExact(fd: posix.fd_t, dst: []u8) E!usize {
     return got;
 }
 
-/// (fastbb.flat/read-fd fd): reads a flat value from a memfd/file (zero-copy mmap
+/// (snabb.flat/read-fd fd): reads a flat value from a memfd/file (zero-copy mmap
 /// when unframed FBBFLAT1) or from a pipe/socket/framed file (length-prefixed frame).
 /// Returns nil on EOF.
 fn readFdF(args: []Value) E!Value {
-    if (args.len != 1) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: fastbb.flat/read-fd", .{args.len});
+    if (args.len != 1) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: snabb.flat/read-fd", .{args.len});
     const fd = try fdOf(args[0]);
     const st = sys.fstat(fd) catch |e| return err.throwf(.IOException, "read-fd: {s}", .{@errorName(e)});
     if ((st.mode & posix.S.IFMT) == posix.S.IFREG and st.size >= header_bytes + 8) {
@@ -470,10 +470,10 @@ fn readFdF(args: []Value) E!Value {
     return relocateAndReturn(mem, frame_len, "pipe");
 }
 
-/// (fastbb.flat/unmap! v): releases the flat mapping holding v. Caller must not
+/// (snabb.flat/unmap! v): releases the flat mapping holding v. Caller must not
 /// reference v or any sub-value inside that mapping afterwards.
 fn unmapF(args: []Value) E!Value {
-    if (args.len != 1) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: fastbb.flat/unmap!", .{args.len});
+    if (args.len != 1) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: snabb.flat/unmap!", .{args.len});
     if (!args[0].isObj()) return .false;
     const addr = args[0].bits();
     for (mapped_regions.items, 0..) |r, i| {
@@ -488,20 +488,20 @@ fn unmapF(args: []Value) E!Value {
 }
 
 fn mappedBytesF(args: []Value) E!Value {
-    if (args.len != 0) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: fastbb.flat/mapped-bytes", .{args.len});
+    if (args.len != 0) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: snabb.flat/mapped-bytes", .{args.len});
     return num.makeLong(@intCast(mapped_total_bytes));
 }
 
 fn bad(p: []const u8) E {
-    return err.throwf(.IOException, "{s}: not a fastbb.flat file", .{p});
+    return err.throwf(.IOException, "{s}: not a snabb.flat file", .{p});
 }
 
 pub const entries = [_]Entry{
-    .{ .name = "fastbb.flat/write", .f = writeF },
-    .{ .name = "fastbb.flat/read", .f = readF },
-    .{ .name = "fastbb.flat/memfd", .f = memfdF },
-    .{ .name = "fastbb.flat/write-fd", .f = writeFdF },
-    .{ .name = "fastbb.flat/read-fd", .f = readFdF },
-    .{ .name = "fastbb.flat/unmap!", .f = unmapF },
-    .{ .name = "fastbb.flat/mapped-bytes", .f = mappedBytesF },
+    .{ .name = "snabb.flat/write", .f = writeF },
+    .{ .name = "snabb.flat/read", .f = readF },
+    .{ .name = "snabb.flat/memfd", .f = memfdF },
+    .{ .name = "snabb.flat/write-fd", .f = writeFdF },
+    .{ .name = "snabb.flat/read-fd", .f = readFdF },
+    .{ .name = "snabb.flat/unmap!", .f = unmapF },
+    .{ .name = "snabb.flat/mapped-bytes", .f = mappedBytesF },
 };

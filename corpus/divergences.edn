@@ -3,7 +3,7 @@
 ;; language. :follow :bb cases stay in the comparison: the new runtime follows
 ;; bb there, since the scripts it runs were written for bb, and the Quint models do too.
 ;; :follow :clojure (sci's internals and bugs) and :follow :neither cases are
-;; left out of bb diff's counts (fastbb.compat/report).
+;; left out of bb diff's counts (snabb.compat/report).
 [{:case :core-lazy-throw-ends,
   :follow :bb,
   :bb
@@ -114,10 +114,10 @@
  {:case :mined-b4231634,
   :follow :neither,
   :bb
-  "clojure.repl/source-fn finds clojure.core's own source, which fastbb does not carry"}
+  "clojure.repl/source-fn finds clojure.core's own source, which snabb does not carry"}
  {:case :core-sci-shim-stricter,
   :follow :neither,
   :bb
   "bb's SCI evaluates #= in its sandbox's read-string, calls instance methods, and defines records",
-  :fastbb
-  "fastbb's sci.core (an allowlist over its own evaluator) refuses all three: read-string never evaluates, there is no interop, and deftype, defrecord, reify and protocols are left out"}]
+  :snabb
+  "snabb's sci.core (an allowlist over its own evaluator) refuses all three: read-string never evaluates, there is no interop, and deftype, defrecord, reify and protocols are left out"}]

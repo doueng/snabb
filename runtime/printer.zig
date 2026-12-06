@@ -310,9 +310,9 @@ pub fn pr(b: *B, v: Value, ctx: *Ctx) E!void {
             const r = v.as(value.Record);
             if (try @import("lib_host.zig").pr(b, v)) return;
             if (!r.class.record) {
-                // A collection host class prints as the Clojure value of :fastbb/as.
+                // A collection host class prints as the Clojure value of :snabb/as.
                 if (try @import("builtins.zig").hostEntry(r.class, "as")) |f| return pr(b, try eval.call(f, &.{v}), ctx);
-                // A host class that prints its own way (clj/host.clj, :fastbb/pr).
+                // A host class that prints its own way (clj/host.clj, :snabb/pr).
                 if (try @import("builtins.zig").hostEntry(r.class, "pr")) |f| {
                     try objectTag(b, r.class.name.as(value.Str).bytes(), v);
                     try pr(b, try eval.call(f, &.{v}), ctx);

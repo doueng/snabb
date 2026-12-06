@@ -53,12 +53,12 @@
       (handle-non-zero (p/process* {:opts opts :cmd cmd :prev prev}) opts))))
 
 (defn clojure
-  "bb runs the JVM's clojure here; fastbb has no JVM."
+  "bb runs the JVM's clojure here; snabb has no JVM."
   [& _]
-  (throw (ex-info "babashka.tasks/clojure is not supported by fastbb (no JVM)" {:babashka/exit 1})))
+  (throw (ex-info "babashka.tasks/clojure is not supported by snabb (no JVM)" {:babashka/exit 1})))
 
 ;; The bb.edn the runner read: {:tasks ... :order [names as bb lists them]}.
-;; bb 1.13.229 lists the tasks map's keys in its own order, which fastbb's
+;; bb 1.13.229 lists the tasks map's keys in its own order, which snabb's
 ;; maps keep (Clojure's hash order beyond eight).
 (def ^:private config (atom nil))
 

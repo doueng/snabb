@@ -1,4 +1,4 @@
-(ns fastbb.corpus.mine
+(ns snabb.corpus.mine
   "Mine test programs from SCI's and bb's own test suites. Each assertion
   shaped (is (= EXPECTED (eval* PROGRAM))), (is (thrown? C (eval* PROGRAM))) and
   the like gives one case whose :program is PROGRAM's exact source text. The
@@ -8,11 +8,11 @@
             [clojure.pprint :as pp]
             [clojure.string :as str]
             [edamame.core :as e]
-            [fastbb.local :as local]))
+            [snabb.local :as local]))
 
 ;; Checkouts of github.com/babashka/sci and github.com/babashka/babashka,
 ;; at the versions bb bundles; config.edn's :sci-root and :bb-root in
-;; fastbb.local override where they are.
+;; snabb.local override where they are.
 (def sci-root (local/config :sci-root (str (fs/path (fs/home) ".cache/checkouts/github.com/babashka/sci"))))
 (def bb-root (local/config :bb-root (str (fs/path (fs/home) ".cache/checkouts/github.com/babashka/babashka"))))
 

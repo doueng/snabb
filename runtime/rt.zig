@@ -488,12 +488,12 @@ fn munge(b: *str.Builder, name: []const u8) E!void {
 
 /// The JVM class name bb prints for a fn: clojure.core$name for the core's
 /// own, SCI's arity classes for everything interpreted.
-/// A multimethod: core.clj's fn with its state under :fastbb.impl/multifn.
+/// A multimethod: core.clj's fn with its state under :snabb.impl/multifn.
 pub fn isMultiFn(v: Value) E!bool {
     if (!v.is(.fn_)) return false;
     const m = v.as(value.Fn).meta;
     if (m == .nil or !coll.isMap(m)) return false;
-    return (try coll.mapFind(m, try ns.keyword(try str.fromBytes("fastbb.impl"), try str.fromBytes("multifn")))) != null;
+    return (try coll.mapFind(m, try ns.keyword(try str.fromBytes("snabb.impl"), try str.fromBytes("multifn")))) != null;
 }
 
 pub fn fnClassName(v: Value) E![]const u8 {
@@ -713,7 +713,7 @@ var hooks_ran = false;
 pub fn runShutdownHooks() void {
     if (hooks_ran) return;
     hooks_ran = true;
-    const n = ns.findNs(ns.intern(null, "fastbb.process") catch return) orelse return;
+    const n = ns.findNs(ns.intern(null, "snabb.process") catch return) orelse return;
     const v = ns.lookup(n, ns.intern(null, "run-shutdown-hooks!") catch return) orelse return;
     if (!v.is(.var_)) return;
     const f = eval.deref(v.as(value.Var)) catch return;

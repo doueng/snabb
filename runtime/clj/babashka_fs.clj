@@ -1,9 +1,9 @@
 ;; babashka.fs at 97f1a6c, after 0.5.34, the commit bb's fs submodule pins
 ;; (https://github.com/babashka/fs, EPL-1.0, Michiel Borkent). It runs on
-;; fastbb's java.nio.file (clj/files.clj). bb compiles it with :clj, so its
+;; snabb's java.nio.file (clj/files.clj). bb compiles it with :clj, so its
 ;; :bb branches, for reloading it interpreted, are renamed :bb-interpreted
 ;; here; the one other change is match's walk without :follow-links, done
-;; by the native fastbb.impl/file-glob* in one call.
+;; by the native snabb.impl/file-glob* in one call.
 (ns babashka.fs
   ;; {:squint/compile-time true} lets squint load only this ns's compile-time
   ;; part (the with-temp-dir defmacro below), instead of evaluating this whole
@@ -682,9 +682,9 @@
                    (swap! results conj! #?(:clj path :cljs (str path))))
                  nil)]
      (if-not follow-links
-       ;; fbb: the walk and the visitor below in one native call, on the
-       ;; regex of fbb's PathMatcher
-       (doseq [p (fastbb.impl/file-glob* base-path (fastbb.impl/field* matcher 0) (boolean hidden) (if recursive (or max-depth Integer/MAX_VALUE) 1))]
+       ;; snabb: the walk and the visitor below in one native call, on the
+       ;; regex of snabb's PathMatcher
+       (doseq [p (snabb.impl/file-glob* base-path (snabb.impl/field* matcher 0) (boolean hidden) (if recursive (or max-depth Integer/MAX_VALUE) 1))]
          (swap! results conj! (path p)))
       (walk-file-tree
        base-path

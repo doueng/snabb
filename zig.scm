@@ -1,7 +1,7 @@
 ;; Zig 0.17.1 for Guix, which packages Zig only up to 0.16: upstream's static
-;; aarch64 release. fastbb's guix.scm loads it, as do Tern's and vela's from
-;; their fastbb checkout, and their check scripts run Zig from it:
-;;   guix shell -e '(load "/path/to/fastbb/zig.scm")' -- zig version
+;; aarch64 release. snabb's guix.scm loads it, as do Tern's and vela's from
+;; their snabb checkout, and their check scripts run Zig from it:
+;;   guix shell -e '(load "/path/to/snabb/zig.scm")' -- zig version
 ;; The file's value is the package.
 (use-modules (guix packages)
              (guix download)

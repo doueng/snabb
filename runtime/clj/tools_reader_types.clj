@@ -1,4 +1,4 @@
-;; clojure.tools.reader.reader-types over fastbb's readers: every one is
+;; clojure.tools.reader.reader-types over snabb's readers: every one is
 ;; a pushback reader that knows its line.
 (ns clojure.tools.reader.reader-types)
 

@@ -1,9 +1,9 @@
 #!/bin/sh
-# Downloads and unpacks the C sources fbb compiles in (PCRE2, SQLite and
-# zlib) where build.zig looks for them, ~/.cache/fastbb/src, after checking
+# Downloads and unpacks the C sources snabb compiles in (PCRE2, SQLite and
+# zlib) where build.zig looks for them, ~/.cache/snabb/src, after checking
 # each tarball's SHA-256. Run it once before zig build -p build --release.
 set -eu
-dir="${FASTBB_SRC:-$HOME/.cache/fastbb/src}"
+dir="${SNABB_SRC:-$HOME/.cache/snabb/src}"
 mkdir -p "$dir"
 cd "$dir"
 
@@ -27,6 +27,6 @@ fetch zlib-1.3.1 \
   https://zlib.net/fossils/zlib-1.3.1.tar.gz \
   9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23
 
-if [ "$dir" != "$HOME/.cache/fastbb/src" ]; then
+if [ "$dir" != "$HOME/.cache/snabb/src" ]; then
   echo "build with: zig build -p build --release -Dpcre2=$dir/pcre2-10.47 -Dsqlite=$dir/sqlite-autoconf-3530400 -Dzlib=$dir/zlib-1.3.1"
 fi

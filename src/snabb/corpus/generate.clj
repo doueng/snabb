@@ -1,11 +1,11 @@
-(ns fastbb.corpus.generate
+(ns snabb.corpus.generate
   "Write corpus/generated.edn: programs from the test.check generators at a
   fixed seed, so every runtime sees the same ones. bb gen [N]."
   (:require [clojure.pprint :as pp]
             [clojure.test.check.generators :as gen]
             [clojure.test.check.random :as random]
             [clojure.test.check.rose-tree :as rose]
-            [fastbb.gens.builtins :as builtins]))
+            [snabb.gens.builtins :as builtins]))
 
 (def seed 249)
 
@@ -22,6 +22,6 @@
         progs (distinct (sample-at builtins/program n seed))
         cases (vec (map-indexed (fn [i p] {:id (keyword (format "gen-%04d" i)) :layer :builtins :program p}) progs))]
     (spit "corpus/generated.edn"
-          (str ";; Built-in calls from fastbb.gens.builtins at seed " seed ", by bb gen. Regenerate, do not edit.\n"
+          (str ";; Built-in calls from snabb.gens.builtins at seed " seed ", by bb gen. Regenerate, do not edit.\n"
                (with-out-str (pp/pprint cases))))
     (println "generated" (count cases) "programs")))

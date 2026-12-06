@@ -55,7 +55,7 @@ pub var impl_ns: *value.Namespace = undefined;
 const policies = [_]@import("ns_image.zig").Policy{ .pure, .pure, .pure, .listed, .pure, .pure, .all, .all, .listed, .pure, .all, .all, .all, .pure, .all, .pure, .pure, .pure, .all, .all };
 
 pub fn init() !void {
-    impl_ns = try ns.findOrCreateNs(try ns.intern(null, "fastbb.impl"));
+    impl_ns = try ns.findOrCreateNs(try ns.intern(null, "snabb.impl"));
     comptime std.debug.assert(policies.len == all_tables.len);
     inline for (all_tables, 0..) |t, ti| {
         const fns = comptime @import("ns_image.zig").guarded(policies[ti], t.*);
@@ -1478,8 +1478,8 @@ fn makeRecordClass(args: []Value) E!Value {
 
 /// (host-class* "java.io.File" super [iface ...] [field ...] {kw fn}): a
 /// Java class written in Clojure (clj/host.clj). The method map may hold
-/// :fastbb/new, the constructor, which takes the call's arguments and makes
-/// the instance with host-new*, and :fastbb/statics, a map of member name
+/// :snabb/new, the constructor, which takes the call's arguments and makes
+/// the instance with host-new*, and :snabb/statics, a map of member name
 /// to value for Class/member.
 fn hostClassF(args: []Value) E!Value {
     try arity(args, 5, 5, "host-class*");
@@ -1502,11 +1502,11 @@ fn hostNewF(args: []Value) E!Value {
     return newRecord(args[0], args[1..]);
 }
 
-/// A host class's :fastbb/... entry (new, statics), or null. A built-in
+/// A host class's :snabb/... entry (new, statics), or null. A built-in
 /// class (kind 0) has one once host-statics!* gives it statics.
 pub fn hostEntry(c: *value.Class, key: []const u8) E!?Value {
     if (c.kind > 1 or c.methods == .nil) return null;
-    const k = try ns.keyword(try str.fromBytes("fastbb"), try str.fromBytes(key));
+    const k = try ns.keyword(try str.fromBytes("snabb"), try str.fromBytes(key));
     const f = try coll.mapGet(c.methods, k, .unbound);
     return if (f == .unbound) null else f;
 }
@@ -1517,7 +1517,7 @@ fn hostStaticsF(args: []Value) E!Value {
     try arity(args, 2, 2, "host-statics!*");
     if (!args[0].is(.class)) return err.throwf(.IllegalArgumentException, "host-statics!* needs a class", .{});
     const c = args[0].as(value.Class);
-    const k = try ns.keyword(try str.fromBytes("fastbb"), try str.fromBytes("statics"));
+    const k = try ns.keyword(try str.fromBytes("snabb"), try str.fromBytes("statics"));
     const m = if (c.methods == .nil) coll.empty_map else c.methods;
     const old = try coll.mapGet(m, k, .nil);
     var merged = if (old == .nil) coll.empty_map else old;

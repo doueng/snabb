@@ -33,7 +33,7 @@ pub const fiber_stack_bytes_min: usize = 4 << 20;
 /// Native stack below the evaluator's stack check, for what runs between
 /// two calls: the printer, reader and equality at their own depth bounds.
 pub const stack_guard_bytes: usize = 1 << 20;
-/// Address space fbb maps besides the sized regions: the binary (8 MB),
+/// Address space snabb maps besides the sized regions: the binary (8 MB),
 /// libc, PCRE2's JIT, the value and binding stacks (8 MB), the threads of
 /// lib_net. An idle script measured 18 MB.
 pub const as_overhead_bytes: usize = 48 << 20;

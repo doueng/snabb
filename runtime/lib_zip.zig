@@ -19,7 +19,7 @@ const z = @import("zlib_c");
 const gpa = std.heap.page_allocator;
 
 fn arity(args: []Value, n: usize, name: []const u8) E!void {
-    if (args.len != n) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: fastbb.impl/{s}", .{ args.len, name });
+    if (args.len != n) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: snabb.impl/{s}", .{ args.len, name });
 }
 
 pub const Container = enum { gzip, zlib, raw };

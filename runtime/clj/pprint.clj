@@ -1,14 +1,14 @@
 ;; clojure.pprint: Clojure 1.12.6's pretty printer and cl-format, its source
 ;; files (utilities, column_writer, pretty_writer, pprint_base, cl_format,
-;; dispatch, print_table) joined in load order, with fastbb's changes
-;; marked ;; fastbb:. Copyright (c) Rich Hickey and Tom Faulhaber; the
+;; dispatch, print_table) joined in load order, with snabb's changes
+;; marked ;; snabb:. Copyright (c) Rich Hickey and Tom Faulhaber; the
 ;; Eclipse Public License 1.0 (http://opensource.org/licenses/eclipse-1.0.php)
 ;; applies to this file.
 (ns clojure.pprint
   (:refer-clojure :exclude (deftype))
   (:use [clojure.walk :only [walk]]))
 
-;; fastbb: structs (bb has no defstruct), as array maps in key order.
+;; snabb: structs (bb has no defstruct), as array maps in key order.
 (defn- create-struct [& ks] (vec ks))
 (defmacro ^:private defstruct [name & ks] `(def ~name (create-struct ~@ks)))
 (defn- struct [s & vs] (apply array-map (interleave s (concat vs (repeat nil)))))
@@ -893,7 +893,7 @@ radix specifier is in the form #XXr where XX is the decimal value of *print-base
                       (make-pretty-writer base-writer# *print-right-margin* *print-miser-width*)
                       base-writer#)]
        ~@body
-       ;; fastbb: ppflush is void in Java; a proxy method returns its value.
+       ;; snabb: ppflush is void in Java; a proxy method returns its value.
        (.ppflush ^PrettyFlush *out*)
        nil)))
 
@@ -2836,7 +2836,7 @@ of parameters as well."
    (map #(let [val (first %1)]
            (if (not (or (nil? val) (contains? special-params val) 
                         (instance? (second (second %2)) val)
-                        ;; fastbb: integers are Longs, never Integers.
+                        ;; snabb: integers are Longs, never Integers.
                         (and (= Integer (second (second %2))) (int? val))))
              (format-error (str "Parameter " (name (first %2))
                                 " has bad type in directive \"" (:directive def) "\": "
@@ -3109,7 +3109,7 @@ format-in can be either a control string or a previously compiled format."
 (defn- use-method
   "Installs a function as a new method of multimethod associated with dispatch-value. "
   [^clojure.lang.MultiFn multifn dispatch-val func]
-  ;; fastbb: a multimethod's methods live in its state atom.
+  ;; snabb: a multimethod's methods live in its state atom.
   (swap! (multifn-state* multifn) assoc-in [:methods dispatch-val] func)
   multifn)
 

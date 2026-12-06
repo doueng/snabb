@@ -1,6 +1,6 @@
 (require '[clojure.edn :as edn])
 (defn t [f n] (f) (let [t0 (System/nanoTime)] (dotimes [_ n] (f)) (/ (- (System/nanoTime) t0) 1e6 n)))
-(def s (slurp "/tmp/fastbb-zc-golden.edn"))
+(def s (slurp "/tmp/snabb-zc-golden.edn"))
 (println :vec [(t #(edn/read-string s) 10)])
 (println :hash-map (hash-map :x (t #(edn/read-string s) 10)))
 (println :map {:x (t #(edn/read-string s) 10)})

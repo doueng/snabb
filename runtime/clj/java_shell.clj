@@ -1,4 +1,4 @@
-;; clojure.java.shell as Clojure 1.12 has it, over fastbb's ProcessBuilder
+;; clojure.java.shell as Clojure 1.12 has it, over snabb's ProcessBuilder
 ;; (clj/process.clj): :in goes to the child by a pump, :out and :err are
 ;; collected by pumps while it runs, as Clojure's futures collect them.
 (ns clojure.java.shell
@@ -72,15 +72,15 @@
     (when dir (.directory pb (io/file dir)))
     (when env (doto (.environment pb) (.clear) (.putAll (env-map env))))
     (let [proc (.start pb)
-          stdin (fastbb.process/take-fd! (.getOutputStream proc))]
+          stdin (snabb.process/take-fd! (.getOutputStream proc))]
       (if in
-        (fastbb.impl/pump-feed* stdin (input-bytes in in-enc))
-        (fastbb.impl/fd-close* stdin))
-      (let [o (fastbb.impl/pump-capture* (fastbb.process/take-fd! (.getInputStream proc)))
-            e (fastbb.impl/pump-capture* (fastbb.process/take-fd! (.getErrorStream proc)))
+        (snabb.impl/pump-feed* stdin (input-bytes in in-enc))
+        (snabb.impl/fd-close* stdin))
+      (let [o (snabb.impl/pump-capture* (snabb.process/take-fd! (.getInputStream proc)))
+            e (snabb.impl/pump-capture* (snabb.process/take-fd! (.getErrorStream proc)))
             code (.waitFor proc)
-            ob (fastbb.impl/pump-take* o)
-            eb (fastbb.impl/pump-take* e)]
+            ob (snabb.impl/pump-take* o)
+            eb (snabb.impl/pump-take* e)]
         {:exit code
          :out (if (= out-enc :bytes) ob (String. ^bytes ob (str out-enc)))
          :err (String. ^bytes eb "UTF-8")}))))

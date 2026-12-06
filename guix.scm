@@ -1,9 +1,9 @@
-;; fastbb for Guix: guix build -f guix.scm  builds build/fbb from this
-;; checkout as the package fastbb, installed as bin/fbb. It is a static
+;; snabb for Guix: guix build -f guix.scm  builds build/snabb from this
+;; checkout as the package snabb, installed as bin/snabb. It is a static
 ;; aarch64 musl binary for Neoverse N1's instruction set (-Dcpu=neoverse_n1),
 ;; which the M1 and the Neoverse offload builder both run, with PCRE2, SQLite and
 ;; zlib's compressor compiled in from Guix's own pcre2, sqlite-next and zlib
-;; sources, the versions build.zig expects. Installing it puts fbb on PATH;
+;; sources, the versions build.zig expects. Installing it puts snabb on PATH;
 ;; nothing calls it in place of bb.
 (use-modules (guix packages)
              (guix gexp)
@@ -25,12 +25,12 @@
 ;; Zig 0.17.1, which Guix does not package yet (zig.scm).
 (define zig-0.17 (primitive-load (string-append %source-dir "/zig.scm")))
 
-;; zig-build-system, but built here, never offloaded: the build runs fbb to
-;; dump its core image, and an fbb compiled for the M1 (-Dcpu=apple_m1) died
+;; zig-build-system, but built here, never offloaded: the build runs snabb to
+;; dump its core image, and a snabb compiled for the M1 (-Dcpu=apple_m1) died
 ;; of an illegal instruction on the Neoverse offload builder. The binary is
 ;; now compiled for neoverse_n1, which both run (as fast as apple_m1 here:
 ;; fib, loop-sum, maps, lazy, json within noise), so packages whose builds
-;; run bb may offload; fastbb itself stays local.
+;; run bb may offload; snabb itself stays local.
 ;; zig-build of (guix build-system zig) with #:local-build? #t, which the
 ;; daemon honours as preferLocalBuild.
 (define* (local-zig-build name inputs
@@ -92,11 +92,11 @@
   ;; The checkout without build products, caches or VCS state.
   (not (member (basename file) '(".zig-cache" "zig-out" "build" "results" ".jj" ".git" ".cpcache"))))
 
-(define-public fastbb
+(define-public snabb
   (package
-    (name "fastbb")
+    (name "snabb")
     (version "0.5.0")
-    (source (local-file %source-dir "fastbb-checkout"
+    (source (local-file %source-dir "snabb-checkout"
                         #:recursive? #t
                         #:select? source-file?))
     (build-system local-zig-build-system)
@@ -128,25 +128,25 @@
               (mkdir-p "/tmp/sqlite-src")
               (invoke "tar" "xf" #$(package-source sqlite-next) "-C" "/tmp/sqlite-src"
                       "--strip-components=1")))
-          ;; zig-build-system points Zig at glibc; fbb links Zig's own musl.
+          ;; zig-build-system points Zig at glibc; snabb links Zig's own musl.
           (add-after 'configure 'use-zig-musl
             (lambda _ (unsetenv "ZIG_LIBC")))
           ;; The core image is appended to the binary, and strip would cut it
           ;; off; -Dstrip=true strips before the image goes on.
           (delete 'strip)
-          ;; build.zig installs fbb at the prefix's top, as build/fbb.
+          ;; build.zig installs snabb at the prefix's top, as build/snabb.
           (add-after 'install 'move-to-bin
             (lambda _
               (mkdir-p (string-append #$output "/bin"))
-              (rename-file (string-append #$output "/fbb")
-                           (string-append #$output "/bin/fbb")))))))
+              (rename-file (string-append #$output "/snabb")
+                           (string-append #$output "/bin/snabb")))))))
     (supported-systems '("aarch64-linux"))
-    (home-page "https://github.com/doueng/fastbb")
+    (home-page "https://github.com/doueng/snabb")
     (synopsis "Babashka-compatible Clojure scripting runtime that starts in a millisecond")
     (description
-     "fastbb runs Babashka scripts on a Zig interpreter with a mapped core
+     "snabb runs Babashka scripts on a Zig interpreter with a mapped core
 image: bb's built-ins, babashka.fs, babashka.process, cheshire and
 babashka.http-client, held to bb's behaviour by a differential corpus.")
     (license license:expat)))
 
-fastbb
+snabb

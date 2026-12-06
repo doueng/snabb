@@ -2,12 +2,12 @@
 ;; byte[] (heap and "direct" alike), its typed views (IntBuffer,
 ;; FloatBuffer...), ByteOrder, RandomAccessFile and FileChannel.map, whose
 ;; mapped buffer is the file's bytes, written back on force.
-(ns fastbb.nio
-  (:require [fastbb.host :refer [defhost new*]]))
+(ns snabb.nio
+  (:require [snabb.host :refer [defhost new*]]))
 
-(def Buffer (fastbb.host/interface* "java.nio.Buffer"))
-(def ByteBuffer (fastbb.host/interface* "java.nio.ByteBuffer"))
-(def MappedByteBuffer (fastbb.host/interface* "java.nio.MappedByteBuffer"))
+(def Buffer (snabb.host/interface* "java.nio.Buffer"))
+(def ByteBuffer (snabb.host/interface* "java.nio.ByteBuffer"))
+(def MappedByteBuffer (snabb.host/interface* "java.nio.MappedByteBuffer"))
 
 ;; ---------------------------------------------------------------- ByteOrder
 
@@ -18,7 +18,7 @@
 (def ^:private big-endian (new* ByteOrder "BIG_ENDIAN"))
 (def ^:private little-endian (new* ByteOrder "LITTLE_ENDIAN"))
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  ByteOrder
  {"BIG_ENDIAN" big-endian
   "LITTLE_ENDIAN" little-endian
@@ -160,8 +160,8 @@
                   (view-buffer ~kind ~'a (+ ~'off ~'pos) (quot (- ~'lim ~'pos) ~(first (kinds kind))) ~'order ~'ro))))
             [["Short" :short] ["Char" :char] ["Int" :int] ["Long" :long] ["Float" :float] ["Double" :double]])
      (~'slice [~'_] (let [{:keys [~'pos ~'lim]} @~'st] (byte-buffer ~'a (+ ~'off ~'pos) (- ~'lim ~'pos) ~'ro ~'direct)))
-     (~'duplicate [~'_] (let [b# (byte-buffer ~'a ~'off ~'cap ~'ro ~'direct)] (vreset! (fastbb.impl/field* b# 3) @~'st) b#))
-     (~'asReadOnlyBuffer [~'_] (let [b# (byte-buffer ~'a ~'off ~'cap true ~'direct)] (vreset! (fastbb.impl/field* b# 3) @~'st) b#))
+     (~'duplicate [~'_] (let [b# (byte-buffer ~'a ~'off ~'cap ~'ro ~'direct)] (vreset! (snabb.impl/field* b# 3) @~'st) b#))
+     (~'asReadOnlyBuffer [~'_] (let [b# (byte-buffer ~'a ~'off ~'cap true ~'direct)] (vreset! (snabb.impl/field* b# 3) @~'st) b#))
      (~'compact [~'this]
       (when ~'ro (read-only))
       (let [{:keys [~'pos ~'lim]} @~'st n# (- ~'lim ~'pos)]
@@ -183,11 +183,11 @@
   (force [this]
     (when (and file (not ro))
       (let [[path pos] file
-            whole (or (fastbb.impl/file-read-bytes* path) (byte-array 0))
+            whole (or (snabb.impl/file-read-bytes* path) (byte-array 0))
             out (byte-array (max (alength whole) (+ pos cap)))]
         (System/arraycopy whole 0 out 0 (alength whole))
         (System/arraycopy a off out pos cap)
-        (fastbb.impl/file-write-bytes* path out false)))
+        (snabb.impl/file-write-bytes* path out false)))
     this))
 
 (defn- new-state [cap] (volatile! {:pos 0 :lim cap :mark -1 :order big-endian}))
@@ -201,19 +201,19 @@
   (when (neg? n) (throw (IllegalArgumentException. (str "capacity < 0: (" n " < 0)"))))
   n)
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  ByteBuffer
  {"allocate" (fn [n] (byte-buffer (byte-array (check-capacity n)) 0 n false false))
   "allocateDirect" (fn [n] (byte-buffer (byte-array (check-capacity n)) 0 n false true))
   "wrap" (fn ([a] (byte-buffer a 0 (alength a) false false))
-             ([a o n] (let [b (byte-buffer a 0 (alength a) false false)] (vswap! (fastbb.impl/field* b 3) assoc :pos o :lim (+ o n)) b)))})
+             ([a o n] (let [b (byte-buffer a 0 (alength a) false false)] (vswap! (snabb.impl/field* b 3) assoc :pos o :lim (+ o n)) b)))})
 
 ;; ---------------------------------------------------------------- views
 
 (defmacro ^:private def-view [vname cname iface kind]
   (let [w (first (kinds kind))]
     `(do
-       (def ~iface (fastbb.host/interface* ~(str "java.nio." (name iface))))
+       (def ~iface (snabb.host/interface* ~(str "java.nio." (name iface))))
        (defhost ~vname ~cname [~'a ~'off ~'cap ~'st ~'ro ~'order]
          {:ifaces [~iface Buffer Comparable]}
          ~@buffer-methods
@@ -258,17 +258,17 @@
   {}
   (toString [_] nm))
 
-(fastbb.impl/host-statics!*
+(snabb.impl/host-statics!*
  MapMode
  {"READ_ONLY" (new* MapMode "READ_ONLY")
   "READ_WRITE" (new* MapMode "READ_WRITE")
   "PRIVATE" (new* MapMode "PRIVATE")})
 
-(defn- file-bytes [path] (or (fastbb.impl/file-read-bytes* path) (byte-array 0)))
+(defn- file-bytes [path] (or (snabb.impl/file-read-bytes* path) (byte-array 0)))
 
 ;; File locks are POSIX record locks on a descriptor the channel opens for
-;; its first lock (fastbb.impl/fd-lock*, fcntl as the JVM's), so they exclude
-;; bb's as well as other fastbb processes. As in one JVM, a second lock on a
+;; its first lock (snabb.impl/fd-lock*, fcntl as the JVM's), so they exclude
+;; bb's as well as other snabb processes. As in one JVM, a second lock on a
 ;; file this process has locked throws OverlappingFileLockException, and
 ;; closing the channel releases its lock.
 (defonce ^:private held-locks (atom #{}))
@@ -285,7 +285,7 @@
     (when @valid
       (vreset! valid false)
       (swap! held-locks disj path)
-      (when-let [fd (:fd @lk)] (fastbb.impl/fd-lock* fd 2 false)))
+      (when-let [fd (:fd @lk)] (snabb.impl/fd-lock* fd 2 false)))
     nil)
   (close [this] (.release this))
   (toString [_] (str "sun.nio.ch.FileLockImpl[0:" Long/MAX_VALUE " " (if shared "shared" "exclusive") " " (if @valid "valid" "invalid") "]")))
@@ -294,8 +294,8 @@
   (when (and (not shared) (not writable)) (throw (java.nio.channels.NonWritableChannelException.)))
   (when (@held-locks path) (throw (java.nio.channels.OverlappingFileLockException.)))
   (let [fd (or (:fd @lk)
-               (:fd (vreset! lk {:fd (fastbb.impl/fd-open* path (if shared 0 2))})))]
-    (when (fastbb.impl/fd-lock* fd (if shared 0 1) wait)
+               (:fd (vreset! lk {:fd (snabb.impl/fd-open* path (if shared 0 2))})))]
+    (when (snabb.impl/fd-lock* fd (if shared 0 1) wait)
       (swap! held-locks conj path)
       (let [valid (volatile! true)]
         (vswap! lk assoc :valid valid)
@@ -316,7 +316,7 @@
       (when (and valid @valid)
         (vreset! valid false)
         (swap! held-locks disj path))
-      (when fd (fastbb.impl/fd-close* fd))
+      (when fd (snabb.impl/fd-close* fd))
       (vreset! lk {:closed true})
       nil))
   (map [_ mode p n]
@@ -326,7 +326,7 @@
       (when (and rw (not writable)) (throw (java.nio.channels.NonWritableChannelException.)))
       (System/arraycopy whole (min p (alength whole)) a 0 (max 0 (min n (- (alength whole) p))))
       (when (and rw (> (+ p n) (alength whole)))
-        (let [out (byte-array (+ p n))] (System/arraycopy whole 0 out 0 (alength whole)) (fastbb.impl/file-write-bytes* path out false)))
+        (let [out (byte-array (+ p n))] (System/arraycopy whole 0 out 0 (alength whole)) (snabb.impl/file-write-bytes* path out false)))
       (new* MappedBuffer a 0 n (new-state n) (not rw) true (when rw [path p])))))
 
 (defhost RandomAccessFile "java.io.RandomAccessFile" [path writable pos]
@@ -336,22 +336,22 @@
                 writable (clojure.string/includes? (str mode) "w")]
             (when-not (#{"r" "rw" "rws" "rwd"} (str mode))
               (throw (IllegalArgumentException. (str "Illegal mode \"" mode "\" must be one of \"r\", \"rw\", \"rws\", or \"rwd\""))))
-            (if (fastbb.impl/file-read-bytes* path)
+            (if (snabb.impl/file-read-bytes* path)
               nil
               (if writable
-                (fastbb.impl/file-write-bytes* path (byte-array 0) false)
+                (snabb.impl/file-write-bytes* path (byte-array 0) false)
                 (throw (java.io.FileNotFoundException. (str path " (No such file or directory)")))))
             (new* RandomAccessFile path writable (volatile! 0))))}
   (getChannel [_] (new* FileChannelImpl path writable pos (volatile! nil)))
-  (length [_] (or (second (fastbb.impl/file-stat* path true)) 0))
+  (length [_] (or (second (snabb.impl/file-stat* path true)) 0))
   (getFilePointer [_] @pos)
   (seek [_ n] (vreset! pos n) nil)
   (read [_]
     (let [a (file-bytes path) p @pos]
       (if (< p (alength a)) (do (vswap! pos inc) (bit-and (aget a p) 0xff)) -1)))
   (read [this dst] (.read this dst 0 (alength dst)))
-  (readFully [this dst] (fastbb.jdk/read-fully this dst))
-  (readFully [this dst o n] (fastbb.jdk/read-fully this dst o n))
+  (readFully [this dst] (snabb.jdk/read-fully this dst))
+  (readFully [this dst o n] (snabb.jdk/read-fully this dst o n))
   (read [_ dst o n]
     (let [a (file-bytes path) p @pos k (max 0 (min n (- (alength a) p)))]
       (if (and (zero? k) (pos? n))
@@ -366,13 +366,13 @@
     (let [a (file-bytes path) p @pos out (byte-array (max (alength a) (+ p n)))]
       (System/arraycopy a 0 out 0 (alength a))
       (System/arraycopy src o out p n)
-      (fastbb.impl/file-write-bytes* path out false)
+      (snabb.impl/file-write-bytes* path out false)
       (vswap! pos + n)
       nil))
   (setLength [_ n]
     (when-not writable (throw (java.io.IOException. "Bad file descriptor")))
     ;; In place, as Java's: no array of the file's new length.
-    (fastbb.impl/file-truncate* path n)
+    (snabb.impl/file-truncate* path n)
     (when (> @pos n) (vreset! pos n))
     nil)
   (close [_] nil))

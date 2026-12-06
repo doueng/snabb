@@ -1,7 +1,7 @@
 ;; Vendored from borkdude/edamame 1.6.44 (edamame/impl/ns_parser.cljc), the version bb bundles,
 ;; under the Eclipse Public License 1.0, as its project.clj declares.
-;; Changes: it reads through fastbb's private tools.reader copy
-;; (clojure.tools.reader.* renamed to fastbb.tools-reader.*).
+;; Changes: it reads through snabb's private tools.reader copy
+;; (clojure.tools.reader.* renamed to snabb.tools-reader.*).
 
 (ns edamame.impl.ns-parser
   (:require [clojure.string :as str]))

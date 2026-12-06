@@ -2,13 +2,13 @@
 ;; Times are median ms and scale with the machine's load (hello on bb now
 ;; over its baseline, never below 1); memory is peak RSS in MB, and :idle is
 ;; the private memory of an idle process, started with its binary out of the
-;; page cache (fastbb.bench/drop-cached!): warm, it read 4.0 MB for what reads
+;; page cache (snabb.bench/drop-cached!): warm, it read 4.0 MB for what reads
 ;; 3.3 MB cold, and moved by 0.3 MB with the binary's layout alone. A runtime
 ;; that is not built is skipped. Budgets for local workloads go in
-;; ~/.config/fastbb/bench/budgets.edn (fastbb.local).
+;; ~/.config/snabb/bench/budgets.edn (snabb.local).
 ;;
 ;; :bb is a guard on the harness and the machine: bb within 1.5x of its own
-;; baseline (bench/baseline-bb.edn, 2026-11-27). :fastbb holds the targets of
+;; baseline (bench/baseline-bb.edn, 2026-11-27). :snabb holds the targets of
 ;; the current stage of the roadmap; stage 1 had no runtime, so they began
 ;; as the stage 2 gate, written down so they could not drift.
 {:runtimes
@@ -18,7 +18,7 @@
        :lazy {:max-ms 236}
        :maps {:max-ms 172}
        :idle {:max-private-mb 25}}
-  :fastbb {:hello {:max-ms 5.0 :max-rss-mb 10}
+  :snabb {:hello {:max-ms 5.0 :max-rss-mb 10}
            :fib {:max-ms 15.8}
            :loop-sum {:max-ms 70}
            :lazy {:max-ms 79}

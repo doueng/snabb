@@ -43,7 +43,7 @@ pub const flag = struct {
 /// Patterns compiled to C memory; the core image needs none at save.
 pub var compiled_count: u32 = 0;
 
-/// fbb has no finalizers, so a compiled pattern's C memory is never given
+/// snabb has no finalizers, so a compiled pattern's C memory is never given
 /// back: freeing those the collector found unmarked crashed a long test suite
 /// about one run in two (a pattern still in use, freed). What a
 /// long-running process compiles is kept small instead:

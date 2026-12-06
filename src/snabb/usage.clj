@@ -1,7 +1,7 @@
-(ns fastbb.usage
+(ns snabb.usage
   "Which built-ins real Clojure code uses. Reads every .clj, .bb and
   .cljc file and every bb shebang script under the roots (bb usage DIR...,
-  else config.edn's :usage-roots in fastbb.local, else .) with edamame, resolves
+  else config.edn's :usage-roots in snabb.local, else .) with edamame, resolves
   aliases and refers from ns and require forms, and counts each var by
   occurrences and by files. Writes usage/usage.edn, the list that scopes layer
   (b) of the model and stage 3 of the roadmap."
@@ -11,7 +11,7 @@
             [clojure.string :as str]
             [babashka.process]
             [edamame.core :as e]
-            [fastbb.local :as local]))
+            [snabb.local :as local]))
 
 (defn roots
   "The directories to scan: ARGS, else the local :usage-roots, else the
@@ -20,7 +20,7 @@
   (vec (or (seq args) (local/config :usage-roots nil) ["."])))
 
 (def skip-dirs #{".git" ".jj" "node_modules" "target" ".cpcache" ".clj-kondo" ".lsp"
-                 "fastbb" ".shadow-cljs" "out"})
+                 "snabb" ".shadow-cljs" "out"})
 
 (def files-max 20000)
 
@@ -142,7 +142,7 @@
   "Which of NSS a bare bb, run from an empty folder with no classpath, can
   require: the namespaces bb itself provides."
   [nss]
-  (let [dir (str (fs/create-temp-dir {:prefix "fastbb-usage"}))
+  (let [dir (str (fs/create-temp-dir {:prefix "snabb-usage"}))
         code (str "(prn (vec (filter #(try (require (symbol %)) true (catch Throwable _ false)) " (pr-str (vec nss)) ")))")
         r (babashka.process/shell {:dir dir :out :string :err :string :extra-env {"BABASHKA_CLASSPATH" ""}} "bb" "-e" code)]
     (fs/delete-tree dir)

@@ -1,4 +1,4 @@
-(ns fastbb.bench
+(ns snabb.bench
   "Benchmarks: wall time with hyperfine, peak RSS with bench/bin/peakrss, and
   private memory of an idle process from /proc. Results are EDN maps keyed by
   workload id. Budgets (bench/budgets.edn) are checked against them."
@@ -8,7 +8,7 @@
             [clojure.edn :as edn]
             [clojure.pprint]
             [clojure.string :as str]
-            [fastbb.local :as local]))
+            [snabb.local :as local]))
 
 (def runs-max 50)
 
@@ -16,10 +16,10 @@
 
 (defn runtimes
   "bench/runtimes.edn, with the oracle's bb, there and in :mutant, replaced
-  by FASTBB_ORACLE when it is set: where bb is fastbb, it names Babashka."
+  by SNABB_ORACLE when it is set: where bb is snabb, it names Babashka."
   []
   (let [rs (read-edn "bench/runtimes.edn")
-        oracle (System/getenv "FASTBB_ORACLE")]
+        oracle (System/getenv "SNABB_ORACLE")]
     (if (str/blank? oracle)
       rs
       (reduce (fn [rs id] (-> rs (assoc-in [id :cmd 0] oracle) (assoc-in [id :bin] oracle)))
@@ -49,7 +49,7 @@
   "Median wall time of ARGV over RUNS runs after one warmup, in ms."
   [argv dir runs]
   (assert (<= 1 runs runs-max))
-  (let [out (str (fs/create-temp-file {:prefix "fastbb-hf" :suffix ".json"}))
+  (let [out (str (fs/create-temp-file {:prefix "snabb-hf" :suffix ".json"}))
         cmd (str/join " " (map quote-arg argv))
         r (p/shell {:dir dir :out :string :err :string :continue true}
                    "hyperfine" "-N" "--warmup" "1" "--runs" (str runs)
@@ -93,10 +93,10 @@
   "RSS and private memory of RUNTIME idling in bench/programs/idle.clj, or
   PROGRAM after ARGS, read after MS (600) ms, in MB, started cold
   (drop-cached!). It runs in an empty directory: a bb.edn in the working
-  directory, as this repo has, is read at start by bb and fastbb alike, which
+  directory, as this repo has, is read at start by bb and snabb alike, which
   is a script's work, not an idle process's."
   [runtime & [{:keys [program args ms] :or {program "bench/programs/idle.clj" ms 600}}]]
-  (let [dir (str (fs/create-temp-dir {:prefix "fastbb-idle"}))
+  (let [dir (str (fs/create-temp-dir {:prefix "snabb-idle"}))
         exe (fn [c] (if (fs/exists? c) (str (fs/absolutize c)) c))
         _ (some-> (first (:cmd runtime)) exe fs/which str drop-cached!)
         proc (apply p/process {:out :discard :err :discard :dir dir}
@@ -111,7 +111,7 @@
   "Private memory of a process idling with a program's namespaces loaded: a
   workload {:idle {:args ARGS :require FORM :program FILE}}, where ARGS is
   bb's command line before the program, such as --config, and FORM the
-  require the program also does. fastbb's comes from its namespace image, so
+  require the program also does. snabb's comes from its namespace image, so
   a first run with FORM builds that (FBB_NS_IMAGE_SYNC) before the one
   measured."
   [runtime {:keys [args program] req :require}]
@@ -121,7 +121,7 @@
     (idle-memory runtime {:program program :args args :ms 1500})))
 
 (defn workloads
-  "bench/workloads.edn and the local ones (fastbb.local)."
+  "bench/workloads.edn and the local ones (snabb.local)."
   []
   (vec (concat (read-edn "bench/workloads.edn") (local/read-edn "bench/workloads.edn" []))))
 

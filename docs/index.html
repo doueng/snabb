@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>
-<meta name="description" content="fastbb, a Babashka replacement that starts in under a millisecond: what it is, how to install and use it, what does not work yet, and how it works.">
-<title>fastbb, from the ground up</title>
+<meta name="description" content="snabb, a Babashka replacement that starts in under a millisecond: what it is, how to install and use it, what does not work yet, and how it works.">
+<title>snabb, from the ground up</title>
 <style>
 /* Fonts, all SIL OFL 1.1, as WOFF2 Latin subsets: Source Serif 4 (Adobe, https://github.com/adobe-fonts/source-serif) at opsz 20
    for text, standing in for the FT's Metric; Newsreader (Production Type, https://github.com/productiontype/Newsreader)
@@ -75,13 +75,13 @@ td.r,th.r{text-align:right;font-variant-numeric:lining-nums tabular-nums}
 }
 </style></head>
 <body><article>
-<h1>fastbb, from the ground up</h1>
+<h1>snabb, from the ground up</h1>
 <p class=subtitle>A Babashka that starts in under a millisecond. What it is, how to install and use it, where it still falls short, and how it works, in fourteen short steps.</p>
 
 <nav class=contents><ol>
 <li><a href='#s1'>A script needs a program to run it</a></li>
 <li><a href='#s2'>Where bb spends its time</a></li>
-<li><a href='#s3'>What fastbb is</a></li>
+<li><a href='#s3'>What snabb is</a></li>
 <li><a href='#install'>Installing it</a></li>
 <li><a href='#use'>Using it</a></li>
 <li><a href='#numbers'>How much faster, measured</a></li>
@@ -100,14 +100,14 @@ td.r,th.r{text-align:right;font-variant-numeric:lining-nums tabular-nums}
 <p><span class=newthought>A script is a text file.</span> Something has to read it and make the machine do what it says. For Clojure scripts that program is usually <b>Babashka</b>, or <code>bb</code>: one file you download, with Clojure and many libraries inside. You write <code>bb script.clj</code> and it runs.</p>
 <p>Every run starts that program from scratch. Before your first line runs, bb loads itself into memory and sets itself up. For a script that prints hello, that setup is nearly all the work.</p>
 <figure>
-<figcaption>Running a script that prints hello, 30 runs each with hyperfine on an Apple M1 under Asahi Linux. Mean wall time and peak memory. Babashka 1.13.229 against fbb.</figcaption>
-<svg viewBox='0 0 360 150' role=img aria-label='bb takes 10.1 ms and 59.5 MiB; fbb takes 0.6 ms and 3.0 MiB'>
+<figcaption>Running a script that prints hello, 30 runs each with hyperfine on an Apple M1 under Asahi Linux. Mean wall time and peak memory. Babashka 1.13.229 against snabb.</figcaption>
+<svg viewBox='0 0 360 150' role=img aria-label='bb takes 10.1 ms and 59.5 MiB; snabb takes 0.6 ms and 3.0 MiB'>
 <text x=0 y=16 font-size=13 fill='#66605c'>time to run hello</text>
 <text x=0 y=38 font-size=13 fill='#33302e'>bb</text><rect x=34 y=27 width=250 height=14 fill='#ccc1b7'/><text x=290 y=38 font-size=13 fill='#33302e'>10.1 ms</text>
-<text x=0 y=60 font-size=13 fill='#33302e'>fbb</text><rect x=34 y=49 width=15 height=14 fill='#990f3d'/><text x=55 y=60 font-size=13 fill='#990f3d'>0.6 ms</text>
+<text x=0 y=60 font-size=13 fill='#33302e'>snabb</text><rect x=34 y=49 width=15 height=14 fill='#990f3d'/><text x=55 y=60 font-size=13 fill='#990f3d'>0.6 ms</text>
 <text x=0 y=94 font-size=13 fill='#66605c'>memory it touched</text>
 <text x=0 y=116 font-size=13 fill='#33302e'>bb</text><rect x=34 y=105 width=250 height=14 fill='#ccc1b7'/><text x=290 y=116 font-size=13 fill='#33302e'>59.5 MiB</text>
-<text x=0 y=138 font-size=13 fill='#33302e'>fbb</text><rect x=34 y=127 width=13 height=14 fill='#990f3d'/><text x=53 y=138 font-size=13 fill='#990f3d'>3.0 MiB</text>
+<text x=0 y=138 font-size=13 fill='#33302e'>snabb</text><rect x=34 y=127 width=13 height=14 fill='#990f3d'/><text x=53 y=138 font-size=13 fill='#990f3d'>3.0 MiB</text>
 </svg>
 </figure>
 <p class=so><b>So:</b> a short script mostly pays for starting the program that runs it.</p>
@@ -121,36 +121,36 @@ td.r,th.r{text-align:right;font-variant-numeric:lining-nums tabular-nums}
 </section>
 
 <section id=s3>
-<h2>3. What fastbb is</h2>
-<p><span class=newthought>fastbb is a second program</span> that runs the same scripts. It is written from scratch in Zig and ships as one static file, <b>fbb</b>. It does not contain bb or a Java VM. It reimplements the parts scripts use: clojure.core, babashka.fs, babashka.process, cheshire, babashka.http-client, clojure.test, test.check and more, each held to bb's own behaviour.</p>
-<p>Because it is a new program, the goal is narrow and testable: for any script it supports, <code>fbb script.clj</code> prints exactly what <code>bb script.clj</code> prints, only sooner and with less memory. Where it does not support something, it should fail with an error, not a different answer.</p>
-<p class=so><b>So:</b> fbb is a from-scratch runtime that aims to give bb's answers at a fraction of bb's start cost.</p>
+<h2>3. What snabb is</h2>
+<p><span class=newthought>snabb is a second program</span> that runs the same scripts. It is written from scratch in Zig and ships as one static file, <b>snabb</b>. It does not contain bb or a Java VM. It reimplements the parts scripts use: clojure.core, babashka.fs, babashka.process, cheshire, babashka.http-client, clojure.test, test.check and more, each held to bb's own behaviour.</p>
+<p>Because it is a new program, the goal is narrow and testable: for any script it supports, <code>snabb script.clj</code> prints exactly what <code>bb script.clj</code> prints, only sooner and with less memory. Where it does not support something, it should fail with an error, not a different answer.</p>
+<p class=so><b>So:</b> snabb is a from-scratch runtime that aims to give bb's answers at a fraction of bb's start cost.</p>
 </section>
 
 <section id=install>
 <h2>4. Installing it</h2>
-<p><span class=newthought>fbb builds from source today.</span> It runs on <b>Linux on 64-bit ARM (aarch64)</b> only, for example Asahi Linux on an Apple Silicon Mac, a Raspberry Pi 4 or 5, or an ARM cloud server. The part that switches between threads is written for that CPU; x86-64 and macOS are not supported yet.</p>
+<p><span class=newthought>snabb builds from source today.</span> It runs on <b>Linux on 64-bit ARM (aarch64)</b> only, for example Asahi Linux on an Apple Silicon Mac, a Raspberry Pi 4 or 5, or an ARM cloud server. The part that switches between threads is written for that CPU; x86-64 and macOS are not supported yet.</p>
 <p>You need Zig 0.15, which also compiles the C parts, plus tar and curl or wget:</p>
-<pre><code>git clone https://github.com/doueng/fastbb
-cd fastbb
+<pre><code>git clone https://github.com/doueng/snabb
+cd snabb
 ./deps.sh
 zig build -p build --release
-cp build/fbb ~/.local/bin/</code></pre>
-<p><code>deps.sh</code> downloads the three C libraries fbb compiles in (PCRE2 for regexes, SQLite, and zlib), checks each file's SHA-256, and unpacks them under <code>~/.cache/fastbb/src</code>, where the build looks.<span class=sn></span><span class=sidenote>On Guix, <code>guix build -f guix.scm</code> builds the same binary as a package.</span></p>
+cp build/snabb ~/.local/bin/</code></pre>
+<p><code>deps.sh</code> downloads the three C libraries snabb compiles in (PCRE2 for regexes, SQLite, and zlib), checks each file's SHA-256, and unpacks them under <code>~/.cache/snabb/src</code>, where the build looks.<span class=sn></span><span class=sidenote>On Guix, <code>guix build -f guix.scm</code> builds the same binary as a package.</span></p>
 <pre class=out><code>pcre2-10.47.tar.bz2: OK
 sqlite-autoconf-3530400.tar.gz: OK
 zlib-1.3.1.tar.gz: OK</code></pre>
-<p class=so><b>So:</b> clone, run deps.sh, run zig build, and you have one file, build/fbb.</p>
+<p class=so><b>So:</b> clone, run deps.sh, run zig build, and you have one file, build/snabb.</p>
 </section>
 
 <section id=use>
 <h2>5. Using it</h2>
-<p><span class=newthought>fbb takes bb's command line.</span> An expression, a file, a classpath, a main namespace, a bb.edn and its tasks:</p>
-<pre><code>fbb -e '(+ 1 2)'
-fbb script.clj arg1 arg2
-fbb -cp src -m my.app
-fbb tasks
-fbb run test</code></pre>
+<p><span class=newthought>snabb takes bb's command line.</span> An expression, a file, a classpath, a main namespace, a bb.edn and its tasks:</p>
+<pre><code>snabb -e '(+ 1 2)'
+snabb script.clj arg1 arg2
+snabb -cp src -m my.app
+snabb tasks
+snabb run test</code></pre>
 <p>A script that lists the three longest Zig files in this repository, as JSON:</p>
 <pre><code>(require '[babashka.fs :as fs] '[cheshire.core :as json])
 
@@ -171,15 +171,15 @@ fbb run test</code></pre>
 (let [a (later "one") b (later "two")]
   (println @a @b))</code></pre>
 <pre class=out><code>one two</code></pre>
-<p>To try fbb on scripts you already have, run them with <code>fbb</code> in place of <code>bb</code>. A shebang line <code>#!/usr/bin/env fbb</code> makes a script use it by default.</p>
-<p class=so><b>So:</b> anywhere you would type bb, type fbb.</p>
+<p>To try snabb on scripts you already have, run them with <code>snabb</code> in place of <code>bb</code>. A shebang line <code>#!/usr/bin/env snabb</code> makes a script use it by default.</p>
+<p class=so><b>So:</b> anywhere you would type bb, type snabb.</p>
 </section>
 
 <section id=numbers>
 <h2>6. How much faster, measured</h2>
-<p><span class=newthought>Each program ran 15 times</span> on bb 1.13.229 and on fbb with hyperfine, on an Apple M1 under Asahi Linux, on 2 December 2026. Mean wall time in ms and peak memory in MiB. fib is function calls, loop-sum a loop/recur, lazy a chain of lazy seqs:<span class=sn></span><span class=sidenote>The programs are in bench/programs in the repository. hello ran in an empty folder; the others in the repo, whose bb.edn both runtimes read at start.</span></p>
+<p><span class=newthought>Each program ran 15 times</span> on bb 1.13.229 and on snabb with hyperfine, on an Apple M1 under Asahi Linux, on 2 December 2026. Mean wall time in ms and peak memory in MiB. fib is function calls, loop-sum a loop/recur, lazy a chain of lazy seqs:<span class=sn></span><span class=sidenote>The programs are in bench/programs in the repository. hello ran in an empty folder; the others in the repo, whose bb.edn both runtimes read at start.</span></p>
 <table>
-<tr><th>program</th><th class=r>bb ms</th><th class=r>fbb ms</th><th class=r>bb MiB</th><th class=r>fbb MiB</th></tr>
+<tr><th>program</th><th class=r>bb ms</th><th class=r>snabb ms</th><th class=r>bb MiB</th><th class=r>snabb MiB</th></tr>
 <tr><td>hello</td><td class=r>10.1</td><td class=r>0.6</td><td class=r>59.5</td><td class=r>3.0</td></tr>
 <tr><td>fib</td><td class=r>33.7</td><td class=r>14.6</td><td class=r>65.6</td><td class=r>6.0</td></tr>
 <tr><td>loop-sum</td><td class=r>209</td><td class=r>52</td><td class=r>109</td><td class=r>6.0</td></tr>
@@ -187,20 +187,20 @@ fbb run test</code></pre>
 <tr><td>lazy</td><td class=r>161</td><td class=r>95</td><td class=r>143</td><td class=r>124</td></tr>
 <tr><td>maps</td><td class=r>115</td><td class=r>113</td><td class=r>121</td><td class=r>169</td></tr>
 </table>
-<p>The win is largest where bb's start dominates, and in loops of your own code. It is smallest where bb runs its own compiled built-ins: building big maps is as fast on both, and fbb then holds more memory, since it collects garbage only when its heap fills (step 12).</p>
+<p>The win is largest where bb's start dominates, and in loops of your own code. It is smallest where bb runs its own compiled built-ins: building big maps is as fast on both, and snabb then holds more memory, since it collects garbage only when its heap fills (step 12).</p>
 <p class=so><b>So:</b> short scripts start over ten times sooner in a twentieth of the memory; long, map-heavy work is about even.</p>
 </section>
 
 <section id=compat>
 <h2>7. How compatible, measured</h2>
-<p><span class=newthought>A replacement is only useful if your scripts cannot tell.</span> So compatibility is a number, from a comparison. The same program runs in its own process on bb and on fbb. Each run gives an <b>outcome</b>: the printed value of the last form, or the class and message of the exception, and everything written to stdout.</p>
+<p><span class=newthought>A replacement is only useful if your scripts cannot tell.</span> So compatibility is a number, from a comparison. The same program runs in its own process on bb and on snabb. Each run gives an <b>outcome</b>: the printed value of the last form, or the class and message of the exception, and everything written to stdout.</p>
 <figure>
-<figcaption>The differential harness. Each program runs once on Babashka, and its answer is saved. fbb must give the same answer. Nothing inside either program is trusted: only what comes out.</figcaption>
-<svg viewBox='0 0 360 120' role=img aria-label='A program runs on bb and on fbb; the answers are compared'>
+<figcaption>The differential harness. Each program runs once on Babashka, and its answer is saved. snabb must give the same answer. Nothing inside either program is trusted: only what comes out.</figcaption>
+<svg viewBox='0 0 360 120' role=img aria-label='A program runs on bb and on snabb; the answers are compared'>
 <defs><marker id=ah viewBox='0 0 8 8' refX=7 refY=4 markerWidth=7 markerHeight=7 orient=auto><path d='M0,1 L7,4 L0,7' fill=none stroke='#33302e'/></marker></defs>
 <text x=0 y=64 font-size=13 fill='#33302e'>program</text>
 <line x1=58 y1=56 x2=104 y2=26 stroke='#33302e' marker-end='url(#ah)'/><line x1=58 y1=64 x2=104 y2=94 stroke='#33302e' marker-end='url(#ah)'/>
-<text x=110 y=30 font-size=13 fill='#33302e'>bb</text><text x=110 y=98 font-size=13 fill='#990f3d'>fbb</text>
+<text x=110 y=30 font-size=13 fill='#33302e'>bb</text><text x=110 y=98 font-size=13 fill='#990f3d'>snabb</text>
 <line x1=134 y1=26 x2=176 y2=26 stroke='#33302e' marker-end='url(#ah)'/><line x1=140 y1=94 x2=176 y2=94 stroke='#33302e' marker-end='url(#ah)'/>
 <text x=182 y=30 font-size=13 fill='#33302e'>saved answer</text><text x=182 y=98 font-size=13 fill='#33302e'>new answer</text>
 <line x1=262 y1=34 x2=290 y2=54 stroke='#33302e'/><line x1=262 y1=88 x2=290 y2=68 stroke='#33302e'/>
@@ -216,8 +216,8 @@ fbb run test</code></pre>
 <tr><td>built-ins, from bb's tests</td><td class=r>626 / 658</td><td class=r>95.1%</td></tr>
 <tr><td>Java interop, from SCI's tests</td><td class=r>52 / 57</td><td class=r>91.2%</td></tr>
 </table>
-<p>bb against its own saved answers scores 100% on every layer, so a difference means fbb, not the harness. A deliberately broken runtime must fail the harness, and does.<span class=sn></span><span class=sidenote>Where bb itself differs from JVM Clojure (a lazy seq whose body throws, say), fbb copies bb, and each case is listed in corpus/divergences.edn.</span></p>
-<p class=so><b>So:</b> on about 1,800 programs fbb gives bb's answer on all core and effects cases and 95% of the library cases.</p>
+<p>bb against its own saved answers scores 100% on every layer, so a difference means snabb, not the harness. A deliberately broken runtime must fail the harness, and does.<span class=sn></span><span class=sidenote>Where bb itself differs from JVM Clojure (a lazy seq whose body throws, say), snabb copies bb, and each case is listed in corpus/divergences.edn.</span></p>
+<p class=so><b>So:</b> on about 1,800 programs snabb gives bb's answer on all core and effects cases and 95% of the library cases.</p>
 </section>
 
 <section id=gaps>
@@ -225,8 +225,8 @@ fbb run test</code></pre>
 <p><span class=newthought>Read this before you switch.</span> The missing 5% is not spread thinly; it is whole libraries and a few kinds of program:</p>
 <ul>
 <li><b>Only aarch64 Linux.</b> No x86-64, no macOS, no Windows.</li>
-<li><b>Libraries bb bundles that fbb lacks:</b> babashka.cli, babashka.deps (so no <code>:deps</code> in bb.edn and no <code>add-deps</code>), babashka.pods, clojure.core.async, clojure.tools.cli, clojure.data.xml, rewrite-clj, selmer, timbre, clj-yaml, jsoup, next.jdbc, flatland ordered maps. Requiring one fails with Could not locate.</li>
-<li><b>Java classes:</b> fbb has no Java VM. It reimplements about 215 classes scripts use (String, File, Files, Path, Thread, ExecutorService, MessageDigest, sockets, java.time and more). Anything else, such as java.security.KeyPairGenerator or java.lang.ref.Cleaner, is an Unable to resolve error.</li>
+<li><b>Libraries bb bundles that snabb lacks:</b> babashka.cli, babashka.deps (so no <code>:deps</code> in bb.edn and no <code>add-deps</code>), babashka.pods, clojure.core.async, clojure.tools.cli, clojure.data.xml, rewrite-clj, selmer, timbre, clj-yaml, jsoup, next.jdbc, flatland ordered maps. Requiring one fails with Could not locate.</li>
+<li><b>Java classes:</b> snabb has no Java VM. It reimplements about 215 classes scripts use (String, File, Files, Path, Thread, ExecutorService, MessageDigest, sockets, java.time and more). Anything else, such as java.security.KeyPairGenerator or java.lang.ref.Cleaner, is an Unable to resolve error.</li>
 <li><b>One core.</b> Futures, threads and pmap work, but take turns on one CPU core (step 13). CPU-heavy parallel work does not get faster.</li>
 <li><b>Memory in long loops over big lazy seqs</b> can be higher than bb's: the collector is conservative, so a stale pointer on the stack can keep a seq's head alive.</li>
 <li><b>sci.core is a sandbox shim:</b> it evaluates code against an allowlist and is stricter than real SCI (no interop, records or #= inside it).</li>
@@ -238,7 +238,7 @@ fbb run test</code></pre>
 <section id=values>
 <h2>9. Values that print like Clojure's</h2>
 <p><span class=newthought>Every value fits in one 64-bit word</span>, or points to memory that holds it. The low bits of the word say what kind of value it is, so small integers and characters need no memory at all.</p>
-<p>Maps are the hard part. A Clojure map with more than eight keys is a trie keyed by hash, and printing it walks the trie. So the order your output and your JSON come out in depends on the exact hash of every key. fbb hashes exactly as Clojure does and walks its tries in the same order, so <code>(zipmap (range 20) (range 20))</code> prints in the same jumbled order on both.<span class=sn></span><span class=sidenote>Strings are stored as UTF-8 but counted the way Java counts them, so <code>(count "😀")</code> is 2 on both.</span></p>
+<p>Maps are the hard part. A Clojure map with more than eight keys is a trie keyed by hash, and printing it walks the trie. So the order your output and your JSON come out in depends on the exact hash of every key. snabb hashes exactly as Clojure does and walks its tries in the same order, so <code>(zipmap (range 20) (range 20))</code> prints in the same jumbled order on both.<span class=sn></span><span class=sidenote>Strings are stored as UTF-8 but counted the way Java counts them, so <code>(count "😀")</code> is 2 on both.</span></p>
 <p class=so><b>So:</b> values are tagged words, and maps hash and iterate like Clojure's, because output depends on it.</p>
 </section>
 
@@ -246,33 +246,33 @@ fbb run test</code></pre>
 <h2>10. Reading and running your code</h2>
 <p><span class=newthought>Your script goes through three stages.</span> The <b>reader</b> turns text into data: lists, symbols, maps. The <b>analyser</b> looks at each form once, resolves every name to the local slot or var it means, expands macros, and builds a tree of nodes. The <b>evaluator</b> walks that tree.</p>
 <p>Doing the lookups once, in the analyser, is what makes loops fast: a loop that runs a million times resolves its names once, not a million times. Arithmetic on locals and constants gets a handler picked for its exact operand kinds at analysis time.</p>
-<p class=so><b>So:</b> fbb resolves names once, then runs a compact tree, which is why your own loops beat bb's.</p>
+<p class=so><b>So:</b> snabb resolves names once, then runs a compact tree, which is why your own loops beat bb's.</p>
 </section>
 
 <section id=image>
 <h2>11. Starting without loading</h2>
-<p><span class=newthought>Most of clojure.core is Clojure code.</span> Loading it at every start would cost milliseconds. Instead, the build runs fbb once, loads the core library and the bundled libraries, and saves the resulting memory as an <b>image</b> appended to the binary.</p>
-<p>At start, fbb maps that image into memory instead of rebuilding it. Mapping is nearly free: the operating system brings in only the pages a script touches, and shares them between every fbb running at once. That is how hello runs in well under a millisecond with fs, process and JSON already loaded.</p>
+<p><span class=newthought>Most of clojure.core is Clojure code.</span> Loading it at every start would cost milliseconds. Instead, the build runs snabb once, loads the core library and the bundled libraries, and saves the resulting memory as an <b>image</b> appended to the binary.</p>
+<p>At start, snabb maps that image into memory instead of rebuilding it. Mapping is nearly free: the operating system brings in only the pages a script touches, and shares them between every snabb running at once. That is how hello runs in well under a millisecond with fs, process and JSON already loaded.</p>
 <p class=so><b>So:</b> the libraries are prebuilt into the binary and mapped, not loaded.</p>
 </section>
 
 <section id=memory>
 <h2>12. Memory</h2>
-<p><span class=newthought>Clojure allocates on almost every expression</span>, and most of it dies at once. fbb puts all values in one heap, reserved at start, and allocates by bumping a pointer. A short script often ends before the heap fills, so it never collects garbage at all: exit frees everything.</p>
-<p>When the heap does fill, a mark-region collector (the Immix design) marks what is live and reuses the free space. It never moves objects. Everything the runtime owns itself (symbol tables, stacks, fibers) is sized once from one limits file, so running out of one is a Clojure error that names it, never a crash. Under a memory limit such as <code>ulimit -v</code>, fbb sizes its heap to fit.<span class=sn></span><span class=sidenote><code>FBB_STATS=1</code> prints the sizes chosen; <code>FBB_ARENA=1</code> turns collection off entirely for a run.</span></p>
+<p><span class=newthought>Clojure allocates on almost every expression</span>, and most of it dies at once. snabb puts all values in one heap, reserved at start, and allocates by bumping a pointer. A short script often ends before the heap fills, so it never collects garbage at all: exit frees everything.</p>
+<p>When the heap does fill, a mark-region collector (the Immix design) marks what is live and reuses the free space. It never moves objects. Everything the runtime owns itself (symbol tables, stacks, fibers) is sized once from one limits file, so running out of one is a Clojure error that names it, never a crash. Under a memory limit such as <code>ulimit -v</code>, snabb sizes its heap to fit.<span class=sn></span><span class=sidenote><code>FBB_STATS=1</code> prints the sizes chosen; <code>FBB_ARENA=1</code> turns collection off entirely for a run.</span></p>
 <p class=so><b>So:</b> values live in one bounded heap that short scripts never need to collect.</p>
 </section>
 
 <section id=threads>
 <h2>13. Threads on one core</h2>
-<p><span class=newthought>bb runs futures on real threads.</span> fbb runs them as <b>fibers</b>: each future or Thread gets its own stacks, and they take turns on one OS thread. A fiber runs until it would wait (a sleep, a child process, a socket, a promise), and then another runs. A busy fiber also yields every 10 ms, so one loop cannot starve the rest.</p>
+<p><span class=newthought>bb runs futures on real threads.</span> snabb runs them as <b>fibers</b>: each future or Thread gets its own stacks, and they take turns on one OS thread. A fiber runs until it would wait (a sleep, a child process, a socket, a promise), and then another runs. A busy fiber also yields every 10 ms, so one loop cannot starve the rest.</p>
 <p>That is why the two shell commands in step 5 overlap: each future waits on its child, and while it waits the other runs. It is also why CPU-bound work does not speed up with pmap. Child processes' pipes are pumped by the same loop, so a child that fills its stderr first never deadlocks the script.</p>
 <p class=so><b>So:</b> concurrency works as in bb, parallelism does not.</p>
 </section>
 
 <section id=nsimages>
 <h2>14. Your own namespaces, cached</h2>
-<p><span class=newthought>Step 11 covers the bundled libraries</span>, not your code. A program that requires many namespaces of its own still reads and analyses them at every start. So when a run loads namespaces from a classpath or bb.edn, fbb saves the result as a <b>namespace image</b> under <code>~/.cache/fastbb</code>, in the background after it is done.</p>
+<p><span class=newthought>Step 11 covers the bundled libraries</span>, not your code. A program that requires many namespaces of its own still reads and analyses them at every start. So when a run loads namespaces from a classpath or bb.edn, snabb saves the result as a <b>namespace image</b> under <code>~/.cache/snabb</code>, in the background after it is done.</p>
 <p>The next start checks every input that loading read (each source file, environment variables it looked at, the working directory) and maps the image if nothing changed. A 1,400-line program then loads in about a millisecond instead of 50. If anything changed, it loads from source and builds a new image.</p>
 <p class=so><b>So:</b> your own namespaces become as cheap to load as the built-ins, and stay correct when you edit them.</p>
 </section>
@@ -280,7 +280,7 @@ fbb run test</code></pre>
 <section id=whole>
 <h2>The whole picture</h2>
 <figure>
-<figcaption>The whole of fbb. A script flows left to right through three stages. Under them sit the parts every run shares.</figcaption>
+<figcaption>The whole of snabb. A script flows left to right through three stages. Under them sit the parts every run shares.</figcaption>
 <svg viewBox='0 0 360 300' role=img aria-label='script into reader, analyser, evaluator; below them the core image, the heap, the fibers and the namespace images'>
 <defs><marker id=ah2 viewBox='0 0 8 8' refX=7 refY=4 markerWidth=7 markerHeight=7 orient=auto><path d='M0,1 L7,4 L0,7' fill=none stroke='#33302e'/></marker></defs>
 <text x=0 y=20 font-size=13 fill='#33302e'>script</text>
@@ -296,7 +296,7 @@ fbb run test</code></pre>
 <text x=0 y=276 font-size=13 fill='#33302e'>namespace images</text><text x=0 y=294 font-size=12 fill='#66605c'>your own namespaces, cached for the next start</text>
 </svg>
 </figure>
-<p>A script is text that a program must run (1). bb pays 10 ms and 60 MB to start, and interprets your loops (2). fbb is a new runtime that aims to give bb's answers for less (3); you build it with deps.sh and zig build on aarch64 Linux (4) and use it like bb (5). It starts over ten times sooner in a twentieth of the memory (6), gives bb's answer on about 1,800 test programs at 95 to 100% per layer (7), and still lacks deps, pods, core.async and arbitrary Java classes (8). Inside, values hash like Clojure's (9), code is analysed once and then run (10), the libraries are a mapped image (11), values live in one bounded heap (12), threads are fibers on one core (13), and your own namespaces are cached as images (14).</p>
-<p>Source, issues and the test harness: https://github.com/doueng/fastbb . MIT licence.</p>
+<p>A script is text that a program must run (1). bb pays 10 ms and 60 MB to start, and interprets your loops (2). snabb is a new runtime that aims to give bb's answers for less (3); you build it with deps.sh and zig build on aarch64 Linux (4) and use it like bb (5). It starts over ten times sooner in a twentieth of the memory (6), gives bb's answer on about 1,800 test programs at 95 to 100% per layer (7), and still lacks deps, pods, core.async and arbitrary Java classes (8). Inside, values hash like Clojure's (9), code is analysed once and then run (10), the libraries are a mapped image (11), values live in one bounded heap (12), threads are fibers on one core (13), and your own namespaces are cached as images (14).</p>
+<p>Source, issues and the test harness: https://github.com/doueng/snabb . MIT licence.</p>
 </section>
 </article></body></html>

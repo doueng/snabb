@@ -1,30 +1,30 @@
 const std = @import("std");
 
-// fastbb's runtime: one executable, build/fbb (bench/runtimes.edn).
-// zig build -p build --release  installs it as build/fbb, in ReleaseSafe,
+// snabb's runtime: one executable, build/snabb (bench/runtimes.edn).
+// zig build -p build --release  installs it as build/snabb, in ReleaseSafe,
 // which keeps assertions on; without --release it is a Debug build, 7x slower.
 //
 // Regex is PCRE2 with its JIT (docs/index.html), compiled from source into
-// the binary so fbb stays one static file. So is SQLite, which babashka.ffi
-// finds in the binary (runtime/lib_ffi.zig), since a static fbb cannot
+// the binary so snabb stays one static file. So is SQLite, which babashka.ffi
+// finds in the binary (runtime/lib_ffi.zig), since a static snabb cannot
 // dlopen libsqlite3; -Dsqlite=DIR names the unpacked sqlite-autoconf
 // source (`guix build --source sqlite`), by default
-// ~/.cache/fastbb/src/sqlite-autoconf-3530400. -Dpcre2=DIR names the unpacked
+// ~/.cache/snabb/src/sqlite-autoconf-3530400. -Dpcre2=DIR names the unpacked
 // pcre2 source; the default is where `guix build --source pcre2` was
-// unpacked for development, ~/.cache/fastbb/src/pcre2-10.47. -Dzlib=DIR names
+// unpacked for development, ~/.cache/snabb/src/pcre2-10.47. -Dzlib=DIR names
 // the unpacked zlib source (`guix build --source zlib`), by default
-// ~/.cache/fastbb/src/zlib-1.3.1; fbb deflates and inflates with it (runtime/lib_zip.zig),
+// ~/.cache/snabb/src/zlib-1.3.1; snabb deflates and inflates with it (runtime/lib_zip.zig),
 // as Java's java.util.zip does.
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{ .default_target = .{ .abi = .musl, .cpu_model = .native } });
     const optimize = b.standardOptimizeOption(.{ .preferred_optimize_mode = .safe });
     const home = b.graph.environ_map.get("HOME") orelse "/";
     const pcre2_dir = b.option([]const u8, "pcre2", "unpacked pcre2 source directory") orelse
-        b.pathJoin(&.{ home, ".cache/fastbb/src/pcre2-10.47" });
+        b.pathJoin(&.{ home, ".cache/snabb/src/pcre2-10.47" });
     const sqlite_dir = b.option([]const u8, "sqlite", "unpacked sqlite-autoconf source directory") orelse
-        b.pathJoin(&.{ home, ".cache/fastbb/src/sqlite-autoconf-3530400" });
+        b.pathJoin(&.{ home, ".cache/snabb/src/sqlite-autoconf-3530400" });
     const zlib_dir = b.option([]const u8, "zlib", "unpacked zlib source directory") orelse
-        b.pathJoin(&.{ home, ".cache/fastbb/src/zlib-1.3.1" });
+        b.pathJoin(&.{ home, ".cache/snabb/src/zlib-1.3.1" });
 
     const mod = b.createModule(.{
         .root_source_file = b.path("runtime/main.zig"),
@@ -41,20 +41,20 @@ pub fn build(b: *std.Build) void {
     addPcre2(b, mod, pcre2_dir, null);
     addSqlite(b, mod, sqlite_dir);
     addZlib(b, mod, zlib_dir);
-    const exe = b.addExecutable(.{ .name = "fbb", .root_module = mod, .linkage = .static });
-    // build/fbb is the runtime with its core image appended (runtime/image.zig):
+    const exe = b.addExecutable(.{ .name = "snabb", .root_module = mod, .linkage = .static });
+    // build/snabb is the runtime with its core image appended (runtime/image.zig):
     // the raw binary boots from core.clj and saves the image, which then
     // goes on the end of a copy, padded so it starts on a 64K boundary.
     // -Dimage=false installs the raw binary.
     if (b.option(bool, "image", "append the core image (default true)") orelse true) {
         const dump = b.addRunArtifact(exe);
         dump.addArg("--dump-image");
-        const img = dump.addOutputFileArg("fbb.img");
+        const img = dump.addOutputFileArg("snabb.img");
         const join = b.addSystemCommand(&.{ "sh", "-c", "cp \"$1\" \"$3\" && chmod u+w \"$3\" && truncate -s %65536 \"$3\" && cat \"$2\" >> \"$3\"", "_" });
         join.addArtifactArg(exe);
         join.addFileArg(img);
-        const out = join.addOutputFileArg("fbb");
-        const install = b.addInstallFileWithDir(out, .prefix, "fbb");
+        const out = join.addOutputFileArg("snabb");
+        const install = b.addInstallFileWithDir(out, .prefix, "snabb");
         b.getInstallStep().dependOn(&install.step);
     } else {
         const install = b.addInstallArtifact(exe, .{ .dest_dir = .{ .override = .prefix } });
@@ -62,8 +62,8 @@ pub fn build(b: *std.Build) void {
     }
 
     // The runtime as a module, for a program that embeds it (runtime/main.zig,
-    // Embed): b.dependency("fastbb", .{ .target, .optimize }).module("fastbb").
-    const embed_mod = b.addModule("fastbb", .{
+    // Embed): b.dependency("snabb", .{ .target, .optimize }).module("snabb").
+    const embed_mod = b.addModule("snabb", .{
         .root_source_file = b.path("runtime/main.zig"),
         .target = target,
         .optimize = optimize,
@@ -114,7 +114,7 @@ fn addSqlite(b: *std.Build, mod: *std.Build.Module, dir: []const u8) void {
 /// zlib's compressor and decompressor (runtime/lib_zip.zig), as Java's.
 const zlib_sources = [_][]const u8{ "adler32.c", "crc32.c", "deflate.c", "trees.c", "zutil.c", "inflate.c", "inftrees.c", "inffast.c" };
 
-/// Zig 0.17 has no @cImport: the C headers fbb calls are translated by the
+/// Zig 0.17 has no @cImport: the C headers snabb calls are translated by the
 /// build (b.addTranslateC) and imported as modules, zlib_c and pcre2_c.
 fn translateC(b: *std.Build, mod: *std.Build.Module, header: std.Build.LazyPath, include: []const std.Build.LazyPath, macros: []const [2][]const u8) *std.Build.Step.TranslateC {
     const tc = b.addTranslateC(.{

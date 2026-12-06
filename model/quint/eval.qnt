@@ -3,7 +3,7 @@
 // SCI analyses into its core nodes (sci/impl/analyzer.cljc, evaluator.cljc):
 // constants, locals, if, do, let, fn, call, loop/recur, throw and try with
 // catch and finally, and primitive calls, with println as the one effect.
-// A program is a table of nodes; fastbb.model.export builds it from a Clojure
+// A program is a table of nodes; snabb.model.export builds it from a Clojure
 // form, and model/quint/generated.qnt checks that this machine computes bb's
 // answer for each generated program.
 module eval {

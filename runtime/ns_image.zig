@@ -1,5 +1,5 @@
 //! Namespace images (docs/index.html#nsimages): the heap and code once a
-//! classpath's namespaces have loaded, saved under ~/.cache/fastbb by a
+//! classpath's namespaces have loaded, saved under ~/.cache/snabb by a
 //! builder process, so a later start with the same binary, bb.edn and
 //! classpath maps them instead of reading and evaluating the source. The
 //! pages are clean and file backed, so every process that maps an image
@@ -22,7 +22,7 @@
 //!
 //! A run asks for an image when it loaded a namespace from source that the
 //! image lacks and does not exclude: at its first idle wait or its exit it
-//! starts a detached builder (`fbb --build-ns-image`) with the image's and
+//! starts a detached builder (`snabb --build-ns-image`) with the image's and
 //! its own namespaces, in the order they finished loading, so each one's
 //! dependencies come before it. The builder loads them with the collector
 //! off; when one is tainted it runs again without it (FBB_NS_EXCLUDE), and
@@ -78,7 +78,7 @@ var sync_build = false;
 var debugging = false;
 
 fn debug(comptime fmt: []const u8, a: anytype) linksection(".text.nsimage") void {
-    if (debugging) std.debug.print("fbb ns image: " ++ fmt ++ "\n", a);
+    if (debugging) std.debug.print("snabb ns image: " ++ fmt ++ "\n", a);
 }
 
 var key: u64 = 0;
@@ -437,9 +437,9 @@ pub fn init(argv: []const [:0]const u8) linksection(".text.nsimage") void {
     dir = if (std.c.getenv("FBB_NS_IMAGE_DIR")) |d|
         std.fmt.bufPrint(&dir_buf, "{s}", .{std.mem.span(d)}) catch return
     else if (std.c.getenv("XDG_CACHE_HOME")) |d|
-        std.fmt.bufPrint(&dir_buf, "{s}/fastbb", .{std.mem.span(d)}) catch return
+        std.fmt.bufPrint(&dir_buf, "{s}/snabb", .{std.mem.span(d)}) catch return
     else if (std.c.getenv("HOME")) |d|
-        std.fmt.bufPrint(&dir_buf, "{s}/.cache/fastbb", .{std.mem.span(d)}) catch return
+        std.fmt.bufPrint(&dir_buf, "{s}/.cache/snabb", .{std.mem.span(d)}) catch return
     else
         return;
     img_path = std.fmt.bufPrint(&path_buf, "{s}/ns-{x:0>16}.img", .{ dir, key }) catch return;
@@ -523,7 +523,7 @@ fn loadSlow() linksection(".text.nsimage") void {
     // From here the core image is overwritten: a failure cannot go back.
     for (runs[0..runs_n]) |r| {
         const p = posix.mmap(@ptrFromInt(r.addr), r.len, .{ .READ = true, .WRITE = true }, .{ .TYPE = .PRIVATE, .FIXED = true }, f.handle, r.off) catch {
-            std.debug.print("fastbb: cannot map the namespace image {s}; remove it or set FBB_NO_NS_IMAGE=1\n", .{img_path});
+            std.debug.print("snabb: cannot map the namespace image {s}; remove it or set FBB_NO_NS_IMAGE=1\n", .{img_path});
             sys.exit(70);
         };
         posix.madvise(p.ptr, r.len, posix.MADV.RANDOM) catch {};
@@ -680,7 +680,7 @@ pub fn build(require: *const fn ([]const u8) void) linksection(".text.nsimage") 
         debug("round {s}: excluding {s}", .{ std.mem.span(std.c.getenv("FBB_NS_ROUND") orelse "0"), tainted.slice() });
         return again(lock);
     }
-    save() catch |e| return std.debug.print("fastbb: namespace image not saved: {s}\n", .{@errorName(e)});
+    save() catch |e| return std.debug.print("snabb: namespace image not saved: {s}\n", .{@errorName(e)});
     debug("saved {s}: {s}; excluded: {s}", .{ img_path, loaded_names.slice(), excluded.slice() });
 }
 
@@ -721,7 +721,7 @@ fn requestSlow() linksection(".text.nsimage") void {
     all.addAll(loaded_names.slice());
     var argv_buf: [6][:0]const u8 = undefined;
     var n: usize = 0;
-    argv_buf[n] = "fbb";
+    argv_buf[n] = "snabb";
     n += 1;
     argv_buf[n] = "--build-ns-image";
     n += 1;

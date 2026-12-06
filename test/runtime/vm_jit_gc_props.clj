@@ -1,15 +1,15 @@
-;; Property-based tests for fastbb's VM, ARM64 JIT, generational GC write
-;; barriers, transient edit-token isolation, HostIC invalidation, fastbb.flat
-;; and fastbb.parallel.
+;; Property-based tests for snabb's VM, ARM64 JIT, generational GC write
+;; barriers, transient edit-token isolation, HostIC invalidation, snabb.flat
+;; and snabb.parallel.
 ;;
-;;   build/fbb test/runtime/vm_jit_gc_props.clj build/fbb
-;;   FBB_GC_BUDGET_KB=64 build/fbb test/runtime/vm_jit_gc_props.clj build/fbb
+;;   build/snabb test/runtime/vm_jit_gc_props.clj build/snabb
+;;   FBB_GC_BUDGET_KB=64 build/snabb test/runtime/vm_jit_gc_props.clj build/snabb
 (require '[babashka.fs :as fs]
          '[babashka.process :as p]
          '[cheshire.core :as json]
          '[clojure.string :as str])
 
-(def fbb-bin (or (first *command-line-args*) "build/fbb"))
+(def snabb-bin (or (first *command-line-args*) "build/snabb"))
 (def failures (atom []))
 (def checks (atom 0))
 
@@ -99,7 +99,7 @@
         jit-results (mapv eval progs)
         ;; Run under FBB_NO_JIT=1 as oracle
         script (str "(prn (mapv eval '" (pr-str progs) "))")
-        res (p/sh {:extra-env {"FBB_NO_JIT" "1"}} fbb-bin "-e" script)
+        res (p/sh {:extra-env {"FBB_NO_JIT" "1"}} snabb-bin "-e" script)
         no-jit-results (when (zero? (:exit res))
                          (read-string (:out res)))]
     (check! "jit-oracle-exit" (zero? (:exit res)) (:err res))
@@ -108,7 +108,7 @@
         (check! (str "jit-vs-interp-" i) (= jr nr) {:prog p :jit jr :interp nr})))
     ;; Verify VM bytecode comparison loops do not leak native stack frames (RSS stays bounded)
     (let [rss-res (p/sh {:extra-env {"FBB_NO_JIT" "1"}}
-                        fbb-bin "-e"
+                        snabb-bin "-e"
                         "(let [rss #(parse-long (second (clojure.string/split (clojure.string/trim (slurp \"/proc/self/statm\")) #\"\\s+\")))
                                f (fn [n] (loop [i 0 acc 0] (if (< i n) (recur (inc i) (if (<= i 5) (+ acc i) acc)) acc)))]
                            (f 1000)
@@ -345,8 +345,8 @@
               nv (inc (@versions ci))
               tag (nth ["A" "B" "C"] ci)]
           (swap! versions assoc ci nv)
-          (fastbb.impl/set-methods* (nth classes ci)
-                                    {:toString (fn [this] (str tag nv ":" (:x this)))}))
+          (snabb.impl/set-methods* (nth classes ci)
+                                   {:toString (fn [this] (str tag nv ":" (:x this)))}))
         (let [ci (rand-int-n r 3)
               x (rand-int-n r 1000)
               inst ((nth ctors ci) x)
@@ -354,7 +354,7 @@
               got (call-host-site inst)]
           (check! (str "host-ic-" step) (= want got) {:want want :got got}))))))
 
-;; ---------------------------------------------------------------- 4. fastbb.flat property
+;; ---------------------------------------------------------------- 4. snabb.flat property
 
 (defn gen-plain-val [^java.util.Random r depth]
   (if (<= depth 0)
@@ -377,59 +377,59 @@
 
 (defn run-flat-props! []
   (let [r (java.util.Random. 303)
-        tmp-dir (str (fs/create-temp-dir {:prefix "fbb-flat-prop"}))]
+        tmp-dir (str (fs/create-temp-dir {:prefix "snabb-flat-prop"}))]
     (try
       ;; 4a. Random values round-trip via write/read, memfd/read-fd, and framed file write-fd/read-fd
       (dotimes [i 40]
         (let [v (gen-plain-val r 3)
               p (str tmp-dir "/v-" i ".flat")
-              sz (fastbb.flat/write p v)
-              back-f (fastbb.flat/read p)
-              mfd (fastbb.flat/memfd v)
-              back-m (fastbb.flat/read-fd mfd)]
+              sz (snabb.flat/write p v)
+              back-f (snabb.flat/read p)
+              mfd (snabb.flat/memfd v)
+              back-m (snabb.flat/read-fd mfd)]
           (check! (str "flat-file-rt-" i) (= v back-f) [v back-f])
           (check! (str "flat-memfd-rt-" i) (= v back-m) [v back-m])
           (when (and (map? v) (< (count (pr-str v)) 128))
             (check! (str "flat-small-size-" i) (< sz 4096) sz))
-          (fastbb.flat/unmap! back-f)
-          (fastbb.flat/unmap! back-m)
-          (fastbb.impl/fd-close* mfd)
+          (snabb.flat/unmap! back-f)
+          (snabb.flat/unmap! back-m)
+          (snabb.impl/fd-close* mfd)
           ;; Framed write-fd -> read-fd on a regular file!
           (let [fp (str tmp-dir "/framed-" i ".flat")
-                wfd (fastbb.impl/fd-open* fp 1)]
-            (fastbb.flat/write-fd wfd v)
-            (fastbb.impl/fd-close* wfd)
-            (let [rfd (fastbb.impl/fd-open* fp 0)
-                  back-fr (fastbb.flat/read-fd rfd)]
+                wfd (snabb.impl/fd-open* fp 1)]
+            (snabb.flat/write-fd wfd v)
+            (snabb.impl/fd-close* wfd)
+            (let [rfd (snabb.impl/fd-open* fp 0)
+                  back-fr (snabb.flat/read-fd rfd)]
               (check! (str "flat-framed-file-rt-" i) (= v back-fr) [v back-fr])
-              (fastbb.flat/unmap! back-fr)
-              (fastbb.impl/fd-close* rfd)))))
+              (snabb.flat/unmap! back-fr)
+              (snabb.impl/fd-close* rfd)))))
 
       ;; 4b. >1024 mappings tracked and unmapped cleanly
-      (let [before (fastbb.flat/mapped-bytes)]
+      (let [before (snabb.flat/mapped-bytes)]
         (dotimes [i 1100]
-          (let [mfd (fastbb.flat/memfd {:i i :s "ok"})
-                v (fastbb.flat/read-fd mfd)]
-            (fastbb.flat/unmap! v)
-            (fastbb.impl/fd-close* mfd)))
-        (check! "flat-unmap-past-1024" (= before (fastbb.flat/mapped-bytes))
-                {:before before :after (fastbb.flat/mapped-bytes)}))
+          (let [mfd (snabb.flat/memfd {:i i :s "ok"})
+                v (snabb.flat/read-fd mfd)]
+            (snabb.flat/unmap! v)
+            (snabb.impl/fd-close* mfd)))
+        (check! "flat-unmap-past-1024" (= before (snabb.flat/mapped-bytes))
+                {:before before :after (snabb.flat/mapped-bytes)}))
 
       ;; 4c. Negative / out-of-range fds throw IllegalArgumentException (never crash)
       (doseq [bad-fd [-1 -999 4000000000]]
         (check! (str "flat-read-bad-fd-" bad-fd)
-                (= :iae (try (fastbb.flat/read-fd bad-fd) :ok (catch IllegalArgumentException _ :iae)))
+                (= :iae (try (snabb.flat/read-fd bad-fd) :ok (catch IllegalArgumentException _ :iae)))
                 bad-fd)
         (check! (str "flat-write-bad-fd-" bad-fd)
-                (= :iae (try (fastbb.flat/write-fd bad-fd {:a 1}) :ok (catch IllegalArgumentException _ :iae)))
+                (= :iae (try (snabb.flat/write-fd bad-fd {:a 1}) :ok (catch IllegalArgumentException _ :iae)))
                 bad-fd))
       (finally
         (fs/delete-tree tmp-dir)))))
 
-;; ---------------------------------------------------------------- 5. fastbb.parallel property
+;; ---------------------------------------------------------------- 5. snabb.parallel property
 
 (defn run-parallel-props! []
-  (let [tmp-dir (str (fs/create-temp-dir {:prefix "fbb-pool-prop"}))]
+  (let [tmp-dir (str (fs/create-temp-dir {:prefix "snabb-pool-prop"}))]
     (try
       ;; 5a. Deep nesting (120 levels — exercises iterative walkDuDir)
       (let [deep (loop [i 0 cur (str tmp-dir "/deep")]
@@ -438,7 +438,7 @@
                      cur))]
         (fs/create-dirs deep)
         (spit (str deep "/leaf.txt") "hello-deep")
-        (let [[bytes files] (fastbb.parallel/du (str tmp-dir "/deep"))]
+        (let [[bytes files] (snabb.parallel/du (str tmp-dir "/deep"))]
           (check! "parallel-du-deep-files" (= 1 files) files)
           (check! "parallel-du-deep-bytes" (>= bytes 10) bytes)))
 
@@ -448,7 +448,7 @@
         (fs/create-dirs sym-dir)
         (dotimes [i 100]
           (fs/create-sym-link (str sym-dir "/l" (format "%03d" i)) (str long-tgt "-" i)))
-        (let [entries (fastbb.parallel/dir-stat sym-dir false)]
+        (let [entries (snabb.parallel/dir-stat sym-dir false)]
           (check! "parallel-dirstat-count" (= 100 (count entries)) (count entries))
           (check! "parallel-dirstat-targets-intact"
                   (every? (fn [[i e]] (= (str long-tgt "-" i) (:target e)))
@@ -463,7 +463,7 @@
                            (fs/create-dirs fdir)
                            (spit p (str "content-" i "-" (apply str (repeat 40 "x"))))
                            p)))
-            got (fastbb.parallel/slurp-many paths)]
+            got (snabb.parallel/slurp-many paths)]
         (check! "parallel-slurp-many"
                 (and (= 150 (count got))
                      (every? (fn [[i s]] (str/starts-with? s (str "content-" i "-")))

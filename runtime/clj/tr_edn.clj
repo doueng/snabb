@@ -1,8 +1,8 @@
 ;; Vendored from org.clojure/tools.reader 1.5.2 (clojure/tools/reader/edn.clj), the version bb
 ;; bundles, under the Eclipse Public License 1.0 below, as a private copy for
 ;; edamame, as bb compiles it in: bb exposes only part of clojure.tools.reader.
-;; Changes: the namespace is fastbb.tools-reader.edn (clojure.tools.reader.* renamed to
-;; fastbb.tools-reader.* throughout); tags fall back to clojure.core/default-data-readers,
+;; Changes: the namespace is snabb.tools-reader.edn (clojure.tools.reader.* renamed to
+;; snabb.tools-reader.* throughout); tags fall back to clojure.core/default-data-readers,
 ;; which equals clojure.tools.reader/default-data-readers; RT/map and
 ;; PersistentHashSet/createWithCheck are rt-map and check-dups in Clojure, and
 ;; PersistentList/create is apply list.
@@ -16,15 +16,15 @@
 
 (ns ^{:doc "An EDN reader in clojure"
       :author "Bronsa"}
-  fastbb.tools-reader.edn
+  snabb.tools-reader.edn
   (:refer-clojure :exclude [read read-string char default-data-readers])
-  (:require [fastbb.tools-reader.reader-types :refer
+  (:require [snabb.tools-reader.reader-types :refer
              [read-char unread peek-char indexing-reader?
               get-line-number get-column-number get-file-name string-push-back-reader]]
-            [fastbb.tools-reader.impl.utils :refer
+            [snabb.tools-reader.impl.utils :refer
              [char ex-info? whitespace? numeric? desugar-meta namespace-keys second']]
-            [fastbb.tools-reader.impl.commons :refer :all]
-            [fastbb.tools-reader.impl.errors :as err])
+            [snabb.tools-reader.impl.commons :refer :all]
+            [snabb.tools-reader.impl.errors :as err])
   (:import (clojure.lang PersistentHashSet IMeta RT PersistentVector)))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -404,7 +404,7 @@
    Reads data in the edn format (subset of Clojure data):
    http://edn-format.org
 
-   fastbb.tools-reader.edn/read doesn't depend on dynamic Vars, all configuration
+   snabb.tools-reader.edn/read doesn't depend on dynamic Vars, all configuration
    is done by passing an opt map.
 
    opts is a map that can include the following keys:
@@ -461,7 +461,7 @@
    Reads data in the edn format (subset of Clojure data):
    http://edn-format.org
 
-   opts is a map as per fastbb.tools-reader.edn/read"
+   opts is a map as per snabb.tools-reader.edn/read"
   ([s] (read-string {:eof nil} s))
   ([opts s]
      (when (and s (not (identical? s "")))

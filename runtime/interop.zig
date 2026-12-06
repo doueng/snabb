@@ -248,9 +248,9 @@ pub fn construct(class: Value, args: []Value) E!Value {
             return num.makeBig(i);
         }
         if (c == classes.get(.BigInteger) and args.len == 2 and num.isLong(args[0]) and !args[1].is(.string)) {
-            // BigInteger(signum, byte[]): fastbb.jdk/big-integer-of-bytes, a
+            // BigInteger(signum, byte[]): snabb.jdk/big-integer-of-bytes, a
             // BigInt or, past 127 bits, a wide one (clj/jdk.clj).
-            const n = ns.findNs(try ns.intern(null, "fastbb.jdk")).?;
+            const n = ns.findNs(try ns.intern(null, "snabb.jdk")).?;
             const v = ns.lookup(n, try ns.intern(null, "big-integer-of-bytes")).?;
             return eval.call(try eval.deref(v.as(value.Var)), args);
         }
@@ -389,7 +389,7 @@ pub fn callMethod(target: Value, method: []const u8, args: []Value) E!Value {
         }
         if (is(method, "shortValue")) return num.makeLong(@as(i16, @truncate(try num.toLong(target))));
         if (is(method, "byteValue")) return num.makeLong(@as(i8, @truncate(try num.toLong(target))));
-        // BigInteger's, on fbb's BigInt that stands for it
+        // BigInteger's, on snabb's BigInt that stands for it
         if (target.is(.bigint) and args.len == 0) if (num.integerOf(target)) |i| {
             if (is(method, "bitLength")) return num.makeLong(128 - @as(i64, @clz(if (i < 0) ~i else i)));
             if (is(method, "negate")) return num.makeBig(-i);

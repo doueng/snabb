@@ -1,6 +1,6 @@
 ;; org.httpkit.server as bb has it, on one thread: run-server listens, and
 ;; the script's waits (Thread/sleep, a promise's deref, a child's output or
-;; exit) accept and answer requests through fastbb.watch, one at a time,
+;; exit) accept and answer requests through snabb.watch, one at a time,
 ;; which bb's server does on its own threads. Responses close their
 ;; connection (Connection: close). An async channel (as-channel) stays open:
 ;; send! with close? false streams its body chunked, as http-kit's does, and
@@ -10,7 +10,7 @@
 ;; close frame or the client hanging up calls on-close.
 (ns org.httpkit.server
   (:require [clojure.string :as str]
-            [fastbb.watch :as watch]))
+            [snabb.watch :as watch]))
 
 (def ^:private reasons
   {100 "Continue" 101 "Switching Protocols" 200 "OK" 201 "Created" 202 "Accepted" 204 "No Content"
@@ -49,7 +49,7 @@
     (.getBytes (str sb) latin1)))
 
 (defn- write! [fd ^bytes bs]
-  (when (pos? (alength bs)) (fastbb.impl/sock-write* fd bs)))
+  (when (pos? (alength bs)) (snabb.impl/sock-write* fd bs)))
 
 ;; ---------------------------------------------------------------- channels
 
@@ -100,7 +100,7 @@
     (when was
       (swap! st assoc :open false)
       (watch/unwatch! (:fd ch))
-      (try (fastbb.impl/sock-close* (:fd ch)) (catch Exception _))
+      (try (snabb.impl/sock-close* (:fd ch)) (catch Exception _))
       (when-let [f (:on-close @st)] (f ch status)))
     was))
 
@@ -285,7 +285,7 @@
 
 (defn- on-conn-ready [server ch fd]
   (let [st (:state ch)
-        bs (try (fastbb.impl/sock-read* fd 65536 0) (catch Exception _ nil))]
+        bs (try (snabb.impl/sock-read* fd 65536 0) (catch Exception _ nil))]
     (cond
       (nil? bs)
       (finish! ch :client-close)
@@ -312,7 +312,7 @@
                   (when (:ws @st) (ws-ready ch fd)))))))))))
 
 (defn- on-accept [server lfd]
-  (when-let [fd (fastbb.impl/sock-accept* lfd 0)]
+  (when-let [fd (snabb.impl/sock-accept* lfd 0)]
     (let [ch (->AsyncChannel fd (atom {:open true :buf (byte-array 0)}))]
       (swap! (:conns server) conj ch)
       (watch/watch! fd (fn [fd] (on-conn-ready server ch fd))))))
@@ -333,7 +333,7 @@
      (when (= :running (:status @(:state s)))
        (swap! (:state s) assoc :status :stopped)
        (watch/unwatch! (:lfd s))
-       (fastbb.impl/sock-close* (:lfd s))
+       (snabb.impl/sock-close* (:lfd s))
        (doseq [ch @(:conns s)] (finish! ch :server-close)))
      (deliver p true)
      p)))
@@ -345,8 +345,8 @@
   server-port, server-status and server-stop!."
   ([handler] (run-server handler {}))
   ([handler {:keys [ip port max-body legacy-return-value?] :or {ip "0.0.0.0" port 8090 max-body 8388608 legacy-return-value? true}}]
-   (let [lfd (fastbb.impl/sock-listen* (if (= "localhost" ip) "127.0.0.1" ip) port 128)
-         s (->HttpServer lfd (fastbb.impl/sock-port* lfd true) (atom {:status :running}) handler max-body (atom #{}))]
+   (let [lfd (snabb.impl/sock-listen* (if (= "localhost" ip) "127.0.0.1" ip) port 128)
+         s (->HttpServer lfd (snabb.impl/sock-port* lfd true) (atom {:status :running}) handler max-body (atom #{}))]
      (watch/watch! lfd (fn [fd] (on-accept s fd)))
      (if legacy-return-value?
        (with-meta (fn stop-server [& {:keys [timeout] :or {timeout 100}}] (server-stop! s {:timeout timeout}) nil)

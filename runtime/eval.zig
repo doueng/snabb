@@ -155,7 +155,7 @@ pub const LoopIf = struct {
 var ticks: u32 = 0;
 var slice_due = false;
 
-const atomic_nss = [_][]const u8{ "fastbb.jdk", "fastbb.host", "fastbb.watch", "fastbb.net", "fastbb.nio", "fastbb.process", "org.httpkit.server", "org.httpkit.client", "babashka.nrepl.server" };
+const atomic_nss = [_][]const u8{ "snabb.jdk", "snabb.host", "snabb.watch", "snabb.net", "snabb.nio", "snabb.process", "org.httpkit.server", "org.httpkit.client", "babashka.nrepl.server" };
 
 fn preemptible(cl: ?*value.Fn) bool {
     const f = cl orelse return true;

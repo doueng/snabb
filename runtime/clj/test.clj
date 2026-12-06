@@ -1,7 +1,7 @@
 ;; clojure.test: babashka's port of Clojure's clojure/test.clj
 ;; (babashka/src/babashka/impl/clojure/test.clj), with its SCI vars made
 ;; plain dynamic vars. Reports carry :file and :line from the assertion's
-;; form, as bb's do; errors print without stack frames, which fastbb lacks.
+;; form, as bb's do; errors print without stack frames, which snabb lacks.
 ;;   Copyright (c) Rich Hickey. All rights reserved.
 ;;   The use and distribution terms for this software are covered by the
 ;;   Eclipse Public License 1.0 (http://opensource.org/licenses/eclipse-1.0.php)
@@ -148,7 +148,7 @@
   "Prints `e` with sci frames if available, or JVM frames otherwise.
   Limits the stack trace to `n` frames when non-nil."
   [^Throwable e n]
-  ;; fastbb: no stack frames yet; bb prints its SCI frames after the data.
+  ;; snabb: no stack frames yet; bb prints its SCI frames after the data.
   (let [^Throwable cause (if (= :sci/error (:type (ex-data e))) (or (ex-cause e) e) e)
         data (ex-data cause)]
     (println (str (.getName (class cause)) ": " (.getMessage cause)))
