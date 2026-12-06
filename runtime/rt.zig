@@ -774,6 +774,7 @@ pub fn fdGen(fd: i32) u32 {
 /// close(2) on fd, counted in fdGen.
 pub fn closeFd(fd: i32) void {
     if (fd >= 0 and fd < fd_gens.len) fd_gens[@intCast(fd)] +%= 1;
+    @import("lib_proc.zig").onCloseFd(fd);
     sys.close(fd);
 }
 

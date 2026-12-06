@@ -22,6 +22,15 @@ const Value = value.Value;
 const E = err.Error;
 const posix = std.posix;
 const linux = std.os.linux;
+const uring = @import("uring.zig");
+
+pub fn initRing() void {
+    uring.init();
+}
+
+pub fn usingUring() bool {
+    return uring.ready;
+}
 
 const gpa = std.heap.page_allocator;
 
@@ -52,7 +61,7 @@ fn intArg(v: Value) E!i32 {
 /// Java ignores SIGPIPE, so a write to a child that has gone is an
 /// IOException, not the end of the script. Children get the default back.
 var sigpipe_ignored = false;
-fn ignoreSigpipe() void {
+pub fn ignoreSigpipe() void {
     if (sigpipe_ignored) return;
     const act = posix.Sigaction{ .handler = .{ .handler = posix.SIG.IGN }, .mask = posix.sigemptyset(), .flags = 0 };
     posix.sigaction(posix.SIG.PIPE, &act, null);
@@ -76,9 +85,15 @@ const Pump = struct {
     off: usize = 0,
     /// A capture that passed limits.capture_bytes_max.
     overflow: bool = false,
+    /// Generation and async op tracking for io_uring.
+    gen: u32 = 0,
+    inflight: bool = false,
+    polling: bool = false,
 };
 
 var pumps: [limits.pumps_max]Pump = @splat(.{});
+var active_pumps: usize = 0;
+var pump_high: usize = 0;
 
 /// A free pump. With none, waits for another fiber's pump to be taken, as
 /// bb has no such limit (lint.bb runs every check's processes at once);
@@ -96,41 +111,116 @@ fn pumpSlot() E!usize {
 
 /// A pump is done: its descriptor closes. A feed frees its slot at once,
 /// since nothing takes it; a capture keeps its bytes until taken.
-fn finish(p: *Pump) void {
-    if (p.fd >= 0) sys.close(p.fd);
+/// Returns whether any parked fiber was woken.
+fn finish(p: *Pump) bool {
+    const next_gen = p.gen +% 1;
+    if (p.fd >= 0) {
+        sys.close(p.fd);
+        if (active_pumps > 0) active_pumps -= 1;
+    }
     p.fd = -1;
+    p.gen = next_gen;
+    p.inflight = false;
+    p.polling = false;
+    const woke = @import("lib_fiber.zig").unpark(@intFromPtr(p)) > 0;
     if (p.feed) {
         p.data.deinit(gpa);
-        p.* = .{};
+        p.* = .{ .gen = next_gen };
     }
+    return woke;
+}
+
+/// Queue an async IORING_OP_READ or IORING_OP_WRITE for pump I.
+fn armPump(i: usize) void {
+    const p = &pumps[i];
+    if (!p.used or p.fd < 0 or p.inflight or p.polling) return;
+    if (p.feed) {
+        if (p.off >= p.data.items.len) {
+            _ = finish(p);
+            return;
+        }
+        const end = @min(p.data.items.len, p.off + (1 << 16));
+        const sqe = uring.getSqe() catch return;
+        sqe.prep_write(p.fd, p.data.items[p.off..end], std.math.maxInt(u64));
+        sqe.user_data = (uring.Token{ .kind = .pump_write, .idx = @intCast(i), .gen = p.gen }).toU64();
+        p.inflight = true;
+    } else {
+        const cap_limit = limits.capture_bytes_max + 1;
+        if (p.data.items.len >= cap_limit) {
+            p.overflow = true;
+            _ = finish(p);
+            return;
+        }
+        const rem = cap_limit - p.data.items.len;
+        const min_room: usize = @min(rem, 16384);
+        if (p.data.unusedCapacitySlice().len < min_room) {
+            const want: usize = @min(rem, 1 << 16);
+            p.data.ensureUnusedCapacity(gpa, want) catch {
+                p.overflow = true;
+                _ = finish(p);
+                return;
+            };
+        }
+        const unused = p.data.unusedCapacitySlice();
+        const slice = unused[0..@min(unused.len, rem)];
+        const sqe = uring.getSqe() catch return;
+        sqe.prep_read(p.fd, slice, std.math.maxInt(u64));
+        sqe.user_data = (uring.Token{ .kind = .pump_read, .idx = @intCast(i), .gen = p.gen }).toU64();
+        p.inflight = true;
+    }
+}
+
+/// Fallback for a pump fd that already had O_NONBLOCK set and returned -EAGAIN.
+fn armPumpPoll(i: usize) void {
+    const p = &pumps[i];
+    if (!p.used or p.fd < 0 or p.polling) return;
+    const sqe = uring.getSqe() catch return;
+    const mask: u32 = if (p.feed) posix.POLL.OUT else posix.POLL.IN;
+    sqe.prep_poll_add(p.fd, mask);
+    sqe.user_data = (uring.Token{ .kind = .pump_poll, .idx = @intCast(i), .gen = p.gen }).toU64();
+    p.polling = true;
 }
 
 /// One step of pump P whose descriptor is ready: a write or a read, as
 /// much as the pipe takes or gives without blocking.
 fn service(p: *Pump) void {
     if (p.feed) {
-        if (p.off >= p.data.items.len) return finish(p);
+        if (p.off >= p.data.items.len) {
+            _ = finish(p);
+            return;
+        }
         const n = sys.write(p.fd, p.data.items[p.off..]) catch |e| switch (e) {
             error.WouldBlock => return,
             // The child stopped reading: Java's copy fails and closes too.
-            else => return finish(p),
+            else => {
+                _ = finish(p);
+                return;
+            },
         };
         p.off += n;
-        if (p.off >= p.data.items.len) finish(p);
+        if (p.off >= p.data.items.len) _ = finish(p);
     } else {
         var buf: [1 << 16]u8 = undefined;
         const n = @import("rt.zig").readFd(p.fd, &buf) catch |e| switch (e) {
             error.WouldBlock => return,
-            else => return finish(p),
+            else => {
+                _ = finish(p);
+                return;
+            },
         };
-        if (n == 0) return finish(p);
+        if (n == 0) {
+            _ = finish(p);
+            return;
+        }
         if (p.data.items.len + n > limits.capture_bytes_max) {
             p.overflow = true;
-            return finish(p);
+            _ = finish(p);
+            return;
         }
         p.data.appendSlice(gpa, buf[0..n]) catch {
             p.overflow = true;
-            return finish(p);
+            _ = finish(p);
+            return;
         };
     }
 }
@@ -145,21 +235,178 @@ fn service(p: *Pump) void {
 // lets the other connections be served; a descriptor is not polled again
 // until its hook ends, so one connection's hooks never overlap.
 
-var watched: [limits.watch_fds_max]posix.fd_t = undefined;
-var watched_len: usize = 0;
+const WatchSlot = struct {
+    fd: posix.fd_t = 0,
+    used: bool = false,
+    armed: bool = false,
+    gen: u32 = 0,
+};
+
+var watched: [limits.watch_fds_max]WatchSlot = @splat(.{});
+var watch_count: usize = 0;
+var watch_high: usize = 0;
+var armed_watches: usize = 0;
 /// (fn [fd]) called for a watched descriptor that is ready to read.
 pub var watch_hook: Value = .nil;
 /// The watched descriptors whose hook is running.
 var hooked: [limits.watch_fds_max]posix.fd_t = undefined;
 var hooked_len: usize = 0;
 
+const FiberOp = enum(u8) { poll, read, write };
+
+const FiberPoll = struct {
+    fd: posix.fd_t = 0,
+    events: i16 = 0,
+    op: FiberOp = .poll,
+    armed: bool = false,
+    fallback_poll: bool = false,
+    canceling: bool = false,
+    gen: u32 = 0,
+};
+var fiber_polls: [limits.fibers_max]FiberPoll = @splat(.{});
+var fiber_poll_high: usize = 0;
+var armed_fibers: usize = 0;
+
+pub fn armFiber(slot: usize, fd: posix.fd_t, events: i16) void {
+    if (!uring.ready or slot >= fiber_polls.len) return;
+    const fp = &fiber_polls[slot];
+    if (fp.armed) {
+        if (fp.op == .poll and fp.fd == fd and fp.events == events) return;
+        disarmFiber(slot);
+    }
+    const sqe = uring.getSqe() catch return;
+    sqe.prep_poll_add(fd, @intCast(@as(u16, @bitCast(events))));
+    sqe.user_data = (uring.Token{ .kind = .fiber, .idx = @intCast(slot), .gen = fp.gen }).toU64();
+    fp.fd = fd;
+    fp.events = events;
+    fp.op = .poll;
+    fp.armed = true;
+    fp.fallback_poll = false;
+    armed_fibers += 1;
+    if (slot + 1 > fiber_poll_high) fiber_poll_high = slot + 1;
+}
+
+pub fn armFiberRead(slot: usize, fd: posix.fd_t, buf: []u8) void {
+    if (!uring.ready or slot >= fiber_polls.len or buf.len == 0) return;
+    const fp = &fiber_polls[slot];
+    if (fp.armed) {
+        if (fp.fd == fd and (fp.op == .read or (fp.op == .poll and fp.fallback_poll))) return;
+        disarmFiber(slot);
+    }
+    const sqe = uring.getSqe() catch return;
+    sqe.prep_read(fd, buf, std.math.maxInt(u64));
+    sqe.user_data = (uring.Token{ .kind = .fiber_io, .idx = @intCast(slot), .gen = fp.gen }).toU64();
+    fp.fd = fd;
+    fp.events = posix.POLL.IN;
+    fp.op = .read;
+    fp.armed = true;
+    fp.fallback_poll = false;
+    armed_fibers += 1;
+    if (slot + 1 > fiber_poll_high) fiber_poll_high = slot + 1;
+}
+
+pub fn armFiberWrite(slot: usize, fd: posix.fd_t, data: []const u8) void {
+    if (!uring.ready or slot >= fiber_polls.len or data.len == 0) return;
+    const fp = &fiber_polls[slot];
+    if (fp.armed) {
+        if (fp.fd == fd and (fp.op == .write or (fp.op == .poll and fp.fallback_poll))) return;
+        disarmFiber(slot);
+    }
+    const sqe = uring.getSqe() catch return;
+    sqe.prep_write(fd, data, std.math.maxInt(u64));
+    sqe.user_data = (uring.Token{ .kind = .fiber_io, .idx = @intCast(slot), .gen = fp.gen }).toU64();
+    fp.fd = fd;
+    fp.events = posix.POLL.OUT;
+    fp.op = .write;
+    fp.armed = true;
+    fp.fallback_poll = false;
+    armed_fibers += 1;
+    if (slot + 1 > fiber_poll_high) fiber_poll_high = slot + 1;
+}
+
+/// Cancels an inflight proactive fiber_io read/write and waits until its CQE
+/// has been reaped so the kernel can no longer touch the fiber's stack buffer.
+fn cancelAndWaitFiberIo(slot: usize) void {
+    const fp = &fiber_polls[slot];
+    std.debug.assert(fp.armed and fp.op != .poll);
+    fp.canceling = true;
+    const tok = (uring.Token{ .kind = .fiber_io, .idx = @intCast(slot), .gen = fp.gen }).toU64();
+    _ = uring.cancel(tok);
+    var rounds: u32 = 0;
+    while (fp.armed and rounds < 1_000_000) : (rounds += 1) {
+        const min_c: u32 = if (uring.ring.cq_ready() == 0) 1 else 0;
+        uring.enter(min_c, -1) catch break;
+        drainUringCqesNoSpawn();
+    }
+    if (fp.armed) {
+        fp.armed = false;
+        if (armed_fibers > 0) armed_fibers -= 1;
+    }
+    fp.canceling = false;
+    fp.fallback_poll = false;
+    fp.gen +%= 1;
+}
+
+pub fn disarmFiber(slot: usize) void {
+    if (!uring.ready or slot >= fiber_polls.len) return;
+    const fp = &fiber_polls[slot];
+    if (!fp.armed) return;
+    if (fp.op == .poll) {
+        _ = uring.cancel((uring.Token{ .kind = .fiber, .idx = @intCast(slot), .gen = fp.gen }).toU64());
+        fp.gen +%= 1;
+        fp.armed = false;
+        fp.fallback_poll = false;
+        std.debug.assert(armed_fibers > 0);
+        armed_fibers -= 1;
+        uring.flush();
+    } else {
+        cancelAndWaitFiberIo(slot);
+    }
+}
+
+/// Called by rt.closeFd before closing FD: cancels any armed io_uring ops
+/// on FD, flushes cancellations so kernel file references drop before close(2),
+/// and wakes parked fibers waiting on it (matching poll's POLLNVAL).
+pub fn onCloseFd(fd: posix.fd_t) void {
+    if (!uring.ready) return;
+    var needs_flush = false;
+    for (watched[0..watch_high], 0..) |*w, k| {
+        if (w.used and w.fd == fd and w.armed) {
+            _ = uring.cancel((uring.Token{ .kind = .watch, .idx = @intCast(k), .gen = w.gen }).toU64());
+            w.gen +%= 1;
+            w.armed = false;
+            std.debug.assert(armed_watches > 0);
+            armed_watches -= 1;
+            needs_flush = true;
+        }
+    }
+    for (fiber_polls[0..fiber_poll_high], 0..) |*fp, i| {
+        if (!fp.armed or fp.fd != fd) continue;
+        if (fp.op == .poll) {
+            _ = uring.cancel((uring.Token{ .kind = .fiber, .idx = @intCast(i), .gen = fp.gen }).toU64());
+            fp.gen +%= 1;
+            fp.armed = false;
+            fp.fallback_poll = false;
+            std.debug.assert(armed_fibers > 0);
+            armed_fibers -= 1;
+            needs_flush = true;
+            _ = @import("lib_fiber.zig").wakeFd(i, posix.POLL.NVAL);
+        } else {
+            cancelAndWaitFiberIo(i);
+            needs_flush = false;
+            _ = @import("lib_fiber.zig").completeFdIo(i, -@as(i32, @intFromEnum(linux.E.BADF)));
+        }
+    }
+    if (needs_flush) uring.flush();
+}
+
 fn inHook(fd: posix.fd_t) bool {
     return std.mem.indexOfScalar(posix.fd_t, hooked[0..hooked_len], fd) != null;
 }
 
 fn watching() bool {
-    if (watch_hook == .nil) return false;
-    for (watched[0..watched_len]) |w| if (!inHook(w)) return true;
+    if (watch_hook == .nil or watch_count == 0) return false;
+    for (watched[0..watch_high]) |w| if (w.used and !inHook(w.fd)) return true;
     return false;
 }
 
@@ -177,8 +424,278 @@ pub fn runHook(fd: Value) E!void {
 /// Whether a poll has anything to serve: a live pump or a watched
 /// descriptor outside a hook.
 pub fn hasWork() bool {
-    if (watching()) return true;
-    for (&pumps) |*p| if (p.used and p.fd >= 0) return true;
+    if (active_pumps > 0) return true;
+    return watching();
+}
+
+fn hasArmed() bool {
+    return armed_fibers > 0 or active_pumps > 0 or armed_watches > 0;
+}
+
+fn armPendingUring() void {
+    if (active_pumps > 0) {
+        for (pumps[0..pump_high], 0..) |*p, i| {
+            if (p.used and p.fd >= 0 and !p.inflight and !p.polling) armPump(i);
+        }
+    }
+    if (watch_count > 0 and watch_hook != .nil and @import("lib_fiber.zig").canSpawn()) {
+        for (watched[0..watch_high], 0..) |*w, k| {
+            if (!w.used or w.armed or inHook(w.fd)) continue;
+            const sqe = uring.getSqe() catch break;
+            sqe.prep_poll_add(w.fd, posix.POLL.IN);
+            sqe.user_data = (uring.Token{ .kind = .watch, .idx = @intCast(k), .gen = w.gen }).toU64();
+            w.armed = true;
+            armed_watches += 1;
+        }
+    }
+}
+
+const CqeEffect = struct {
+    woke_fiber: bool = false,
+    pump_progress: bool = false,
+};
+
+fn handleFiberCqe(tok: uring.Token, res: i32) CqeEffect {
+    if (tok.idx >= fiber_polls.len) return .{};
+    const fp = &fiber_polls[tok.idx];
+    if (!fp.armed or fp.op != .poll or fp.gen != tok.gen) return .{};
+    fp.armed = false;
+    fp.fallback_poll = false;
+    std.debug.assert(armed_fibers > 0);
+    armed_fibers -= 1;
+    const revents: i16 = if (res < 0) blk: {
+        const e: linux.E = @enumFromInt(-res);
+        if (e == .CANCELED) return .{};
+        break :blk posix.POLL.NVAL;
+    } else @intCast(res & 0x7fff);
+    return .{ .woke_fiber = @import("lib_fiber.zig").wakeFd(tok.idx, revents) };
+}
+
+fn handleFiberIoCqe(tok: uring.Token, res: i32) CqeEffect {
+    if (tok.idx >= fiber_polls.len) return .{};
+    const fp = &fiber_polls[tok.idx];
+    if (!fp.armed or fp.op == .poll or fp.gen != tok.gen) return .{};
+    const was_op = fp.op;
+    const was_fd = fp.fd;
+    const was_events = fp.events;
+    const canceling = fp.canceling;
+    fp.armed = false;
+    std.debug.assert(armed_fibers > 0);
+    armed_fibers -= 1;
+    if (res >= 0) {
+        return .{ .woke_fiber = @import("lib_fiber.zig").completeFdIo(tok.idx, res) };
+    }
+    const e: linux.E = @enumFromInt(-res);
+    if (e == .CANCELED or canceling) return .{};
+    if (e == .AGAIN or e == .INTR) {
+        // O_NONBLOCK fd or signal interrupt: fall back to POLL_ADD; when it
+        // fires, parkRead/parkWrite sees io_fallback_poll and performs read/write.
+        _ = was_op;
+        const sqe = uring.getSqe() catch {
+            return .{ .woke_fiber = @import("lib_fiber.zig").wakeFd(tok.idx, was_events) };
+        };
+        fp.gen +%= 1;
+        sqe.prep_poll_add(was_fd, @intCast(@as(u16, @bitCast(was_events))));
+        sqe.user_data = (uring.Token{ .kind = .fiber, .idx = tok.idx, .gen = fp.gen }).toU64();
+        fp.op = .poll;
+        fp.armed = true;
+        fp.fallback_poll = true;
+        armed_fibers += 1;
+        return .{};
+    }
+    return .{ .woke_fiber = @import("lib_fiber.zig").completeFdIo(tok.idx, res) };
+}
+
+fn handlePumpReadCqe(tok: uring.Token, res: i32) CqeEffect {
+    if (tok.idx >= pumps.len) return .{};
+    const p = &pumps[tok.idx];
+    if (!p.used or p.fd < 0 or p.gen != tok.gen) return .{};
+    p.inflight = false;
+    if (res == 0) {
+        return .{ .woke_fiber = finish(p), .pump_progress = true };
+    }
+    if (res > 0) {
+        p.data.items.len += @intCast(res);
+        if (p.data.items.len > limits.capture_bytes_max) {
+            p.overflow = true;
+            return .{ .woke_fiber = finish(p), .pump_progress = true };
+        }
+        armPump(tok.idx);
+        return .{ .pump_progress = true };
+    }
+    const e: linux.E = @enumFromInt(-res);
+    if (e == .INTR) {
+        armPump(tok.idx);
+        return .{ .pump_progress = true };
+    }
+    if (e == .AGAIN) {
+        armPumpPoll(tok.idx);
+        return .{ .pump_progress = true };
+    }
+    return .{ .woke_fiber = finish(p), .pump_progress = true };
+}
+
+fn handlePumpWriteCqe(tok: uring.Token, res: i32) CqeEffect {
+    if (tok.idx >= pumps.len) return .{};
+    const p = &pumps[tok.idx];
+    if (!p.used or p.fd < 0 or p.gen != tok.gen) return .{};
+    p.inflight = false;
+    if (res <= 0) {
+        const e: linux.E = if (res < 0) @enumFromInt(-res) else .PIPE;
+        if (e == .INTR) {
+            armPump(tok.idx);
+            return .{ .pump_progress = true };
+        }
+        if (e == .AGAIN) {
+            armPumpPoll(tok.idx);
+            return .{ .pump_progress = true };
+        }
+        return .{ .woke_fiber = finish(p), .pump_progress = true };
+    }
+    p.off += @intCast(res);
+    if (p.off >= p.data.items.len) {
+        return .{ .woke_fiber = finish(p), .pump_progress = true };
+    }
+    armPump(tok.idx);
+    return .{ .pump_progress = true };
+}
+
+fn handlePumpPollCqe(tok: uring.Token, res: i32) CqeEffect {
+    if (tok.idx >= pumps.len) return .{};
+    const p = &pumps[tok.idx];
+    if (!p.used or p.fd < 0 or p.gen != tok.gen) return .{};
+    p.polling = false;
+    if (res < 0) {
+        const e: linux.E = @enumFromInt(-res);
+        if (e == .CANCELED) return .{};
+        return .{ .woke_fiber = finish(p), .pump_progress = true };
+    }
+    service(p);
+    if (p.fd >= 0) {
+        armPumpPoll(tok.idx);
+        return .{ .pump_progress = true };
+    }
+    return .{ .woke_fiber = true, .pump_progress = true };
+}
+
+fn handleWatchCqe(tok: uring.Token, res: i32, allow_spawn: bool) E!CqeEffect {
+    if (tok.idx >= watched.len) return .{};
+    const w = &watched[tok.idx];
+    if (!w.used or !w.armed or w.gen != tok.gen) return .{};
+    w.armed = false;
+    std.debug.assert(armed_watches > 0);
+    armed_watches -= 1;
+    if (res < 0) {
+        const e: linux.E = @enumFromInt(-res);
+        if (e == .CANCELED) return .{};
+    }
+    if (!allow_spawn) return .{};
+    if (watch_hook != .nil and !inHook(w.fd) and hooked_len < hooked.len and @import("lib_fiber.zig").canSpawn()) {
+        hooked[hooked_len] = w.fd;
+        hooked_len += 1;
+        _ = @import("lib_fiber.zig").spawn(.hook, try num.makeLong(w.fd), true, false) catch |e| {
+            hooked_len -= 1;
+            return e;
+        };
+        return .{ .woke_fiber = true };
+    }
+    return .{};
+}
+
+fn handleCqe(cqe: linux.io_uring_cqe) E!CqeEffect {
+    const tok = uring.Token.fromU64(cqe.user_data);
+    return switch (tok.kind) {
+        .none, .cancel => .{},
+        .fiber => handleFiberCqe(tok, cqe.res),
+        .fiber_io => handleFiberIoCqe(tok, cqe.res),
+        .pump_read => handlePumpReadCqe(tok, cqe.res),
+        .pump_write => handlePumpWriteCqe(tok, cqe.res),
+        .pump_poll => handlePumpPollCqe(tok, cqe.res),
+        .watch => handleWatchCqe(tok, cqe.res, true),
+    };
+}
+
+fn drainUringCqes() E!CqeEffect {
+    var cqes: [64]linux.io_uring_cqe = undefined;
+    var eff = CqeEffect{};
+    var batches: u32 = 0;
+    while (batches < 1024) : (batches += 1) {
+        const n = uring.ring.copy_cqes(&cqes, 0) catch break;
+        if (n == 0) break;
+        for (cqes[0..n]) |cqe| {
+            const e = try handleCqe(cqe);
+            if (e.woke_fiber) eff.woke_fiber = true;
+            if (e.pump_progress) eff.pump_progress = true;
+        }
+    }
+    return eff;
+}
+
+/// Infallible CQE drain used while synchronously waiting for a cancelled
+/// fiber_io op: handles all fiber/pump completions and disarms watched fds
+/// without spawning (level-triggered watches re-arm on the next uringRound).
+fn drainUringCqesNoSpawn() void {
+    var cqes: [64]linux.io_uring_cqe = undefined;
+    var batches: u32 = 0;
+    while (batches < 1024) : (batches += 1) {
+        const n = uring.ring.copy_cqes(&cqes, 0) catch break;
+        if (n == 0) break;
+        for (cqes[0..n]) |cqe| {
+            const tok = uring.Token.fromU64(cqe.user_data);
+            switch (tok.kind) {
+                .none, .cancel => {},
+                .fiber => _ = handleFiberCqe(tok, cqe.res),
+                .fiber_io => _ = handleFiberIoCqe(tok, cqe.res),
+                .pump_read => _ = handlePumpReadCqe(tok, cqe.res),
+                .pump_write => _ = handlePumpWriteCqe(tok, cqe.res),
+                .pump_poll => _ = handlePumpPollCqe(tok, cqe.res),
+                .watch => _ = handleWatchCqe(tok, cqe.res, false) catch unreachable,
+            }
+        }
+    }
+}
+
+/// One io_uring round for all armed fibers, pumps and watched sockets, up to
+/// MS (0 = peek without blocking, negative = no limit). Returns true when any
+/// fiber woke, pump made progress, or watch hook started.
+pub fn uringRound(ms: i32) E!bool {
+    sweepChildren();
+    defer sweepChildren();
+    armPendingUring();
+    if (ms == 0) {
+        uring.enter(0, 0) catch return err.throwf(.IOException, "io_uring enter failed", .{});
+        const eff = try drainUringCqes();
+        return eff.woke_fiber or eff.pump_progress;
+    }
+    const deadline_ns: u64 = if (ms > 0) sys.monotonicNs() + @as(u64, @intCast(ms)) * std.time.ns_per_ms else 0;
+    var rounds: u64 = 0;
+    while (rounds < std.math.maxInt(u32)) : (rounds += 1) {
+        armPendingUring();
+        if (!hasArmed() and uring.ring.cq_ready() == 0) {
+            if (uring.ring.sq_ready() > 0) {
+                uring.enter(0, 0) catch {};
+                const eff = try drainUringCqes();
+                if (eff.woke_fiber) return true;
+            }
+            if (ms > 0) {
+                const now = sys.monotonicNs();
+                if (now < deadline_ns) sys.sleep(deadline_ns - now);
+            }
+            return false;
+        }
+        if (uring.ring.cq_ready() == 0) {
+            var rem_ns: i64 = -1;
+            if (ms > 0) {
+                const now = sys.monotonicNs();
+                if (now >= deadline_ns) return false;
+                rem_ns = @intCast(@min(deadline_ns - now, @as(u64, std.math.maxInt(i64))));
+            }
+            uring.enter(1, rem_ns) catch return err.throwf(.IOException, "io_uring enter failed", .{});
+        }
+        const eff = try drainUringCqes();
+        if (eff.woke_fiber) return true;
+        if (ms > 0 and sys.monotonicNs() >= deadline_ns) return false;
+    }
     return false;
 }
 
@@ -186,7 +703,7 @@ pub fn hasWork() bool {
 /// pump and, outside a hook, every watched descriptor, for up to MS
 /// (negative: no limit). Ready pumps are serviced; the first ready
 /// watched descriptor gets a fiber running its hook. Whether anything was
-/// ready.
+/// ready. Fallback when io_uring is unavailable.
 pub fn pollRound(waits: []posix.pollfd, ms: i32) E!bool {
     sweepChildren();
     defer sweepChildren();
@@ -205,18 +722,21 @@ pub fn pollRound(waits: []posix.pollfd, ms: i32) E!bool {
     // leave the sockets out until a fiber ends, as a server's accept waits
     // for a free thread. Polling them would return at once, again and again,
     // and spawning would fail into a fiber that cannot take the error.
-    const nw: usize = if (watch_hook != .nil and @import("lib_fiber.zig").canSpawn()) watched_len else 0;
-    for (watched[0..nw]) |w| {
-        if (inHook(w)) continue;
-        fds[n] = .{ .fd = w, .events = posix.POLL.IN, .revents = 0 };
-        owner[n] = null;
-        n += 1;
+    if (watch_count > 0 and watch_hook != .nil and @import("lib_fiber.zig").canSpawn()) {
+        for (watched[0..watch_high]) |w| {
+            if (!w.used or inHook(w.fd)) continue;
+            fds[n] = .{ .fd = w.fd, .events = posix.POLL.IN, .revents = 0 };
+            owner[n] = null;
+            n += 1;
+        }
     }
-    for (&pumps) |*p| if (p.used and p.fd >= 0) {
-        fds[n] = .{ .fd = p.fd, .events = if (p.feed) posix.POLL.OUT else posix.POLL.IN, .revents = 0 };
-        owner[n] = p;
-        n += 1;
-    };
+    if (active_pumps > 0) {
+        for (pumps[0..pump_high]) |*p| if (p.used and p.fd >= 0) {
+            fds[n] = .{ .fd = p.fd, .events = if (p.feed) posix.POLL.OUT else posix.POLL.IN, .revents = 0 };
+            owner[n] = p;
+            n += 1;
+        };
+    }
     if (n == 0) {
         // Nothing to poll: a timed wait still takes its time.
         if (ms > 0) sys.sleep(@as(u64, @intCast(ms)) * std.time.ns_per_ms);
@@ -318,19 +838,31 @@ fn signalReset(args: []Value) E!Value {
 fn watchFd(args: []Value) E!Value {
     try arity(args, 1, "watch-fd*");
     const fd = try fdArg(args[0]);
-    for (watched[0..watched_len]) |w| if (w == fd) return .nil;
-    if (watched_len == watched.len) return err.throwf(.IOException, "more than {d} watched sockets (limits.watch_fds_max)", .{watched.len});
-    watched[watched_len] = fd;
-    watched_len += 1;
-    return .nil;
+    for (watched[0..watch_high]) |w| if (w.used and w.fd == fd) return .nil;
+    for (&watched, 0..) |*w, k| if (!w.used) {
+        w.* = .{ .fd = fd, .used = true, .armed = false, .gen = w.gen +% 1 };
+        watch_count += 1;
+        if (k + 1 > watch_high) watch_high = k + 1;
+        return .nil;
+    };
+    return err.throwf(.IOException, "more than {d} watched sockets (limits.watch_fds_max)", .{watched.len});
 }
 
 fn unwatchFd(args: []Value) E!Value {
     try arity(args, 1, "unwatch-fd*");
     const fd = try fdArg(args[0]);
-    for (watched[0..watched_len], 0..) |w, k| if (w == fd) {
-        watched[k] = watched[watched_len - 1];
-        watched_len -= 1;
+    for (watched[0..watch_high], 0..) |*w, k| if (w.used and w.fd == fd) {
+        if (w.armed) {
+            _ = uring.cancel((uring.Token{ .kind = .watch, .idx = @intCast(k), .gen = w.gen }).toU64());
+            std.debug.assert(armed_watches > 0);
+            armed_watches -= 1;
+            uring.flush();
+        }
+        w.gen +%= 1;
+        w.used = false;
+        w.armed = false;
+        std.debug.assert(watch_count > 0);
+        watch_count -= 1;
         return .nil;
     };
     return .nil;
@@ -354,6 +886,13 @@ fn idleF(args: []Value) E!Value {
 fn drain(i: usize) E!void {
     const p = &pumps[i];
     var rounds: u64 = 0;
+    if (uring.ready) {
+        while (p.fd >= 0 and rounds < std.math.maxInt(u32)) : (rounds += 1) {
+            if (!p.inflight and !p.polling) armPump(i);
+            _ = try @import("lib_fiber.zig").park(@intFromPtr(p), -1, 0, -1);
+        }
+        return;
+    }
     while (p.fd >= 0 and rounds < std.math.maxInt(u32)) : (rounds += 1) {
         _ = try drive(.{ .fd = p.fd, .events = if (p.feed) posix.POLL.OUT else posix.POLL.IN, .revents = 0 }, -1);
         if (p.fd >= 0) service(p);
@@ -367,12 +906,26 @@ fn pumpFeed(args: []Value) E!Value {
     ignoreSigpipe();
     const fd = try fdArg(args[0]);
     const bytes = try lib_str.bytesArg(args[1]);
+    if (bytes.len == 0) {
+        sys.close(fd);
+        return .nil;
+    }
     const i = try pumpSlot();
     var data: std.ArrayListUnmanaged(u8) = .empty;
     data.appendSlice(gpa, bytes) catch return err.throwf(.OutOfMemoryError, "Java heap space", .{});
-    setNonblock(fd);
-    pumps[i] = .{ .used = true, .feed = true, .fd = fd, .data = data };
-    service(&pumps[i]);
+    const next_gen = pumps[i].gen +% 1;
+    active_pumps += 1;
+    if (i + 1 > pump_high) pump_high = i + 1;
+    if (uring.ready) {
+        pumps[i] = .{ .used = true, .feed = true, .fd = fd, .data = data, .gen = next_gen };
+        armPump(i);
+        uring.enter(0, 0) catch {};
+        if (uring.ring.cq_ready() > 0) _ = try drainUringCqes();
+    } else {
+        setNonblock(fd);
+        pumps[i] = .{ .used = true, .feed = true, .fd = fd, .data = data, .gen = next_gen };
+        service(&pumps[i]);
+    }
     return .nil;
 }
 
@@ -381,8 +934,16 @@ fn pumpCapture(args: []Value) E!Value {
     try arity(args, 1, "pump-capture*");
     const fd = try fdArg(args[0]);
     const i = try pumpSlot();
-    setNonblock(fd);
-    pumps[i] = .{ .used = true, .fd = fd };
+    const next_gen = pumps[i].gen +% 1;
+    active_pumps += 1;
+    if (i + 1 > pump_high) pump_high = i + 1;
+    if (uring.ready) {
+        pumps[i] = .{ .used = true, .fd = fd, .gen = next_gen };
+        armPump(i);
+    } else {
+        setNonblock(fd);
+        pumps[i] = .{ .used = true, .fd = fd, .gen = next_gen };
+    }
     return num.makeLong(@intCast(i));
 }
 
@@ -398,8 +959,9 @@ fn pumpTake(args: []Value) E!Value {
     try drain(i);
     const p = &pumps[i];
     defer {
+        const next_gen = p.gen +% 1;
         p.data.deinit(gpa);
-        p.* = .{};
+        p.* = .{ .gen = next_gen };
     }
     if (p.overflow) return err.throwf(.OutOfMemoryError, "process output past limits.capture_bytes_max ({d} bytes)", .{limits.capture_bytes_max});
     return lib_str.byteArray(p.data.items);
@@ -413,15 +975,19 @@ fn fdRead(args: []Value) E!Value {
     try arity(args, 2, "fd-read*");
     const fd = try fdArg(args[0]);
     const max: usize = @intCast(@max(1, @min(try num.toLong(args[1]), 1 << 16)));
-    _ = try drive(.{ .fd = fd, .events = posix.POLL.IN, .revents = 0 }, -1);
     var buf: [1 << 16]u8 = undefined;
-    const got = @import("rt.zig").readFd(fd, buf[0..max]) catch |e| switch (e) {
-        error.WouldBlock => return lib_str.byteArray(""),
-        error.Closed => return err.throwf(.IOException, "Stream Closed", .{}),
-        else => return err.throwf(.IOException, "{s}", .{@errorName(e)}),
-    };
-    if (got == 0) return .nil;
-    return lib_str.byteArray(buf[0..got]);
+    switch (try @import("lib_fiber.zig").parkRead(fd, buf[0..max], -1)) {
+        .ok => |got| {
+            if (got == 0) return .nil;
+            return lib_str.byteArray(buf[0..got]);
+        },
+        .timeout => return lib_str.byteArray(""),
+        .err => |e| switch (e) {
+            .AGAIN => return lib_str.byteArray(""),
+            .BADF, .INVAL => return err.throwf(.IOException, "Stream Closed", .{}),
+            else => return err.throwf(.IOException, "{s}", .{@tagName(e)}),
+        },
+    }
 }
 
 /// (fd-available* fd) -> the bytes readable without blocking.
@@ -443,13 +1009,16 @@ fn fdWrite(args: []Value) E!Value {
     var off: usize = 0;
     var rounds: u64 = 0;
     while (off < bytes.len and rounds < std.math.maxInt(u32)) : (rounds += 1) {
-        _ = try drive(.{ .fd = fd, .events = posix.POLL.OUT, .revents = 0 }, -1);
-        const k = sys.write(fd, bytes[off..@min(bytes.len, off + (1 << 16))]) catch |e| switch (e) {
-            error.WouldBlock => continue,
-            error.BrokenPipe => return err.throwf(.IOException, "Broken pipe", .{}),
-            else => return err.throwf(.IOException, "{s}", .{@errorName(e)}),
-        };
-        off += k;
+        const chunk = bytes[off..@min(bytes.len, off + (1 << 16))];
+        switch (try @import("lib_fiber.zig").parkWrite(fd, chunk, -1)) {
+            .ok => |k| off += k,
+            .timeout => continue,
+            .err => |e| switch (e) {
+                .AGAIN => continue,
+                .PIPE => return err.throwf(.IOException, "Broken pipe", .{}),
+                else => return err.throwf(.IOException, "{s}", .{@tagName(e)}),
+            },
+        }
     }
     return .nil;
 }
@@ -775,7 +1344,7 @@ fn procWait(args: []Value) E!Value {
         const r = reapedEntry(pid) orelse return num.makeLong(0x80);
         if (!r.closed) {
             r.closed = true;
-            sys.close(fd);
+            @import("rt.zig").closeFd(fd);
         }
         return num.makeLong(r.code);
     }
@@ -803,7 +1372,7 @@ fn procPoll(args: []Value) E!Value {
     const pidfd = try num.toLong(args[1]);
     if (!r.closed) {
         r.closed = true;
-        if (pidfd >= 0) sys.close(@intCast(pidfd));
+        if (pidfd >= 0) @import("rt.zig").closeFd(@intCast(pidfd));
     }
     return num.makeLong(r.code);
 }

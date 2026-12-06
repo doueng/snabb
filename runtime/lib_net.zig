@@ -505,11 +505,11 @@ fn sockConnect(args: []Value) E!Value {
         sys.connect(fd, &a.any, a.getOsSockLen()) catch |e| switch (e) {
             error.WouldBlock, error.ConnectionPending => {
                 if (!(try waitFd(fd, posix.POLL.OUT, ms))) {
-                    sys.close(fd);
+                    @import("rt.zig").closeFd(fd);
                     return err.throwf(.SocketTimeoutException, "Connect timed out", .{});
                 }
                 sys.getsockoptError(fd) catch |e2| {
-                    sys.close(fd);
+                    @import("rt.zig").closeFd(fd);
                     if (e2 == error.ConnectionRefused) refused = true;
                     continue;
                 };
@@ -540,31 +540,46 @@ fn sockRead(args: []Value) E!Value {
     const fd = try fdArg(args[0]);
     const max: usize = @intCast(@max(1, @min(try num.toLong(args[1]), 1 << 20)));
     const ms = try msArg(args[2]);
-    if (!(try waitFd(fd, posix.POLL.IN, ms))) return err.throwf(.SocketTimeoutException, "Read timed out", .{});
+    const rt = @import("rt.zig");
+    const gen = rt.fdGen(fd);
     var buf: [1 << 16]u8 = undefined;
-    const got = @import("rt.zig").readFd(fd, buf[0..@min(max, buf.len)]) catch |e| switch (e) {
-        error.ConnectionResetByPeer => return err.throwf(.SocketException, "Connection reset", .{}),
-        error.Closed => return err.throwf(.SocketException, "Socket closed", .{}),
-        else => return err.throwf(.SocketException, "{s}", .{@errorName(e)}),
+    const r = try @import("lib_fiber.zig").parkRead(fd, buf[0..@min(max, buf.len)], ms);
+    if (rt.fdGen(fd) != gen) return err.throwf(.SocketException, "Socket closed", .{});
+    return switch (r) {
+        .timeout => err.throwf(.SocketTimeoutException, "Read timed out", .{}),
+        .ok => |got| if (got == 0) .nil else lib_str.byteArray(buf[0..got]),
+        .err => |e| switch (e) {
+            .CONNRESET => err.throwf(.SocketException, "Connection reset", .{}),
+            .BADF, .INVAL => err.throwf(.SocketException, "Socket closed", .{}),
+            else => err.throwf(.SocketException, "{s}", .{@tagName(e)}),
+        },
     };
-    if (got == 0) return .nil;
-    return lib_str.byteArray(buf[0..got]);
 }
 
 /// (sock-write* fd bytes) -> nil once all are written.
 fn sockWrite(args: []Value) E!Value {
     try arity(args, 2, "sock-write*");
+    @import("lib_proc.zig").ignoreSigpipe();
     const fd = try fdArg(args[0]);
     const bytes = try lib_str.bytesArg(args[1]);
+    const rt = @import("rt.zig");
+    const gen = rt.fdGen(fd);
     var off: usize = 0;
     var tries: u32 = 0;
     while (off < bytes.len and tries < 1 << 20) : (tries += 1) {
-        _ = try waitFd(fd, posix.POLL.OUT, -1);
-        off += sys.write(fd, bytes[off..]) catch |e| switch (e) {
-            error.BrokenPipe => return err.throwf(.SocketException, "Broken pipe", .{}),
-            error.ConnectionResetByPeer => return err.throwf(.SocketException, "Connection reset", .{}),
-            else => return err.throwf(.SocketException, "{s}", .{@errorName(e)}),
-        };
+        const r = try @import("lib_fiber.zig").parkWrite(fd, bytes[off..], -1);
+        if (rt.fdGen(fd) != gen) return err.throwf(.SocketException, "Socket closed", .{});
+        switch (r) {
+            .ok => |k| off += k,
+            .timeout => continue,
+            .err => |e| switch (e) {
+                .AGAIN => continue,
+                .PIPE => return err.throwf(.SocketException, "Broken pipe", .{}),
+                .CONNRESET => return err.throwf(.SocketException, "Connection reset", .{}),
+                .BADF, .INVAL => return err.throwf(.SocketException, "Socket closed", .{}),
+                else => return err.throwf(.SocketException, "{s}", .{@tagName(e)}),
+            },
+        }
     }
     return .nil;
 }

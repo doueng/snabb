@@ -5,14 +5,16 @@
 //! sleep, a wait on a descriptor, park on an object (a promise, a future, a
 //! monitor, a queue) until another fiber unparks it or a deadline passes.
 //! The one that blocks picks the next ready fiber, round robin; with none
-//! ready it polls every pump, watched descriptor and parked descriptor up
-//! to the nearest deadline (lib_proc.pollRound), then looks again. One
+//! ready it drives every pump, watched descriptor and parked descriptor up
+//! to the nearest deadline (lib_proc.uringRound, or pollRound when io_uring
+//! is unavailable), then looks again. One
 //! core, no preemption: between two waits a fiber runs alone, so a check
 //! followed by a park loses no wakeup.
 const std = @import("std");
 const sys = @import("sys.zig");
 const builtin = @import("builtin");
 const posix = std.posix;
+const linux = std.os.linux;
 const limits = @import("limits.zig");
 const value = @import("value.zig");
 const err = @import("err.zig");
@@ -29,6 +31,13 @@ const E = err.Error;
 const Status = enum { free, ready, running, parked, done };
 const Kind = enum { thunk, delay, hook };
 pub const Wake = enum { none, unparked, timeout, fd, deadlock, interrupted };
+pub const IoOp = enum(u8) { none, poll, read, write };
+pub const IoResult = union(enum) {
+    ok: usize,
+    timeout,
+    err: linux.E,
+};
+const io_fallback_poll: i32 = std.math.minInt(i32);
 
 const Fiber = struct {
     status: Status = .free,
@@ -55,6 +64,11 @@ const Fiber = struct {
     fd: posix.fd_t = -1,
     events: i16 = 0,
     revents: i16 = 0,
+    io_op: IoOp = .none,
+    io_ptr: ?[*]u8 = null,
+    io_const_ptr: ?[*]const u8 = null,
+    io_len: usize = 0,
+    io_res: i32 = 0,
     woke: Wake = .none,
     /// Thread.interrupt's flag, and whether the wait it is in is one an
     /// interrupt ends (parkInterruptibly).
@@ -404,7 +418,71 @@ pub fn preempt() E!void {
     try schedule();
 }
 
+/// Wakes fiber i for a ready descriptor (called by lib_proc's io_uring loop).
+pub fn wakeFd(i: usize, revents: i16) bool {
+    if (i >= high or fibers[i].status != .parked) return false;
+    fibers[i].status = .ready;
+    fibers[i].woke = .fd;
+    fibers[i].revents = revents;
+    return true;
+}
+
+/// Records the result of a fiber's proactive io_uring read/write CQE.
+/// If bytes were transferred (res >= 0) during a cancel race after a timeout
+/// or unpark, upgrades woke to .fd so those bytes are never lost.
+pub fn completeFdIo(i: usize, res: i32) bool {
+    if (i >= high) return false;
+    const f = &fibers[i];
+    if (f.status == .parked) {
+        f.status = .ready;
+        f.woke = .fd;
+        f.io_res = res;
+        return true;
+    }
+    if ((f.status == .ready or f.status == .running) and f.io_op != .none and res >= 0) {
+        f.woke = .fd;
+        f.io_res = res;
+    }
+    return false;
+}
+
+fn armParkedFiber(i: usize, f: *const Fiber) void {
+    const lp = @import("lib_proc.zig");
+    switch (f.io_op) {
+        .read => lp.armFiberRead(i, f.fd, f.io_ptr.?[0..f.io_len]),
+        .write => lp.armFiberWrite(i, f.fd, f.io_const_ptr.?[0..f.io_len]),
+        .none, .poll => lp.armFiber(i, f.fd, f.events),
+    }
+}
+
 fn pollParkedFor(now_only: bool) E!void {
+    const lp = @import("lib_proc.zig");
+    if (lp.usingUring()) {
+        var n: usize = 0;
+        var nearest: i64 = -1;
+        for (fibers[0..high], 0..) |*f, i| {
+            if (f.status != .parked) continue;
+            if (f.fd >= 0) {
+                armParkedFiber(i, f);
+                n += 1;
+            }
+            if (f.deadline >= 0 and (nearest < 0 or f.deadline < nearest)) nearest = f.deadline;
+        }
+        const now = sys.milliTimestamp();
+        const ms: i32 = if (now_only) 0 else if (nearest < 0) -1 else @intCast(@min(std.math.maxInt(i32), @max(0, nearest - now)));
+        if (n == 0 and ms < 0 and !lp.hasWork()) return deadlock();
+        const long = !now_only and (ms < 0 or ms >= limits.idle_gc_wait_ms);
+        if (!long or !try lp.uringRound(0)) {
+            if (long) gc.idle();
+            _ = try lp.uringRound(ms);
+        }
+        const t = sys.milliTimestamp();
+        for (fibers[0..high]) |*f| if (f.status == .parked and f.deadline >= 0 and f.deadline <= t) {
+            f.status = .ready;
+            f.woke = .timeout;
+        };
+        return;
+    }
     var fds: [limits.fibers_max]posix.pollfd = undefined;
     var who: [limits.fibers_max]usize = undefined;
     var n: usize = 0;
@@ -420,7 +498,6 @@ fn pollParkedFor(now_only: bool) E!void {
     }
     const now = sys.milliTimestamp();
     const ms: i32 = if (now_only) 0 else if (nearest < 0) -1 else @intCast(@min(std.math.maxInt(i32), @max(0, nearest - now)));
-    const lp = @import("lib_proc.zig");
     if (n == 0 and ms < 0 and !lp.hasWork()) return deadlock();
     // The idle collection is for a wait that will be long. A descriptor
     // ready now is no wait: fd-write* parks on one, without a deadline,
@@ -472,6 +549,11 @@ pub fn park(obj: usize, fd: posix.fd_t, events: i16, ms: i64) E!Wake {
     f.fd = fd;
     f.events = events;
     f.revents = 0;
+    f.io_op = if (fd >= 0) .poll else .none;
+    f.io_ptr = null;
+    f.io_const_ptr = null;
+    f.io_len = 0;
+    f.io_res = 0;
     f.deadline = if (ms < 0) -1 else sys.milliTimestamp() + ms;
     f.woke = .none;
     f.status = .parked;
@@ -480,22 +562,159 @@ pub fn park(obj: usize, fd: posix.fd_t, events: i16, ms: i64) E!Wake {
         var rounds: u64 = 0;
         while (f.status == .parked and rounds < std.math.maxInt(u64)) : (rounds += 1) {
             pollOwn(f) catch |e| {
+                @import("lib_proc.zig").disarmFiber(cur);
                 f.status = .running;
+                f.obj = 0;
+                f.fd = -1;
+                f.io_op = .none;
                 return e;
             };
         }
         f.status = .running;
     } else {
         schedule() catch |e| {
+            @import("lib_proc.zig").disarmFiber(cur);
             f.obj = 0;
             f.fd = -1;
+            f.io_op = .none;
             return e;
         };
     }
+    @import("lib_proc.zig").disarmFiber(cur);
     f.obj = 0;
     f.fd = -1;
+    f.io_op = .none;
     if (f.woke == .deadlock) return deadlockError();
     return f.woke;
+}
+
+fn syncRead(fd: posix.fd_t, buf: []u8) IoResult {
+    while (true) {
+        const rc = linux.read(fd, buf.ptr, @min(buf.len, 0x7ffff000));
+        switch (linux.errno(rc)) {
+            .SUCCESS => return .{ .ok = rc },
+            .INTR => continue,
+            else => |e| return .{ .err = e },
+        }
+    }
+}
+
+fn syncWrite(fd: posix.fd_t, data: []const u8) IoResult {
+    while (true) {
+        const rc = linux.write(fd, data.ptr, @min(data.len, 0x7ffff000));
+        switch (linux.errno(rc)) {
+            .SUCCESS => return .{ .ok = rc },
+            .INTR => continue,
+            else => |e| return .{ .err = e },
+        }
+    }
+}
+
+/// Reads from fd into buf while letting other fibers, pumps and watched
+/// descriptors run. Under io_uring submits IORING_OP_READ directly (1 syscall),
+/// falling back cleanly to POLL_ADD + read on O_NONBLOCK fds or when io_uring
+/// is disabled. Guarantees the kernel no longer references buf before returning.
+pub fn parkRead(fd: posix.fd_t, buf: []u8, ms: i64) E!IoResult {
+    if (buf.len == 0) return .{ .ok = 0 };
+    const lp = @import("lib_proc.zig");
+    if (!lp.usingUring()) {
+        const w = try park(0, fd, posix.POLL.IN, ms);
+        if (w == .timeout) return .timeout;
+        return syncRead(fd, buf);
+    }
+    const f = &fibers[cur];
+    f.obj = 0;
+    f.fd = fd;
+    f.events = posix.POLL.IN;
+    f.revents = 0;
+    f.io_op = .read;
+    f.io_ptr = buf.ptr;
+    f.io_const_ptr = null;
+    f.io_len = @min(buf.len, 0x7ffff000);
+    f.io_res = io_fallback_poll;
+    f.deadline = if (ms < 0) -1 else sys.milliTimestamp() + ms;
+    f.woke = .none;
+    f.status = .parked;
+    try waitParked(f);
+    const woke = f.woke;
+    const res = f.io_res;
+    f.io_op = .none;
+    f.io_ptr = null;
+    f.io_len = 0;
+    if (woke == .deadlock) return deadlockError();
+    if (woke == .timeout) return .timeout;
+    if (res == io_fallback_poll) return syncRead(fd, buf);
+    if (res < 0) return .{ .err = @enumFromInt(-res) };
+    return .{ .ok = @intCast(res) };
+}
+
+/// Writes data to fd while letting other fibers, pumps and watched descriptors
+/// run. Under io_uring submits IORING_OP_WRITE directly (1 syscall), falling
+/// back cleanly on O_NONBLOCK fds or when io_uring is disabled.
+pub fn parkWrite(fd: posix.fd_t, data: []const u8, ms: i64) E!IoResult {
+    if (data.len == 0) return .{ .ok = 0 };
+    const lp = @import("lib_proc.zig");
+    if (!lp.usingUring()) {
+        const w = try park(0, fd, posix.POLL.OUT, ms);
+        if (w == .timeout) return .timeout;
+        return syncWrite(fd, data);
+    }
+    const f = &fibers[cur];
+    f.obj = 0;
+    f.fd = fd;
+    f.events = posix.POLL.OUT;
+    f.revents = 0;
+    f.io_op = .write;
+    f.io_ptr = null;
+    f.io_const_ptr = data.ptr;
+    f.io_len = @min(data.len, 0x7ffff000);
+    f.io_res = io_fallback_poll;
+    f.deadline = if (ms < 0) -1 else sys.milliTimestamp() + ms;
+    f.woke = .none;
+    f.status = .parked;
+    try waitParked(f);
+    const woke = f.woke;
+    const res = f.io_res;
+    f.io_op = .none;
+    f.io_const_ptr = null;
+    f.io_len = 0;
+    if (woke == .deadlock) return deadlockError();
+    if (woke == .timeout) return .timeout;
+    if (res == io_fallback_poll) return syncWrite(fd, data);
+    if (res < 0) return .{ .err = @enumFromInt(-res) };
+    return .{ .ok = @intCast(res) };
+}
+
+fn waitParked(f: *Fiber) E!void {
+    if (pinned()) {
+        var rounds: u64 = 0;
+        while (f.status == .parked and rounds < std.math.maxInt(u64)) : (rounds += 1) {
+            pollOwn(f) catch |e| {
+                @import("lib_proc.zig").disarmFiber(cur);
+                f.status = .running;
+                f.obj = 0;
+                f.fd = -1;
+                f.io_op = .none;
+                f.io_ptr = null;
+                f.io_const_ptr = null;
+                return e;
+            };
+        }
+        f.status = .running;
+    } else {
+        schedule() catch |e| {
+            @import("lib_proc.zig").disarmFiber(cur);
+            f.obj = 0;
+            f.fd = -1;
+            f.io_op = .none;
+            f.io_ptr = null;
+            f.io_const_ptr = null;
+            return e;
+        };
+    }
+    @import("lib_proc.zig").disarmFiber(cur);
+    f.obj = 0;
+    f.fd = -1;
 }
 
 /// A wait Thread.interrupt ends, as Java's sleep, Object.wait and the
@@ -549,11 +768,20 @@ pub fn fiberOfDelay(d: *value.Delay) ?usize {
 }
 
 fn pollOwn(f: *Fiber) E!void {
-    var fds = [1]posix.pollfd{.{ .fd = f.fd, .events = f.events, .revents = 0 }};
     const now = sys.milliTimestamp();
     const ms: i32 = if (f.deadline < 0) -1 else @intCast(@min(std.math.maxInt(i32), @max(0, f.deadline - now)));
     const lp = @import("lib_proc.zig");
     if (f.fd < 0 and ms < 0 and !lp.hasWork()) return deadlockError();
+    if (lp.usingUring()) {
+        if (f.fd >= 0) armParkedFiber(cur, f);
+        _ = try lp.uringRound(ms);
+        if (f.status == .parked and f.deadline >= 0 and sys.milliTimestamp() >= f.deadline) {
+            f.status = .ready;
+            f.woke = .timeout;
+        }
+        return;
+    }
+    var fds = [1]posix.pollfd{.{ .fd = f.fd, .events = f.events, .revents = 0 }};
     _ = try lp.pollRound(if (f.fd >= 0) fds[0..1] else fds[0..0], ms);
     if (f.fd >= 0 and fds[0].revents != 0) {
         f.status = .ready;

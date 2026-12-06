@@ -400,6 +400,7 @@ fn runChecked() !void {
         if (heap.coll_lo == heap.heap_base) heap.seal();
         // A builder's heap is saved whole: no collection may reuse it.
         if (!nsi.building) {
+            @import("lib_proc.zig").initRing();
             if (std.c.getenv("FBB_ARENA") != null) heap.enterArena() else gc.enable();
         }
     }
@@ -568,4 +569,5 @@ test {
     _ = @import("hash.zig");
     _ = @import("value.zig");
     _ = @import("memcap.zig");
+    _ = @import("uring.zig");
 }

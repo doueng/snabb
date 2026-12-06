@@ -115,6 +115,11 @@ pub const pump_wait_ms: i64 = 60_000;
 /// Sockets a server in the script watches at once (lib_proc.zig): its
 /// listening sockets and open connections.
 pub const watch_fds_max: usize = 256;
+/// io_uring ring capacities (uring.zig): SQ flushes automatically when full,
+/// and 1024 CQEs cover concurrent fibers, pumps and watched sockets without
+/// overflowing in typical workloads while keeping ring memory small (~48 KB).
+pub const uring_sq_entries: u16 = 256;
+pub const uring_cq_entries: u32 = 1024;
 /// What one pump may collect from a child's output.
 pub const capture_bytes_max: usize = 1 << 30;
 /// Arguments, or environment variables, of one child process.

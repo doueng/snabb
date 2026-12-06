@@ -59,6 +59,9 @@ if [ -x build/snabb ]; then
   test/runtime/memcap.sh
   # What a long-running snabb gives back: dead regexes, children's pipes.
   FBB_GC_BUDGET_KB=4096 build/snabb test/runtime/leaks.clj
+  # io_uring scheduler and proactive I/O edge cases (and poll fallback parity).
+  build/snabb test/runtime/uring.clj
+  FBB_NO_URING=1 build/snabb test/runtime/uring.clj
   # A dead server's keep-alive connection is not handed out again.
   build/snabb test/runtime/http_pool.clj build/snabb
   # gzip and deflate responses of every shape, as Java inflates them (T316).

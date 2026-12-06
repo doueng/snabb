@@ -168,10 +168,15 @@ fn pull(r: *value.Record, all: bool) E!bool {
         const lp = @import("lib_proc.zig");
         var buf: [65536]u8 = undefined;
         while (true) {
-            if (fiber.live > 0 or lp.hasWork()) {
-                _ = try fiber.park(0, fd, std.posix.POLL.IN, -1);
-            }
-            const n = rt.readFd(fd, &buf) catch |e| switch (e) {
+            const n: usize = if (fiber.live > 0 or lp.hasWork()) switch (try fiber.parkRead(fd, &buf, -1)) {
+                .ok => |read_n| read_n,
+                .timeout => continue,
+                .err => |e| switch (e) {
+                    .AGAIN => continue,
+                    .BADF, .INVAL => return err.throwf(.IOException, "Stream Closed", .{}),
+                    else => 0,
+                },
+            } else rt.readFd(fd, &buf) catch |e| switch (e) {
                 error.WouldBlock => {
                     _ = try fiber.park(0, fd, std.posix.POLL.IN, -1);
                     continue;

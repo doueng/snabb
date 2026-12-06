@@ -424,10 +424,14 @@ fn readExact(fd: posix.fd_t, dst: []u8) E!usize {
     const rt = @import("rt.zig");
     var got: usize = 0;
     while (got < dst.len) {
-        if (fiber.live > 0 or lp.hasWork()) {
-            _ = try fiber.park(0, fd, posix.POLL.IN, -1);
-        }
-        const n = rt.readFd(fd, dst[got..]) catch |e| switch (e) {
+        const n: usize = if (fiber.live > 0 or lp.hasWork()) switch (try fiber.parkRead(fd, dst[got..], -1)) {
+            .ok => |k| k,
+            .timeout => continue,
+            .err => |e| switch (e) {
+                .AGAIN => continue,
+                else => return err.throwf(.IOException, "read-fd: {s}", .{@tagName(e)}),
+            },
+        } else rt.readFd(fd, dst[got..]) catch |e| switch (e) {
             error.WouldBlock => {
                 _ = try fiber.park(0, fd, posix.POLL.IN, -1);
                 continue;
