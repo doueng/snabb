@@ -86,6 +86,11 @@ if [ -x build/snabb ]; then
   # Property tests for VM/JIT parity, minor-GC write barriers, HostIC, flat and parallel.
   build/snabb test/runtime/vm_jit_gc_props.clj build/snabb
   FBB_GC_VERIFY=1 FBB_GC_BUDGET_KB=64 build/snabb test/runtime/vm_jit_gc_props.clj build/snabb
+  # At a real terminal, a Rex pane (guix's desktop/build/rexdrive): read-line
+  # reads what is typed, Ctrl+C ends a script with 130, a shell child gets
+  # the terminal. Exit 2 means no rexdrive was found: skipped.
+  status=0; bb test/rex_cli.clj build/snabb || status=$?
+  if [ $status = 2 ]; then echo 'skip rex_cli: no rexdrive (REXDRIVE)'; elif [ $status != 0 ]; then exit $status; fi
 else
   echo 'diff snabb: not built (stage 1)'
 fi
