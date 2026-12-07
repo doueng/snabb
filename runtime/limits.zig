@@ -14,9 +14,10 @@ pub const code_bytes_max: usize = 1 << 30;
 // sized to fit it, down to these floors; a cap that cannot hold them is
 // refused at start with a message naming the cap.
 
-/// The smallest heap: the core image's permanent part (80 MB, image.zig
-/// refuses to save a bigger one) and 48 MB to run in.
-pub const heap_bytes_min: usize = 128 << 20;
+/// The smallest heap: the core image's permanent part (up to 128 MB,
+/// image.zig refuses to save a bigger one) and 32 MB to run in. An embedder's
+/// image (Tern's, with its Clojure compiled in) counts against it.
+pub const heap_bytes_min: usize = 160 << 20;
 /// The heap's block, here so memcap can size the heap's tables (heap.zig).
 pub const heap_block_bytes: usize = 32 << 10;
 /// The collector's mark stack has one entry per this many heap bytes; a

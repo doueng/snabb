@@ -41,7 +41,7 @@ done
 run hello 128 1 'address-space limit (ulimit -v) is 128 MB' -e '(println :hi)'
 run hello 256 1 'needs at least' -e '(println :hi)'
 
-# memory.max: the heap is kept to 3/4 of it, not under the 128 MB floor.
+# memory.max: the heap is kept to 3/4 of it, not under the 160 MB floor.
 cg=$(sed -n 's/^0:://p' /proc/self/cgroup)
 mkdir -p "$tmp/cg$cg"
 echo 536870912 > "$tmp/cg$cg/memory.max"
@@ -54,8 +54,8 @@ else
 fi
 echo 134217728 > "$tmp/cg$cg/memory.max"
 out=$(FBB_STATS=1 FBB_CGROUP_ROOT="$tmp/cg" "$snabb" test/runtime/memcap_workload.clj 2>&1)
-if grep -q 'snabb sizes: heap 128 MB' <<<"$out" && grep -q ':ok' <<<"$out"; then
-  echo 'ok   memory.max 128 MB: heap 128 MB, workload'
+if grep -q 'snabb sizes: heap 160 MB' <<<"$out" && grep -q ':ok' <<<"$out"; then
+  echo 'ok   memory.max 128 MB: heap 160 MB (the floor), workload'
 else
   echo "FAIL memory.max 128 MB: $out" | tail -15; fails=$((fails + 1))
 fi
