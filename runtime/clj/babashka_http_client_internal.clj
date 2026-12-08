@@ -11,7 +11,7 @@
    [clojure.java.io :as io]
    [clojure.string :as str])
   (:import
-   [java.net URI URLEncoder Authenticator PasswordAuthentication]
+   [java.net URI Authenticator PasswordAuthentication]
    [java.net.http
     HttpClient
     HttpClient$Builder
@@ -28,7 +28,6 @@
    [java.time Duration]
    [java.util.concurrent CompletableFuture]
    [java.util.function Function Supplier]
-   [java.util.function Supplier]
    [javax.net.ssl KeyManagerFactory TrustManagerFactory SSLContext TrustManager]))
 
 (set! *warn-on-reflection* true)
@@ -56,26 +55,17 @@
       (doto (KeyStore/getInstance store-type)
         (.load kss (char-array store-pass))))))
 
-(def has-extended? (resolve 'javax.net.ssl.X509ExtendedTrustManager))
+(def has-extended? nil)
 
 (defmacro if-has-extended [then else]
   (if has-extended? then else))
 
 (def insecure-tm
   (delay
-    (if-has-extended
-     (proxy [javax.net.ssl.X509ExtendedTrustManager] []
-       (checkClientTrusted
-         ([_ _])
-         ([_ _ _]))
-       (checkServerTrusted
-         ([_ _])
-         ([_ _ _]))
-       (getAcceptedIssuers [] (into-array X509Certificate [])))
-     (reify javax.net.ssl.X509TrustManager
-       (checkClientTrusted [_ _ _])
-       (checkServerTrusted [_ _ _])
-       (getAcceptedIssuers [_] (into-array X509Certificate []))))))
+    (reify javax.net.ssl.X509TrustManager
+      (checkClientTrusted [_ _ _])
+      (checkServerTrusted [_ _ _])
+      (getAcceptedIssuers [_] (into-array X509Certificate [])))))
 
 (defn ->SSLContext
   [v]
@@ -261,20 +251,8 @@
     (throw (ex-info (str "Don't know how to convert " (type body) "to body")
                     {:body body}))))
 
-(defn- url-encode
-  "Returns an UTF-8 URL encoded version of the given string."
-  [^String unencoded]
-  (URLEncoder/encode unencoded "UTF-8"))
-
 (defn map->form-params [form-params-map]
-  (loop [params* (transient [])
-         kvs (seq form-params-map)]
-    (if kvs
-      (let [[k v] (first kvs)
-            v (url-encode (str v))
-            param (str (url-encode (aux/coerce-key k)) "=" v)]
-        (recur (conj! params* param) (next kvs)))
-      (str/join "&" (persistent! params*)))))
+  (#'interceptors/map->form-params form-params-map))
 
 (defn ->request-builder ^HttpRequest$Builder [opts]
   (let [{:keys [expect-continue

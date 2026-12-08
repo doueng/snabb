@@ -117,11 +117,6 @@
   (let [init (case kind :regex "#\"" :string \")]
     (eof-error rdr "Unexpected EOF reading " (name kind) " starting " (apply str init start) ".")))
 
-(defn throw-invalid-unicode-char[rdr token]
-  (throw
-   (illegal-arg-error rdr
-                      "Invalid unicode character \\" token ".")))
-
 (defn throw-invalid-unicode-digit-in-token [rdr ch token]
   (throw
    (illegal-arg-error rdr
@@ -185,13 +180,6 @@
    (i/inspect target)
    ". "
    "Metadata can only be applied to IMetas."))
-
-(defn throw-feature-not-keyword [rdr feature]
-  (reader-error
-   rdr
-   "Feature cannot be "
-   (i/inspect feature)
-   ". Features must be keywords."))
 
 (defn throw-ns-map-no-map [rdr ns-name]
   (reader-error rdr "Namespaced map with namespace " ns-name " does not specify a map."))

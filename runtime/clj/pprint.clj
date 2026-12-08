@@ -60,14 +60,6 @@
         [acc new-context]
        (recur new-context (conj acc result))))))
 
-(defn- consume-while [func initial-context]
-  (loop [context initial-context
-         acc []]
-    (let [[result continue new-context] (apply func [context])]
-      (if (not continue)
-        [acc context]
-       (recur new-context (conj acc result))))))
-
 (defn- unzip-map
   "Take a map that has pairs in the value slots and produce a pair of
   maps, the first having all the first elements of the pairs and the
@@ -115,18 +107,6 @@
        pos
        (recur (inc pos))))))
 
-(defn- prerr
-  "Println to *err*"
-  [& args]
-  (binding [*out* *err*]
-    (apply println args)))
-
-(defmacro ^{:private true} prlabel
-  "Print args to *err* in name = value format"
-  [prefix arg & more-args]
-  `(prerr ~@(cons (list 'quote prefix) (mapcat #(list (list 'quote %) "=" %)
-                                                (cons arg (seq more-args))))))
-
 ;; Flush the pretty-print buffer without flushing the underlying stream
 (definterface PrettyFlush
   (^void ppflush []))
@@ -165,18 +145,8 @@
 (defn- get-column [this]
   (get-field this :cur))
 
-(defn- get-line [this]
-  (get-field this :line))
-
 (defn- get-max-column [this]
   (get-field this :max))
-
-(defn- set-max-column [this new-max]
-  (dosync (set-field this :max new-max))
-  nil)
-
-(defn- get-writer [this]
-  (get-field this :base))
 
 (defn- c-write-char [^Writer this ^Integer c]
   (dosync (if (= c (int \newline))
@@ -466,17 +436,6 @@
   (let [pre (seq (take-while #(not (nl-t? %)) tokens))]
     [pre (seq (drop (count pre) tokens))]))
 
-;;; Methods for showing token strings for debugging
-
-(defmulti ^{:private true} tok :type-tag)
-(defmethod tok :nl-t [token]
-  (:type token))
-(defmethod tok :buffer-blob [token]
-  (str \" (:data token) (:trailing-white-space token) \"))
-(defmethod tok :default [token]
-  (:type-tag token))
-(defn- toks [toks] (map tok toks))
-
 ;;; write-token-string is called when the set of tokens in the buffer
 ;;; is longer than the available space on the line
 
@@ -711,12 +670,6 @@
 (defn- get-miser-width [^Writer this]
   (getf :miser-width))
 
-(defn- set-miser-width [^Writer this new-miser-width]
-  (dosync (setf :miser-width new-miser-width)))
-
-(defn- set-logical-block-callback [^Writer this f]
-  (dosync (setf :logical-block-callback f)))
-
 ;; ---------------------------------------------------------------- pprint_base
 
 ;;; pprint_base.clj -- part of the pretty printer for Clojure
@@ -781,12 +734,6 @@ levels of nesting.",
  ^{:private true,
    :doc "Mark circular structures (N.B. This is not yet used)"}
  *print-circle* nil)
-
-;;; TODO: should we just use *print-dup* here?
-(def ^:dynamic
- ^{:private true,
-   :doc "Mark repeated structures rather than repeat them (N.B. This is not yet used)"}
- *print-shared* nil)
 
 (def ^:dynamic
  ^{:doc "Don't print namespaces with symbols. This is particularly useful when 
@@ -1114,8 +1061,6 @@ for use in pretty-printer dispatch functions."
        (if (or (not *print-length*) (< ~count-var *print-length*))
          (do ~@mod-body)
          (.write ^java.io.Writer *out* "...")))))
-
-nil
 
 ;; ---------------------------------------------------------------- cl_format
 

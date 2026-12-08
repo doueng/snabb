@@ -93,10 +93,6 @@
     (.putAll (as-string-map env)))
   pb)
 
-(defn- debug [& strs]
-  (binding [*out* *err*]
-    (println (str/join " " strs))))
-
 (defn check
   "Takes a process, waits until is finished and throws if exit code is non-zero."
   [proc]

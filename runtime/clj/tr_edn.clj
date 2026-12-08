@@ -17,15 +17,15 @@
 (ns ^{:doc "An EDN reader in clojure"
       :author "Bronsa"}
   snabb.tools-reader.edn
-  (:refer-clojure :exclude [read read-string char default-data-readers])
+  (:refer-clojure :exclude [read char default-data-readers])
   (:require [snabb.tools-reader.reader-types :refer
              [read-char unread peek-char indexing-reader?
-              get-line-number get-column-number get-file-name string-push-back-reader]]
+              get-line-number get-column-number get-file-name]]
             [snabb.tools-reader.impl.utils :refer
-             [char ex-info? whitespace? numeric? desugar-meta namespace-keys second']]
+             [char ex-info? whitespace? numeric? desugar-meta namespace-keys]]
             [snabb.tools-reader.impl.commons :refer :all]
             [snabb.tools-reader.impl.errors :as err])
-  (:import (clojure.lang PersistentHashSet IMeta RT PersistentVector)))
+  (:import (clojure.lang IMeta PersistentVector)))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; helpers
@@ -302,11 +302,6 @@
           (err/throw-invalid reader :keyword (str \: token))))
       (err/throw-single-colon reader))))
 
-(defn- wrapping-reader
-  [sym]
-  (fn [rdr _ opts]
-    (list sym (read rdr true nil opts))))
-
 (defn- read-meta
   [rdr _ opts]
   (let [m (desugar-meta (read rdr true nil opts))]
@@ -453,16 +448,3 @@
                                      :column (get-column-number reader)
                                      :file   (get-file-name reader)}))
                            e)))))))
-
-(defn read-string
-  "Reads one object from the string s.
-   Returns nil when s is nil or empty.
-
-   Reads data in the edn format (subset of Clojure data):
-   http://edn-format.org
-
-   opts is a map as per snabb.tools-reader.edn/read"
-  ([s] (read-string {:eof nil} s))
-  ([opts s]
-     (when (and s (not (identical? s "")))
-       (read opts (string-push-back-reader s)))))

@@ -12,13 +12,11 @@
 ;;   You must not remove this notice, or any other, from this software.
 
 (ns snabb.tools-reader.impl.commons
-  (:refer-clojure :exclude [char])
   (:require [snabb.tools-reader.reader-types :refer [peek-char read-char]]
             [snabb.tools-reader.impl.errors :refer [reader-error]]
-            [snabb.tools-reader.impl.utils :refer [numeric? newline? char]])
+            [snabb.tools-reader.impl.utils :refer [numeric? newline?]])
   (:import (clojure.lang BigInt Numbers)
-           (java.util.regex Pattern Matcher)
-           java.lang.reflect.Constructor))
+           (java.util.regex Pattern Matcher)))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; helpers

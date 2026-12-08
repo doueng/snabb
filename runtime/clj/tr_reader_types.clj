@@ -21,7 +21,7 @@
   (:refer-clojure :exclude [char read-line])
   (:require [snabb.tools-reader.impl.utils :refer [char whitespace? newline? make-var]])
   (:import clojure.lang.LineNumberingPushbackReader
-           (java.io InputStream BufferedReader Closeable)))
+           (java.io BufferedReader Closeable)))
 
 (defmacro ^:private update! [what f]
   (list 'set! what (list f what)))
@@ -63,27 +63,6 @@
   (peek-char [reader]
     (when (> s-len s-pos)
       (nth s s-pos))))
-
-(deftype InputStreamReader [^InputStream is ^:unsynchronized-mutable ^"[B" buf]
-  Reader
-  (read-char [reader]
-    (if buf
-      (let [c (aget buf 0)]
-        (set! buf nil)
-        (char c))
-      (let [c (.read is)]
-        (when (>= c 0)
-          (char c)))))
-  (peek-char [reader]
-    (when-not buf
-      (set! buf (byte-array 1))
-      (when (== -1 (.read is buf))
-        (set! buf nil)))
-    (when buf
-      (char (aget buf 0))))
-  Closeable
-  (close [this]
-    (.close is)))
 
 (deftype PushbackReader
     [rdr ^"[Ljava.lang.Object;" buf ^long buf-len ^:unsynchronized-mutable ^long buf-pos]
@@ -355,18 +334,6 @@
   ([^String s buf-len]
    (push-back-reader (string-reader s) buf-len)))
 
-(defn ^Closeable input-stream-reader
-  "Creates an InputStreamReader from an InputStream"
-  [is]
-  (InputStreamReader. is nil))
-
-(defn ^Closeable input-stream-push-back-reader
-  "Creates a PushbackReader from a given InputStream"
-  ([is]
-   (input-stream-push-back-reader is 1))
-  ([^InputStream is buf-len]
-   (push-back-reader (input-stream-reader is) buf-len)))
-
 (defn ^Closeable indexing-push-back-reader
   "Creates an IndexingPushbackReader from a given string or PushbackReader"
   ([s-or-rdr]
@@ -422,9 +389,3 @@
             (not (whitespace? (peek-char ~reader))))
      (log-source* ~reader (^:once fn* [] ~@body))
      (do ~@body)))
-
-(defn line-start?
-  "Returns true if rdr is an IndexingReader and the current char starts a new line"
-  [rdr]
-  (when (indexing-reader? rdr)
-    (== 1 (int (get-column-number rdr)))))

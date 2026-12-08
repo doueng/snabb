@@ -226,9 +226,6 @@
     (snabb.impl/file-write-bytes* (abs p) bs (contains? opts "APPEND"))
     p))
 
-(defn- charset-of [args]
-  (or (first (filter #(not (or (some-> % class .isArray) (instance? LinkOption %))) args)) "UTF-8"))
-
 (defn- create-directory [p]
   (cond (stat p false) (throw (java.nio.file.FileAlreadyExistsException. (pstr p)))
         (snabb.impl/file-mkdir* (abs p)) p

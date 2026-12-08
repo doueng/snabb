@@ -769,7 +769,6 @@
 (defn future-cancelled? [f] (if (future? (as-future* f)) (snabb.impl/future-cancelled?* f) (.isCancelled f)))
 ;; No agent threads run here, so there are none to stop.
 (defn shutdown-agents [] nil)
-(defmacro io! [& body] `(do ~@body))
 (defmacro locking [x & body]
   `(let [lockee# ~x]
      (snabb.impl/monitor-enter* lockee#)
@@ -1230,8 +1229,6 @@
       (throw (new IllegalArgumentException (str "Protocol not found: " proto))))
     (swap! (:impls proto) update atype merge mmap))
   nil)
-(defn- emit-impl* [[p & fs]]
-  [p (zipmap (map #(keyword (name (first %))) fs) (map #(cons 'clojure.core/fn (next %)) fs))])
 (defn- parse-impls* [specs]
   (loop [ret {} s specs]
     (if (seq s)

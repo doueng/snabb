@@ -694,9 +694,6 @@
       (write-indent out options)))
   (.append out \]))
 
-(defn- write-bignum [x ^Appendable out options]
-  (.append out (str x)))
-
 (defn- write-float [^Float x ^Appendable out options]
   (cond (.isInfinite x)
         (throw (Exception. "JSON error: cannot write infinite Float"))
@@ -763,15 +760,15 @@
 (extend java.lang.Float        JSONWriter {:-write write-float})
 (extend java.lang.Double       JSONWriter {:-write write-double})
 (extend clojure.lang.Ratio     JSONWriter {:-write write-ratio})
-(extend java.math.BigInteger   JSONWriter {:-write write-bignum})
-(extend java.math.BigDecimal   JSONWriter {:-write write-bignum})
+(extend java.math.BigInteger   JSONWriter {:-write write-plain})
+(extend java.math.BigDecimal   JSONWriter {:-write write-plain})
 (extend java.util.concurrent.atomic.AtomicInteger JSONWriter {:-write write-plain})
 (extend java.util.concurrent.atomic.AtomicLong    JSONWriter {:-write write-plain})
 (extend java.util.UUID         JSONWriter {:-write write-uuid})
 (extend java.time.Instant      JSONWriter {:-write write-instant})
 (extend java.util.Date         JSONWriter {:-write write-date})
 (extend java.sql.Date          JSONWriter {:-write write-sql-date})
-(extend clojure.lang.BigInt    JSONWriter {:-write write-bignum})
+(extend clojure.lang.BigInt    JSONWriter {:-write write-plain})
 
 ;; Symbols, Keywords, and Strings
 (extend clojure.lang.Named     JSONWriter {:-write write-named})

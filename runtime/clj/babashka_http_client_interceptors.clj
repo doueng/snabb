@@ -19,13 +19,6 @@
 
 (set! *warn-on-reflection* true)
 
-(defn- coerce-key
-  "Coerces a key to str"
-  [k]
-  (if (keyword? k)
-    (-> k str (subs 1))
-    (str k)))
-
 (defn- url-encode
   "Returns an UTF-8 URL encoded version of the given string."
   [^String unencoded]
@@ -37,7 +30,7 @@
     (if kvs
       (let [[k v] (first kvs)
             v (url-encode (str v))
-            param (str (url-encode (coerce-key k)) "=" v)]
+            param (str (url-encode (aux/coerce-key k)) "=" v)]
         (recur (conj! params* param) (next kvs)))
       (str/join "&" (persistent! params*)))))
 
@@ -97,7 +90,7 @@
                           (map (fn [v]
                                  [k v]) v)
                           (rest kvs)))
-          (recur (conj! params* (str (url-encode (coerce-key k))
+          (recur (conj! params* (str (url-encode (aux/coerce-key k))
                                      "="
                                      (url-encode (str v)))) (next kvs))))
       (str/join "&" (persistent! params*)))))

@@ -19,9 +19,7 @@
 ;; contributions and suggestions.
 
 (ns clojure.test
-  (:require [clojure.template :as temp]
-            [clojure.stacktrace :as stack]
-            [clojure.string :as str]))
+  (:require [clojure.template :as temp]))
 
 ;; Nothing is marked "private" here, so you can rebind things to plug
 ;; in your own testing or reporting frameworks.
