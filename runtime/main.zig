@@ -3,7 +3,7 @@
 //! and loads clojure.core's Clojure part (core.clj, embedded), then runs
 //! the script on a thread with a stack sized for limits.call_depth_max.
 const std = @import("std");
-const sys = @import("sys.zig");
+const sys = @import("sys");
 const value = @import("value.zig");
 const heap = @import("heap.zig");
 const gc = @import("gc.zig");

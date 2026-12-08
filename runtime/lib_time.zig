@@ -2,7 +2,7 @@
 //! clock to the microsecond, and a zone's UTC offset and abbreviation at
 //! an instant, read by musl from the zone's TZif file.
 const std = @import("std");
-const sys = @import("sys.zig");
+const sys = @import("sys");
 const value = @import("value.zig");
 const err = @import("err.zig");
 const coll = @import("coll.zig");

@@ -6,7 +6,7 @@
 //! emits direct tagged-fixnum arithmetic with hardware overflow checks (b.vs),
 //! and emits direct native `bl` calls for self-recursion.
 const std = @import("std");
-const sys = @import("sys.zig");
+const sys = @import("sys");
 const builtin = @import("builtin");
 const posix = std.posix;
 const value = @import("value.zig");

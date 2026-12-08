@@ -17,7 +17,7 @@
 //! allocated, so collecting costs about one scanned word per allocated
 //! word, plus sweeping the side tables (1/64 of the heap's bytes).
 const std = @import("std");
-const sys = @import("sys.zig");
+const sys = @import("sys");
 const builtin = @import("builtin");
 const heap = @import("heap.zig");
 const limits = @import("limits.zig");

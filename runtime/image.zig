@@ -13,7 +13,7 @@
 //! The trailer (the image's length and a magic) ends the file, so the
 //! image is found from the end of /proc/self/exe.
 const std = @import("std");
-const sys = @import("sys.zig");
+const sys = @import("sys");
 const heap = @import("heap.zig");
 const ns = @import("ns.zig");
 const rt = @import("rt.zig");

@@ -7,7 +7,7 @@
 //! an I/O path, not a hot one, and every allocation is freed by the call
 //! that made it except the client's CA bundle and connection pool.
 const std = @import("std");
-const sys = @import("sys.zig");
+const sys = @import("sys");
 const value = @import("value.zig");
 const err = @import("err.zig");
 const coll = @import("coll.zig");

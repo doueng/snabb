@@ -2,7 +2,7 @@
 //! each native is one system call on a path string, and the classes around
 //! them are Clojure. Names are snabb.impl/file-*.
 const std = @import("std");
-const sys = @import("sys.zig");
+const sys = @import("sys");
 const value = @import("value.zig");
 const err = @import("err.zig");
 const limits = @import("limits.zig");

@@ -2,7 +2,7 @@
 //! predicates, collections. The rest of clojure.core is Clojure in
 //! core.clj. Every native checks its argument count with SCI's message.
 const std = @import("std");
-const sys = @import("sys.zig");
+const sys = @import("sys");
 const value = @import("value.zig");
 const heap = @import("heap.zig");
 const err = @import("err.zig");

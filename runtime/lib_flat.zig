@@ -10,7 +10,7 @@
 //! Also supports zero-copy IPC over pipes/memfds (write-fd, read-fd, memfd)
 //! and explicit unmapping (unmap!, mapped-bytes) for long-lived shells/daemons.
 const std = @import("std");
-const sys = @import("sys.zig");
+const sys = @import("sys");
 const value = @import("value.zig");
 const err = @import("err.zig");
 const num = @import("num.zig");

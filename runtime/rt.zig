@@ -1,7 +1,7 @@
 //! Runtime glue: metadata, invoking non-fn values, class-of, the current
 //! namespace, print limits, loading source and require.
 const std = @import("std");
-const sys = @import("sys.zig");
+const sys = @import("sys");
 const value = @import("value.zig");
 const heap = @import("heap.zig");
 const err = @import("err.zig");

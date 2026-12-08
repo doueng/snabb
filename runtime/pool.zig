@@ -3,7 +3,7 @@
 //! tree du, parallel file reads). Workers spawn lazily on first use, so
 //! short scripts and :idle pay zero threads and zero memory.
 const std = @import("std");
-const sys = @import("sys.zig");
+const sys = @import("sys");
 const posix = std.posix;
 const value = @import("value.zig");
 const heap = @import("heap.zig");

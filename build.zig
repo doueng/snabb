@@ -38,6 +38,10 @@ pub fn build(b: *std.Build) void {
         // afterwards would cut the image off (guix.scm).
         .strip = b.option(bool, "strip", "strip debug info (default false)"),
     });
+    // sys, the posix wrappers, is virke's (github.com/doueng/virke), shared
+    // with Tern, segel and skal; build.zig.zon pins it.
+    const virke = b.dependency("virke", .{ .target = target, .optimize = optimize });
+    mod.addImport("sys", virke.module("sys"));
     addPcre2(b, mod, pcre2_dir, null);
     addSqlite(b, mod, sqlite_dir);
     addZlib(b, mod, zlib_dir);
@@ -72,6 +76,7 @@ pub fn build(b: *std.Build) void {
     });
     // pcre2_c, the translated pcre2.h, is public too: an embedder that
     // matches with the same PCRE2 imports it (Tern's search).
+    embed_mod.addImport("sys", virke.module("sys"));
     addPcre2(b, embed_mod, pcre2_dir, "pcre2_c");
     addSqlite(b, embed_mod, sqlite_dir);
     addZlib(b, embed_mod, zlib_dir);

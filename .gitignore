@@ -4,3 +4,4 @@ build/
 .cpcache/
 .zig-cache/
 zig-out/
+zig-pkg/

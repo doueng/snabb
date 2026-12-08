@@ -3,7 +3,7 @@
 //! goes through one buffer flushed when full, on flush and at exit
 //! (docs/style.md: the printer writes into one buffer and flushes once).
 const std = @import("std");
-const sys = @import("sys.zig");
+const sys = @import("sys");
 const value = @import("value.zig");
 const heap = @import("heap.zig");
 const err = @import("err.zig");

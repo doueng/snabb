@@ -15,7 +15,7 @@
 //! overflow. Estimate: one getrlimit and two or three small file reads at
 //! start, about 20 us.
 const std = @import("std");
-const sys = @import("sys.zig");
+const sys = @import("sys");
 const limits = @import("limits.zig");
 
 pub const Sizes = struct {

@@ -42,7 +42,7 @@
 //! FBB_NS_IMAGE_DEBUG=1 says on stderr what a run mapped or why not, and
 //! what a builder excluded and why.
 const std = @import("std");
-const sys = @import("sys.zig");
+const sys = @import("sys");
 const posix = std.posix;
 const linux = std.os.linux;
 const heap = @import("heap.zig");

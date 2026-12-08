@@ -7,6 +7,7 @@
 ;; nothing calls it in place of bb.
 (use-modules (guix packages)
              (guix gexp)
+             (guix git-download)
              (guix monads)
              (guix store)
              (guix platform)
@@ -87,9 +88,30 @@
              (let ((b (apply (build-system-lower zig-build-system) args)))
                (and b (bag (inherit b) (build local-zig-build))))))))
 
+;; virke (github.com/doueng/virke), the Zig modules snabb shares with Tern,
+;; segel and skal, at the commit build.zig.zon pins: its source under
+;; src/zig, where zig-build-system's unpack-dependencies finds it and points
+;; build.zig.zon at the store copy. virke's own guix.scm runs its tests.
+(define virke
+  (let ((commit "7c9a24f8f5977133376979e26a4f59c7bf9d696a"))
+    (package
+      (name "virke")
+      (version "0.1.0")
+      (source (origin
+                (method git-fetch)
+                (uri (git-reference (url "https://github.com/doueng/virke") (commit commit)))
+                (file-name (git-file-name name version))
+                (sha256 (base32 "1plpir3wfrxrv5p2k7fvym0dmmq1ib7ds5slmp5kcziqqfarq23w"))))
+      (build-system zig-build-system)
+      (arguments (list #:zig zig-0.17 #:skip-build? #t #:tests? #f))
+      (home-page "https://github.com/doueng/virke")
+      (synopsis "Zig modules shared by snabb, Tern, segel and skal")
+      (description "virke's source, for zig-build-system.")
+      (license license:expat))))
+
 (define (source-file? file stat)
   ;; The checkout without build products, caches or VCS state.
-  (not (member (basename file) '(".zig-cache" "zig-out" "build" "results" ".jj" ".git" ".cpcache"))))
+  (not (member (basename file) '(".zig-cache" "zig-out" "zig-pkg" "build" "results" ".jj" ".git" ".cpcache"))))
 
 (define-public snabb
   (package
@@ -139,6 +161,7 @@
               (mkdir-p (string-append #$output "/bin"))
               (rename-file (string-append #$output "/snabb")
                            (string-append #$output "/bin/snabb")))))))
+    (native-inputs (list virke))
     (supported-systems '("aarch64-linux"))
     (home-page "https://github.com/doueng/snabb")
     (synopsis "Babashka-compatible Clojure scripting runtime that starts in a millisecond")

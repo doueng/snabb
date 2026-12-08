@@ -9,7 +9,7 @@
 //! are the page allocator's, outside the value heap, each freed when its
 //! pump is taken.
 const std = @import("std");
-const sys = @import("sys.zig");
+const sys = @import("sys");
 const value = @import("value.zig");
 const err = @import("err.zig");
 const coll = @import("coll.zig");

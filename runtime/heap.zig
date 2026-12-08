@@ -19,7 +19,7 @@
 //! The heap and the code arena sit at fixed addresses, so the core image
 //! (image.zig) maps back where it was saved with no pointer fix-ups.
 const std = @import("std");
-const sys = @import("sys.zig");
+const sys = @import("sys");
 const limits = @import("limits.zig");
 const err = @import("err.zig");
 const gc = @import("gc.zig");

@@ -3,7 +3,7 @@
 //! the canonical string for a UUID and epoch milliseconds for a Date, so
 //! equality and hashing come from the record machinery.
 const std = @import("std");
-const sys = @import("sys.zig");
+const sys = @import("sys");
 const value = @import("value.zig");
 const heap = @import("heap.zig");
 const err = @import("err.zig");

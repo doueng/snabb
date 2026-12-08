@@ -3,7 +3,7 @@
 //! their creation), vars and namespaces (vars.qnt), eval and require, and
 //! the java.lang statics the core needs.
 const std = @import("std");
-const sys = @import("sys.zig");
+const sys = @import("sys");
 const value = @import("value.zig");
 const heap = @import("heap.zig");
 const err = @import("err.zig");

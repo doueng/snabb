@@ -11,7 +11,7 @@
 //! core, no preemption: between two waits a fiber runs alone, so a check
 //! followed by a park loses no wakeup.
 const std = @import("std");
-const sys = @import("sys.zig");
+const sys = @import("sys");
 const builtin = @import("builtin");
 const posix = std.posix;
 const linux = std.os.linux;
