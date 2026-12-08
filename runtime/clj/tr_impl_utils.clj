@@ -12,71 +12,14 @@
 ;;   You must not remove this notice, or any other, from this software.
 
 (ns ^:skip-wiki snabb.tools-reader.impl.utils
-  (:refer-clojure :exclude [char reader-conditional tagged-literal]))
+  (:refer-clojure :exclude [char]))
 
 (defn char [x]
   (when x
     (clojure.core/char x)))
 
-(def <=clojure-1-7-alpha5
-  (let [{:keys [minor qualifier]} *clojure-version*]
-    (or (< minor 7)
-        (and (= minor 7)
-             (= "alpha"
-                (when qualifier
-                  (subs qualifier 0 (dec (count qualifier)))))
-             (<= (read-string (subs qualifier (dec (count qualifier))))
-                5)))))
-
-(defmacro compile-when [cond & then]
-  (when (eval cond)
-    `(do ~@then)))
-
 (defn ex-info? [ex]
   (instance? clojure.lang.ExceptionInfo ex))
-
-(compile-when <=clojure-1-7-alpha5
-  (defrecord TaggedLiteral [tag form])
-
-  (defn tagged-literal?
-    "Return true if the value is the data representation of a tagged literal"
-    [value]
-    (instance? snabb.tools_reader.impl.utils.TaggedLiteral value))
-
-  (defn tagged-literal
-    "Construct a data representation of a tagged literal from a
-       tag symbol and a form."
-    [tag form]
-    (snabb.tools_reader.impl.utils.TaggedLiteral. tag form))
-
-  (ns-unmap *ns* '->TaggedLiteral)
-  (ns-unmap *ns* 'map->TaggedLiteral)
-
-  (defmethod print-method snabb.tools_reader.impl.utils.TaggedLiteral [o ^java.io.Writer w]
-    (.write w "#")
-    (print-method (:tag o) w)
-    (.write w " ")
-    (print-method (:form o) w))
-
-  (defrecord ReaderConditional [splicing? form])
-  (ns-unmap *ns* '->ReaderConditional)
-  (ns-unmap *ns* 'map->ReaderConditional)
-
-  (defn reader-conditional?
-    "Return true if the value is the data representation of a reader conditional"
-    [value]
-    (instance? snabb.tools_reader.impl.utils.ReaderConditional value))
-
-  (defn reader-conditional
-    "Construct a data representation of a reader conditional.
-       If true, splicing? indicates read-cond-splicing."
-    [form splicing?]
-    (snabb.tools_reader.impl.utils.ReaderConditional. splicing? form))
-
-  (defmethod print-method snabb.tools_reader.impl.utils.ReaderConditional [o ^java.io.Writer w]
-    (.write w "#?")
-    (when (:splicing? o) (.write w "@"))
-    (print-method (:form o) w)))
 
 (defn whitespace?
   "Checks whether a given character is whitespace"

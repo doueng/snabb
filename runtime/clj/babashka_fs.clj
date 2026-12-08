@@ -92,7 +92,7 @@
                    nofollow-links
                    (conj LinkOption/NOFOLLOW_LINKS))))
 
-(declare absolutize normalize parent file-name win? exists?)
+(declare absolutize normalize parent file-name exists?)
 
 (defn real-path
   "Converts `path` into real path via [Path#toRealPath](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Path.html#toRealPath(java.nio.file.LinkOption...)).
@@ -305,11 +305,6 @@
                                       (accept [_ entry]
                                         (boolean (accept* entry)))))))))
 
-(def ^:private win?
-  (-> (System/getProperty "os.name")
-              (str/lower-case)
-              (str/includes? "win")))
-
 ;; Not defined in babashka so reload keeps its built-in list-dir: the source impl needs java.nio DirectoryStream, which babashka does not expose to interpreted code.
 (defn list-dir
      "Returns a vector of all paths in `dir`. For descending into subdirectories use [[glob]].
@@ -388,13 +383,10 @@
          results (atom (transient []))
          past-root? (volatile! nil)
          pattern (let [separator (when-not (str/ends-with? base-path file-separator)
-                                   (str (when win? "\\")
-                                        file-separator))]
+                                   file-separator)]
                    (str escaped-base-path
                         separator
-                        (if win?
-                          (str/replace pattern "/" "\\\\")
-                          pattern)))
+                        pattern))
          matcher (.getPathMatcher
                             (FileSystems/getDefault)
                             (str prefix ":" pattern))
@@ -463,9 +455,7 @@
   ([root-dir pattern opts]
    (let [recursive (:recursive opts
                                (or (str/includes? pattern "**")
-                                   (str/includes? pattern file-separator)
-                                   (when win?
-                                     (str/includes? pattern "/"))))
+                                   (str/includes? pattern file-separator)))
          hidden (:hidden opts (str/starts-with? pattern "."))]
      (match root-dir (str "glob:" pattern) (assoc opts :recursive recursive :hidden hidden)))))
 
@@ -595,13 +585,11 @@
 
 (defn- u+wx
   [f]
-  (if win?
-            (.setWritable (file f) true)
-            (let [^java.util.Set perms (posix-file-permissions f)
-                  p1 (.add perms PosixFilePermission/OWNER_WRITE)
-                  p2 (.add perms PosixFilePermission/OWNER_EXECUTE)]
-              (when (or p1 p2)
-                (set-posix-file-permissions f perms)))))
+  (let [^java.util.Set perms (posix-file-permissions f)
+        p1 (.add perms PosixFilePermission/OWNER_WRITE)
+        p2 (.add perms PosixFilePermission/OWNER_EXECUTE)]
+    (when (or p1 p2)
+      (set-posix-file-permissions f perms))))
 
 (defn starts-with?
   "Returns `true` if `this-path` starts with `other-path` via [Path#startsWith](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Path.html#startsWith(java.nio.file.Path)).
@@ -654,8 +642,7 @@
                                                          (Files/copy ^Path dir to-dir
                                                                      ^"[Ljava.nio.file.CopyOption;"
                                                                      copy-options)
-                                                         (when-not win?
-                                                           (u+wx to-dir))))
+                                                         (u+wx to-dir)))
                                                      :continue)
                                     :visit-file (fn [from-path _attrs]
                                                   (let [rel (relativize from from-path)
@@ -667,10 +654,9 @@
                                                   :continue)
                                     :post-visit-dir (fn [dir _ex]
                                                       (let [rel (relativize from dir)
-                                                            to-dir (path to rel)]
-                                                        (when-not win?
-                                                          (let [perms (posix-file-permissions (file dir))]
-                                                            (Files/setPosixFilePermissions to-dir perms)))
+                                                            to-dir (path to rel)
+                                                            perms (posix-file-permissions (file dir))]
+                                                        (Files/setPosixFilePermissions to-dir perms)
                                                         :continue))}))))
         target-dir)))
 
@@ -806,8 +792,6 @@
    (when (exists? root-path {:nofollow-links true})
      (walk-file-tree root-path
                              {:visit-file (fn [path _]
-                                            (when (and win? force)
-                                              (.setWritable (file path) true))
                                             (delete path)
                                             :continue)
                               :pre-visit-dir (fn [path _]
@@ -1151,40 +1135,22 @@
   Default is `[\"com\" \"exe\" \"bat\" \"cmd\"]`."
   ([program] (which program nil))
   ([program opts]
-   (let [exts (if win?
-                (let [exts (or (:win-exts opts)
-                               ["com" "exe" "bat" "cmd"])
-                      ext (extension program)]
-                  (if (and ext (contains? (set exts) ext))
-                    (into [nil] exts)
-                    exts))
-                [nil])
-         paths (or (:paths opts) (exec-paths))
+   (let [paths (or (:paths opts) (exec-paths))
          candidate-paths (if (filename-only? program)
                            paths
-                           [nil])]
+                           [nil])
+         program (str program)]
      (loop [paths candidate-paths
             results []]
        (if (seq paths)
          (let [p (first paths)
-               fs (loop [exts exts
-                         candidates []]
-                    (if (seq exts)
-                      (let [ext (first exts)
-                            program (str program (when ext (str "." ext)))
-                            f (if (relative? program)
-                                (path p program)
-                                (path program))]
-                        (if (and (executable? f) (not (directory? f)))
-                          (recur (rest exts)
-                                 (conj candidates f))
-                          (recur (rest exts)
-                                 candidates)))
-                      candidates))]
-           (if (seq fs)
+               f (if (relative? program)
+                   (path p program)
+                   (path program))]
+           (if (and (executable? f) (not (directory? f)))
              (if (:all opts)
-               (recur (rest paths) (into results fs))
-               (first fs))
+               (recur (rest paths) (conj results f))
+               f)
              (recur (rest paths) results)))
          (if (:all opts) results (first results)))))))
 
@@ -1490,7 +1456,7 @@
 (defn windows?
   "Returns `true` if OS is Windows."
   []
-  win?)
+  false)
 
 (defn cwd
   "Returns current working directory path."
@@ -1598,10 +1564,7 @@
 (defn unixify
   "Returns `path` as string with Unix-style file separators (`/`)."
   [path]
-  (let [s (str path)]
-    (if win?
-      (str/replace s "\\" "/")
-      s)))
+  (str path))
 
 (defn- xdg-path-from-env-var
   [k]

@@ -151,12 +151,6 @@
                prev
                cmd)))
 
-(defmacro ^:private if-before-jdk8 [pre-9 post-8]
-  (if (identical? ::ex (try (import 'java.lang.ProcessHandle)
-                            (catch Exception _ ::ex)))
-    pre-9
-    post-8))
-
 (defn destroy
   "Destroys the process and returns the input arg. Takes process or map
   with :proc (`java.lang.ProcessBuilder`). "
@@ -164,22 +158,15 @@
   (.destroy ^java.lang.Process (:proc proc))
   proc)
 
-(if-before-jdk8
- (def destroy-tree destroy)
- (defn destroy-tree
-   "Same as `destroy` but also destroys all descendants. JDK9+
+(defn destroy-tree
+  "Same as `destroy` but also destroys all descendants. JDK9+
   only. Falls back to `destroy` on older JVM versions."
-   [proc]
-   (let [handle (.toHandle ^java.lang.Process (:proc proc))]
-     (run! (fn [^java.lang.ProcessHandle handle]
-             (.destroy handle))
-           (cons handle (iterator-seq (.iterator (.descendants handle))))))
-   proc))
-
-(def ^:private windows?
-  (-> (System/getProperty "os.name")
-      (str/lower-case)
-      (str/includes? "windows")))
+  [proc]
+  (let [handle (.toHandle ^java.lang.Process (:proc proc))]
+    (run! (fn [^java.lang.ProcessHandle handle]
+            (.destroy handle))
+          (cons handle (iterator-seq (.iterator (.descendants handle))))))
+  proc)
 
 (defn- -program-resolver [{:keys [program dir]}]
   ;; Used by default:
@@ -208,13 +195,10 @@
     (throw (ex-info (str "Cannot resolve program: " program) {}))))
 
 (defn ^:no-doc default-program-resolver
-  [{:keys [program] :as opts}]
-  (if windows?
-    (-program-resolver opts)
-    program))
+  [{:keys [program]}]
+  program)
 
-(def ^:private default-escape
-  (if windows? #(str/replace % "\"" "\\\"") identity))
+(def ^:private default-escape identity)
 
 (def ^:dynamic *defaults*
   "Dynamic var containing overridable default options. Use
@@ -224,9 +208,7 @@
    :program-resolver default-program-resolver})
 
 (def ^java.io.File null-file
-  (delay (io/file (if windows?
-                    "NUL"
-                    "/dev/null"))))
+  (delay (io/file "/dev/null")))
 
 (defn- normalize-opts [{:keys [out err in inherit] :as opts}]
   (cond-> opts
@@ -274,9 +256,7 @@
        :inherit (.redirectOutput pb ProcessBuilder$Redirect/INHERIT)
        :write (.redirectOutput pb (ProcessBuilder$Redirect/to (io/file (str out-file))))
        :append (.redirectOutput pb (ProcessBuilder$Redirect/appendTo (io/file (str out-file))))
-       :discard (.redirectOutput pb (if-before-jdk8
-                                        (ProcessBuilder$Redirect/to @null-file)
-                                      ProcessBuilder$Redirect/DISCARD))
+       :discard (.redirectOutput pb ProcessBuilder$Redirect/DISCARD)
        (when (instance? java.lang.ProcessBuilder$Redirect out)
          (.redirectOutput pb ^java.lang.ProcessBuilder$Redirect out)))
      (case err
@@ -284,9 +264,7 @@
        :inherit (.redirectError pb ProcessBuilder$Redirect/INHERIT)
        :write (.redirectError pb (ProcessBuilder$Redirect/to (io/file (str err-file))))
        :append (.redirectError pb (ProcessBuilder$Redirect/appendTo (io/file (str err-file))))
-       :discard (.redirectError pb (if-before-jdk8
-                                       (ProcessBuilder$Redirect/to @null-file)
-                                     ProcessBuilder$Redirect/DISCARD))
+       :discard (.redirectError pb ProcessBuilder$Redirect/DISCARD)
        (when (instance? java.lang.ProcessBuilder$Redirect err)
          (.redirectError pb ^java.lang.ProcessBuilder$Redirect err)))
      (case in
@@ -463,22 +441,18 @@
         (let [hook (Thread. (fn [] (shutdown res)))]
           (-> (Runtime/getRuntime)
               (.addShutdownHook hook))
-          (if-before-jdk8
-           nil ;; throwing an exception here would commit breakage, therefore accept the memory leak for jdk8
-           (-> (.onExit proc)
-               (.thenRun (fn []
-                           ;; To avoid a memory leak remove the hook when the process ends:
-                           (-> (Runtime/getRuntime)
-                               (.removeShutdownHook hook))
-                           ;; But run the shutdown hook to ensure that cleanup
-                           ;; tasks are executed:
-                           (.start hook)))))))
+          (-> (.onExit proc)
+              (.thenRun (fn []
+                          ;; To avoid a memory leak remove the hook when the process ends:
+                          (-> (Runtime/getRuntime)
+                              (.removeShutdownHook hook))
+                          ;; But run the shutdown hook to ensure that cleanup
+                          ;; tasks are executed:
+                          (.start hook))))))
       (when exit-fn
-        (if-before-jdk8
-         (throw (ex-info "The `:exit-fn` option is not support on JDK 8 and lower." res))
-         (-> (.onExit proc)
-             (.thenRun (fn []
-                         (exit-fn @res))))))
+        (-> (.onExit proc)
+            (.thenRun (fn []
+                        (exit-fn @res)))))
       res)))
 
 (defn process
@@ -537,9 +511,8 @@
   [& args]
   (process* (parse-args args)))
 
-(if-before-jdk8
- (defn pipeline
-   "Returns the processes for one pipe created with -> or creates
+(defn pipeline
+  "Returns the processes for one pipe created with -> or creates
   pipeline from multiple process builders.
 
   - When passing a process, returns a vector of processes of a pipeline created with `->` or `pipeline`.
@@ -548,45 +521,31 @@
 
   Also see [Pipelines](/README.md#pipelines).
   "
-   ([proc]
-    (if-let [prev (:prev proc)]
-      (conj (pipeline prev) proc)
-      [proc])))
- (defn pipeline
-   "Returns the processes for one pipe created with -> or creates
-  pipeline from multiple process builders.
-
-  - When passing a process, returns a vector of processes of a pipeline created with `->` or `pipeline`.
-  - When passing two or more process builders created with `pb`: creates a
-    pipeline as a vector of processes (JDK9+ only).
-
-  Also see [Pipelines](/README.md#pipelines).
-  "
-   ([proc]
-    (if-let [prev (:prev proc)]
-      (conj (pipeline prev) proc)
-      [proc]))
-   ([pb & pbs]
-    (let [pbs (cons pb pbs)
-          opts (map :opts pbs)
-          pbs (map :pb pbs)
-          procs (java.lang.ProcessBuilder/startPipeline pbs)
-          pbs+opts+procs (map vector pbs opts procs)]
-      (-> (reduce (fn [{:keys [:prev :procs]}
-                       [pb opts proc]]
-                    (let [shutdown (:shutdown opts)
-                          cmd (.command ^java.lang.ProcessBuilder pb)
-                          new-proc (proc->Process proc cmd prev)
-                          new-procs (conj procs new-proc)]
-                      (when shutdown
-                        (-> (Runtime/getRuntime)
-                            (.addShutdownHook (Thread.
-                                               (fn []
-                                                 (shutdown new-proc))))))
-                      {:prev new-proc :procs new-procs}))
-                  {:prev nil :procs []}
-                  pbs+opts+procs)
-          :procs)))))
+  ([proc]
+   (if-let [prev (:prev proc)]
+     (conj (pipeline prev) proc)
+     [proc]))
+  ([pb & pbs]
+   (let [pbs (cons pb pbs)
+         opts (map :opts pbs)
+         pbs (map :pb pbs)
+         procs (java.lang.ProcessBuilder/startPipeline pbs)
+         pbs+opts+procs (map vector pbs opts procs)]
+     (-> (reduce (fn [{:keys [:prev :procs]}
+                      [pb opts proc]]
+                   (let [shutdown (:shutdown opts)
+                         cmd (.command ^java.lang.ProcessBuilder pb)
+                         new-proc (proc->Process proc cmd prev)
+                         new-procs (conj procs new-proc)]
+                     (when shutdown
+                       (-> (Runtime/getRuntime)
+                           (.addShutdownHook (Thread.
+                                              (fn []
+                                                (shutdown new-proc))))))
+                     {:prev new-proc :procs new-procs}))
+                 {:prev nil :procs []}
+                 pbs+opts+procs)
+         :procs))))
 
 (defn start
   "Takes a process builder, calls start and returns a process (as record)."

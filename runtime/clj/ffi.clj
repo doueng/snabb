@@ -325,8 +325,6 @@
   ;; the libraries snabb links: a candidate naming one of them loads
   #"(?:^|/)(?:lib)?(?:sqlite3|c|m|pthread|dl)(?:[.-].*)?$")
 
-(defn- os-key [] :linux)
-
 (defn load-library
   "Loads a shared library and adds it to the symbol search. snabb is static
   and cannot load libraries: a candidate naming one it links (SQLite, libc)
@@ -334,8 +332,8 @@
   a map of :mac, :linux and :windows to candidates."
   [lib]
   (let [paths (cond
-                (map? lib) (let [v (or (get lib (os-key))
-                                       (throw (ex-info (str "babashka.ffi: no library for OS " (os-key)) {:libs lib})))]
+                (map? lib) (let [v (or (get lib :linux)
+                                       (throw (ex-info "babashka.ffi: no library for OS :linux" {:libs lib})))]
                              (mapv str (if (vector? v) v [v])))
                 (vector? lib) (mapv str lib)
                 :else [(str lib)])]
