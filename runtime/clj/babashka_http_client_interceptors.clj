@@ -129,17 +129,6 @@
                   (assoc opts :uri new-uri))
                 opts))})
 
-(comment
-  (def uri (java.net.URI. "https://borkdude:foobar@foobar.net:80/single%2felement?q=1#/dude"))
-  (.getScheme uri) ;;=> https
-  (.getSchemeSpecificPart uri) ;;=> "//borkdude:foobar@foobar.net:80/single/element?q=1"
-  (.getUserInfo uri) ;;=> "borkdude:foobar"
-  (.getRawAuthority uri) ;;=> "borkdude:foobar@foobar.net:80"
-  (.getRawPath uri) ;;=> "/single%2felement"
-  (.getRawQuery uri) ;;=> "q=1"
-  (.getRawFragment uri) ;;=> "/dude"
-  (uri-with-query uri "f=dude%26hello"))
-
 (def form-params
   "Request: encodes `:form-params` map and adds `:body`."
   {:name ::form-params
@@ -282,11 +271,3 @@
    multipart
    decode-body
    decompress-body])
-
-#_(defn insert-interceptors-before [chain before & interceptors]
-    (let [[pre _ post] (partition-by #(= before %) chain)]
-      (reduce into [] [pre (conj (vec interceptors) before) post])))
-
-#_(defn insert-interceptors-after [chain after & interceptors]
-    (let [[pre _ post] (partition-by #(= after %) chain)]
-      (reduce into [] [pre (list* after interceptors) post])))

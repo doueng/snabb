@@ -6,8 +6,7 @@
 (ns edamame.core
   (:require
    [clojure.string :as str]
-   #?(:cljd [edamame.impl.cljd-reader-types :as rt]
-      :default [snabb.tools-reader.reader-types :as rt])
+   [snabb.tools-reader.reader-types :as rt]
    [edamame.impl.ns-parser :as nsp]
    [edamame.impl.parser :as p]))
 
@@ -134,12 +133,8 @@
   ([reader] (parse-next reader (p/normalize-opts {})))
   ([reader normalized-opts]
    (when (rt/source-logging-reader? reader)
-     #?(:cljd (rt/log-start! reader)
-        :default
-        (let [^StringBuilder buf (p/buf reader)]
-          #?(:clj (.setLength buf 0)
-             :cljs (.clear buf)
-             :cljr (.set_Length buf 0)))))
+     (let [^StringBuilder buf (p/buf reader)]
+          (.setLength buf 0)))
    (let [v (p/parse-next normalized-opts reader)]
      (if (identical? p/eof v)
        (or (get normalized-opts :eof)
@@ -175,6 +170,3 @@
   p/continue)
 
 ;;;; Scratch
-
-(comment
-  (parse-string "(1 2 3 #_4)"))

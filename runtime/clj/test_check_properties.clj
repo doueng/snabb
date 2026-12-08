@@ -12,7 +12,7 @@
 (ns clojure.test.check.properties
   (:require [clojure.test.check.generators :as gen]
             [clojure.test.check.results :as results])
-  #?(:cljs (:require-macros [clojure.test.check.properties :refer [for-all]])))
+  )
 
 (defrecord ErrorResult [error]
   results/Result
@@ -24,7 +24,7 @@
 
 (defn ^:private exception?
   [x]
-  (instance? #?(:clj Throwable :cljs js/Error) x))
+  (instance? Throwable x))
 
 (defn ^:private apply-gen
   [function]
@@ -37,8 +37,8 @@
                      (if (exception? ret)
                        (throw ret)
                        ret))
-                   #?(:clj (catch java.lang.ThreadDeath t (throw t)))
-                   (catch #?(:clj Throwable :cljs :default) ex
+                   (catch java.lang.ThreadDeath t (throw t))
+                   (catch Throwable ex
                      (->ErrorResult ex)))]
       {:result result
        :function function

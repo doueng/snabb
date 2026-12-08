@@ -18,7 +18,7 @@
   (result-data [result] "A map of data about the trial."))
 
 (extend-protocol Result
-  #?(:clj Object :cljs default)
+  Object
   (pass? [this] (boolean this))
   (result-data [this] nil)
 

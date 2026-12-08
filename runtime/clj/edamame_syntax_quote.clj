@@ -11,31 +11,15 @@
    [clojure.string :as str]))
 
 ;; cljd special forms per cljd.reader, plus catch finally &
-#?(:cljd
-   (defn- special-symbol? [s]
-     (contains? '#{def if do let* quote var fn* loop* recur throw try
-                   catch finally . new set! & ns letfn letfn* case*
-                   deftype* reify* defprotocol* defmethod* defmulti*
-                   extend-type-protocol*}
-                s)))
 
 (defn- record?* [x]
-  #?(:clj (instance? clojure.lang.IRecord x)
-     :cljs (record? x)
-     :cljd (record? x)
-     :cljr (instance? clojure.lang.IRecord x)))
+  (instance? clojure.lang.IRecord x))
 
 (defn- regex?* [x]
-  #?(:clj (instance? java.util.regex.Pattern x)
-     :cljs (regexp? x)
-     :cljd (dart/is? x RegExp)
-     :cljr (instance? System.Text.RegularExpressions.Regex x)))
+  (instance? java.util.regex.Pattern x))
 
 (defn- with-meta-able? [x]
-  #?(:clj (instance? clojure.lang.IObj x)
-     :cljs (implements? IWithMeta x)
-     :cljd (satisfies? IWithMeta x)
-     :cljr (instance? clojure.lang.IObj x)))
+  (instance? clojure.lang.IObj x))
 
 (defn unquote? [form]
   (and (seq? form)
@@ -49,7 +33,7 @@
 
 (defn- expand-list
   "Expand a list by resolving its syntax quotes and unquotes"
-  [ctx #?(:cljs ^not-native reader :default reader) s]
+  [ctx reader s]
   (loop [s (seq s) r (transient [])]
     (if s
       (let [item (first s)
@@ -61,7 +45,7 @@
         (recur (next s) ret))
       (seq (persistent! r)))))
 
-(defn- syntax-quote-coll [ctx #?(:cljs ^not-native reader :default reader) type coll]
+(defn- syntax-quote-coll [ctx reader type coll]
   ;; We use sequence rather than seq here to fix http://dev.clojure.org/jira/browse/CLJ-1444
   ;; But because of http://dev.clojure.org/jira/browse/CLJ-1586 we still need to call seq on the form
   (let [res (list 'clojure.core/sequence
@@ -91,7 +75,7 @@
       (seq (persistent! key-vals)))))
 
 (defn- syntax-quote* [{:keys [:gensyms] :as ctx}
-                     #?(:cljs ^not-native reader :default reader) form]
+                     reader form]
   (cond
     (special-symbol? form) (list 'quote form)
     (symbol? form)
@@ -138,10 +122,7 @@
                                 identity))]
                     (f form)))))
     (unquote? form) (second form)
-    (unquote-splicing? form) (throw #?(:clj (IllegalStateException. "unquote-splice not in list")
-                                       :cljs (js/Error. "unquote-splice not in list")
-                                       :cljd (Exception. "unquote-splice not in list")
-                                       :cljr (InvalidOperationException. "unquote-splice not in list")))
+    (unquote-splicing? form) (throw (IllegalStateException. "unquote-splice not in list"))
 
     (coll? form)
     (cond
@@ -155,10 +136,7 @@
           (syntax-quote-coll ctx reader nil seq)
           '(clojure.core/list)))
 
-      :else (throw #?(:clj (UnsupportedOperationException. "Unknown Collection type")
-                      :cljs (js/Error. "Unknown Collection type")
-                      :cljd (Exception. "Unknown Collection type")
-                      :cljr (NotSupportedException. "Unknown Collection type"))))
+      :else (throw (UnsupportedOperationException. "Unknown Collection type")))
 
     (or (keyword? form)
         (number? form)
@@ -173,8 +151,7 @@
 (defn- add-meta [ctx reader form ret]
   (if (and (with-meta-able? form)
            (seq (dissoc (meta form) (:row-key ctx) (:col-key ctx) (:end-row-key ctx) (:end-col-key ctx))))
-    (list #?(:cljs 'cljs.core/with-meta
-             :default 'clojure.core/with-meta) ret (syntax-quote* ctx reader (meta form)))
+    (list 'clojure.core/with-meta ret (syntax-quote* ctx reader (meta form)))
     ret))
 
 (defn syntax-quote [ctx reader form]

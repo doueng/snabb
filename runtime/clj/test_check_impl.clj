@@ -12,5 +12,4 @@
 (ns clojure.test.check.impl)
 
 (defn get-current-time-millis []
-  #?(:clj  (System/currentTimeMillis)
-     :cljs (.valueOf (js/Date.))))
+  (System/currentTimeMillis))

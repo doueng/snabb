@@ -14,14 +14,13 @@
                             char boolean byte bytes sequence
                             shuffle not-empty symbol namespace
                             set sorted-set uuid double let])
-  (:require [#?(:clj clojure.core :cljs cljs.core) :as core
-             #?@(:cljs [:include-macros true])]
+  (:require [clojure.core :as core
+             ]
             [clojure.string :as string]
             [clojure.test.check.random :as random]
             [clojure.test.check.rose-tree :as rose]
-            #?@(:cljs [[goog.string :as gstring]
-                       [clojure.string]]))
-  #?(:cljs (:require-macros [clojure.test.check.generators :refer [let]])))
+            )
+  )
 
 ;; Gen
 ;; (internal functions)
@@ -227,23 +226,16 @@
 (defn- calc-long
   [factor lower upper]
   ;; these pre- and post-conditions are disabled for deployment
-  #_ {:pre [(float? factor) (>= factor 0.0) (< factor 1.0)
-            (integer? lower) (integer? upper) (<= lower upper)]
-      :post [(integer? %)]}
+
   ;; Use -' on width to maintain accuracy with overflow protection.
-  #?(:clj
-     (core/let [width (-' upper lower -1)]
+  (core/let [width (-' upper lower -1)]
        ;; Preserve long precision if the width is in the long range.  Otherwise, we must accept
        ;; less precision because doubles don't have enough bits to preserve long equivalence at
        ;; extreme values.
        (if (< width Long/MAX_VALUE)
          (+ lower (long (Math/floor (* factor width))))
          ;; Clamp down to upper because double math.
-         (min upper (long (Math/floor (+ lower (* factor width)))))))
-
-     :cljs
-     (long (Math/floor (+ lower (- (* factor (+ 1.0 upper))
-                                   (* factor lower)))))))
+         (min upper (long (Math/floor (+ lower (* factor width))))))))
 
 (defn- rand-range
   [rnd lower upper]
@@ -316,27 +308,15 @@
    (sized (fn [n] (resize (f n) generator)))))
 
 (defn choose
-  #?(:clj
-     "Creates a generator that generates integers uniformly in the range
+  "Creates a generator that generates integers uniformly in the range
      `lower` to `upper`, inclusive.
 
          (gen/sample (gen/choose 200 800))
          => (331 241 593 339 643 718 688 473 247 694)"
-
-     :cljs
-     "Creates a generator that generates integer numbers uniformly in
-     the range `lower` to `upper`, inclusive.
-
-         (gen/sample (gen/choose 200 800))
-         => (331 241 593 339 643 718 688 473 247 694)")
   [lower upper]
   ;; cast to long to support doubles as arguments per TCHECK-73
-  (core/let #?(:clj
-               [lower (long lower)
+  (core/let [lower (long lower)
                 upper (long upper)]
-
-               :cljs ;; does nothing, no long in cljs
-               [])
     (make-gen
      (fn [rnd _size]
        (core/let [value (rand-range rnd lower upper)]
@@ -543,8 +523,7 @@
   "Generates non-negative integers bounded by the generator's `size`
   parameter. Shrinks to zero."
   (sized (fn [size] (choose 0 size)))
-  #_
-  (fmap #(Math/abs (long %)) int))
+  )
 
 (def ^{:added "0.10.0"} small-integer
   "Generates a positive or negative integer bounded by the generator's
@@ -654,15 +633,13 @@
 
 ;; NOTE cljs: Comment out for now - David
 
-#?(:clj
-   (def byte
+(def byte
      "Generates `java.lang.Byte`s, using the full byte-range."
-     (fmap core/byte (choose Byte/MIN_VALUE Byte/MAX_VALUE))))
+     (fmap core/byte (choose Byte/MIN_VALUE Byte/MAX_VALUE)))
 
-#?(:clj
-   (def bytes
+(def bytes
      "Generates byte-arrays."
-     (fmap core/byte-array (vector byte))))
+     (fmap core/byte-array (vector byte)))
 
 (defn hash-map
   "Like clojure.core/hash-map, except the values are generators.
@@ -696,10 +673,7 @@
 
 (defn ^:private transient-set-contains?
   [s k]
-  #? (:clj
-      (.contains ^clojure.lang.ITransientSet s k)
-      :cljs
-      (some? (-lookup s k))))
+  (.contains ^clojure.lang.ITransientSet s k))
 
 (defn ^:private coll-distinct-by*
   "Returns a rose tree."
@@ -997,20 +971,20 @@
               (rose/pure (random/rand-long rnd)))))
 
 (def ^:private MAX_INTEGER
-  #?(:clj Long/MAX_VALUE :cljs (dec (apply * (repeat 53 2)))))
+  Long/MAX_VALUE)
 (def ^:private MIN_INTEGER
-  #?(:clj Long/MIN_VALUE :cljs (- MAX_INTEGER)))
+  Long/MIN_VALUE)
 
 (defn ^:private abs
   [x]
-  #?(:clj (Math/abs (long x)) :cljs (Math/abs x)))
+  (Math/abs (long x)))
 
 (defn ^:private long->large-integer
   [bit-count x min max]
   (loop [res (-> x
-                 (#?(:clj bit-shift-right :cljs .shiftRight)
+                 (bit-shift-right
                   (- 64 bit-count))
-                 #?(:cljs .toNumber)
+
                  ;; so we don't get into an infinite loop bit-shifting
                  ;; -1
                  (cond-> (zero? min) (abs)))]
@@ -1019,19 +993,14 @@
       (core/let [res' (- res)]
         (if (<= min res' max)
           res'
-          (recur #?(:clj (bit-shift-right res 1)
-                    ;; emulating bit-shift-right
-                    :cljs (-> res
-                              (cond-> (odd? res)
-                                ((if (neg? res) inc dec)))
-                              (/ 2)))))))))
+          (recur (bit-shift-right res 1)))))))
 
 (defn ^:private large-integer**
   "Like large-integer*, but assumes range includes zero."
   [min max]
   (sized (fn [size]
            (core/let [size (core/max size 1) ;; no need to worry about size=0
-                      max-bit-count (core/min size #?(:clj 64 :cljs 54))]
+                      max-bit-count (core/min size 64)]
              (gen-fmap (fn [rose]
                          (core/let [[bit-count x] (rose/root rose)]
                            (int-rose-tree (long->large-integer bit-count x min max))))
@@ -1071,7 +1040,6 @@
 ;; doubles
 ;; ---------------------------------------------------------------------------
 
-
 ;; This code is a lot more complex than any reasonable person would
 ;; expect, for two reasons:
 ;;
@@ -1091,11 +1059,11 @@
 ;; Some of the lower level stuff could probably be less messy and
 ;; faster, especially for CLJS.
 
-(def ^:private POS_INFINITY #?(:clj Double/POSITIVE_INFINITY, :cljs (.-POSITIVE_INFINITY js/Number)))
-(def ^:private NEG_INFINITY #?(:clj Double/NEGATIVE_INFINITY, :cljs (.-NEGATIVE_INFINITY js/Number)))
-(def ^:private MAX_POS_VALUE #?(:clj Double/MAX_VALUE, :cljs (.-MAX_VALUE js/Number)))
+(def ^:private POS_INFINITY Double/POSITIVE_INFINITY)
+(def ^:private NEG_INFINITY Double/NEGATIVE_INFINITY)
+(def ^:private MAX_POS_VALUE Double/MAX_VALUE)
 (def ^:private MIN_NEG_VALUE (- MAX_POS_VALUE))
-(def ^:private NAN #?(:clj Double/NaN, :cljs (.-NaN js/Number)))
+(def ^:private NAN Double/NaN)
 
 (defn ^:private uniform-integer
   "Generates an integer uniformly in the range 0..(2^bit-count-1)."
@@ -1108,34 +1076,18 @@
                 31 0x7fffffff
                 (-> 1 (bit-shift-left bit-count) dec)))
     (fmap (fn [[upper lower]]
-            #? (:clj
-                (-> upper (bit-shift-left 32) (+ lower))
-
-                :cljs
-                (-> upper (* 0x100000000) (+ lower))))
+            (-> upper (bit-shift-left 32) (+ lower)))
           (tuple (uniform-integer (- bit-count 32))
                  (uniform-integer 32)))))
 
 (defn ^:private scalb
   [x exp]
-  #?(:clj (Math/scalb ^double x ^int exp)
-     :cljs (* x (.pow js/Math 2 exp))))
+  (Math/scalb ^double x ^int exp))
 
 (defn ^:private fifty-two-bit-reverse
   "Bit-reverses an integer in the range [0, 2^52)."
   [n]
-  #? (:clj
-      (-> n (Long/reverse) (unsigned-bit-shift-right 12))
-
-      :cljs
-      (loop [out 0
-             n n
-             out-shifter (Math/pow 2 52)]
-        (if (< n 1)
-          (* out out-shifter)
-          (recur (-> out (* 2) (+ (bit-and n 1)))
-                 (/ n 2)
-                 (/ out-shifter 2))))))
+  (-> n (Long/reverse) (unsigned-bit-shift-right 12)))
 
 (def ^:private backwards-shrinking-significand
   "Generates a 52-bit non-negative integer that shrinks toward having
@@ -1148,21 +1100,7 @@
 
 (defn ^:private get-exponent
   [x]
-  #? (:clj
-      (Math/getExponent ^Double x)
-
-      :cljs
-      (if (zero? x)
-        -1023
-        (core/let [x (Math/abs x)
-
-                   res
-                   (Math/floor (* (Math/log x) (.-LOG2E js/Math)))
-
-                   t (scalb x (- res))]
-          (cond (< t 1) (dec res)
-                (<= 2 t) (inc res)
-                :else res)))))
+  (Math/getExponent ^Double x))
 
 (defn ^:private double-exp-and-sign
   "Generates [exp sign], where exp is in [-1023, 1023] and sign is 1
@@ -1302,16 +1240,14 @@
 ;; bigints
 ;; ---------------------------------------------------------------------------
 
-#?(:clj
-   (defn ^:private two-pow
+(defn ^:private two-pow
      [exp]
-     (bigint (.shiftLeft (biginteger 1) exp))))
-#?(:clj (def ^:private dec-2-32 0xFFFFFFFF))
-#?(:clj (def ^:private just-2-32 0x100000000))
+     (bigint (.shiftLeft (biginteger 1) exp)))
+(def ^:private dec-2-32 0xFFFFFFFF)
+(def ^:private just-2-32 0x100000000)
 
 ;; could potentially make this public
-#?(:clj
-   (defn ^:private bounded-bigint
+(defn ^:private bounded-bigint
      "Generates bigints having the given max-bit-length, i.e. exclusively
   between -(2^(max-bit-length)) and 2^(max-bit-length)."
      [max-bit-length]
@@ -1339,10 +1275,9 @@
                 :else
                 res)))
       (vector (choose 0 dec-2-32)
-              (Math/ceil (/ (core/double max-bit-length) 32))))))
+              (Math/ceil (/ (core/double max-bit-length) 32)))))
 
-#?(:clj
-   (def ^:private size-bounded-bignat
+(def ^:private size-bounded-bignat
      (core/let [poor-shrinking-gen
                 (sized
                  (fn [size]
@@ -1353,7 +1288,7 @@
                              (fmap #(+' % (two-pow (dec bit-count)))
                                    (bounded-bigint (dec bit-count))))))))]
        (gen-fmap (fn [rose] (int-rose-tree (rose/root rose)))
-                 poor-shrinking-gen))))
+                 poor-shrinking-gen)))
 
 ;; I avoided supporting min/max parameters because they could
 ;; contradict the size-boundedness
@@ -1361,8 +1296,7 @@
 ;; I suppose a size-bounded-bigint* could be added with min/max that
 ;; throws if the resulting intersection is empty, but maybe that's
 ;; weird.
-#?(:clj
-   (def ^{:added "0.10.0"} size-bounded-bigint
+(def ^{:added "0.10.0"} size-bounded-bigint
      ;; 2^(6*size) was chosen so that with size=200 the generator could
      ;; generate values larger than Double/MAX_VALUE
      "Generates an integer (long or bigint) bounded exclusively by ±2^(6*size)."
@@ -1373,7 +1307,7 @@
                force-bigint? bigint))
            (tuple size-bounded-bignat
                   boolean
-                  boolean))))
+                  boolean)))
 
 ;; Characters & Strings
 ;; ---------------------------------------------------------------------------
@@ -1442,8 +1376,7 @@
 
 (defn- digit?
   [d]
-  #?(:clj  (Character/isDigit ^Character d)
-     :cljs (gstring/isNumeric d)))
+  (Character/isDigit ^Character d))
 
 (defn- +-or---digit?
   "Returns true if c is \\+ or \\- and d is non-nil and a digit.
@@ -1452,8 +1385,8 @@
   like numbers."
   [c d]
   (core/boolean (and d
-                     (or (#?(:clj = :cljs identical?) \+ c)
-                         (#?(:clj = :cljs identical?) \- c))
+                     (or (= \+ c)
+                         (= \- c))
                      (digit? d))))
 
 (def ^:private symbol-name-or-namespace
@@ -1510,22 +1443,18 @@
    (fn [[a b]] (/ a b))
    (tuple small-integer (fmap inc nat))))
 
-#?(:clj
-   (def ^{:added "0.10.0"} big-ratio
+(def ^{:added "0.10.0"} big-ratio
      "Generates a ratio (or integer) using gen/size-bounded-bigint. Shrinks
   toward simpler ratios, which may be larger or smaller."
      (fmap
       (fn [[a b]] (/ a b))
       (tuple size-bounded-bignat
-             (such-that (complement zero?) size-bounded-bignat)))))
+             (such-that (complement zero?) size-bounded-bignat))))
 
 (def ^{:added "0.9.0"} uuid
   "Generates a random type-4 UUID. Does not shrink."
   (no-shrink
-   #?(:clj
-      ;; this could be done with combinators, but doing it low-level
-      ;; seems to be 10x faster
-      (make-gen
+   (make-gen
        (fn [rng _size]
          (core/let [[r1 r2] (random/split rng)
                     x1 (-> (random/rand-long r1)
@@ -1536,27 +1465,11 @@
                            (bit-and -4611686018427387905))]
            (rose/make-rose
             (java.util.UUID. x1 x2)
-            []))))
-
-      :cljs
-      ;; this could definitely be optimized so that it doesn't require
-      ;; generating 31 numbers
-      (fmap (fn [nibbles]
-              (letfn [(hex [idx] (.toString (nibbles idx) 16))]
-                (core/let [rhex (-> (nibbles 15) (bit-and 3) (+ 8) (.toString 16))]
-                  (core/uuid (str (hex 0)  (hex 1)  (hex 2)  (hex 3)
-                                  (hex 4)  (hex 5)  (hex 6)  (hex 7)  "-"
-                                  (hex 8)  (hex 9)  (hex 10) (hex 11) "-"
-                                  "4"      (hex 12) (hex 13) (hex 14) "-"
-                                  rhex     (hex 16) (hex 17) (hex 18) "-"
-                                  (hex 19) (hex 20) (hex 21) (hex 22)
-                                  (hex 23) (hex 24) (hex 25) (hex 26)
-                                  (hex 27) (hex 28) (hex 29) (hex 30))))))
-            (vector (choose 0 15) 31)))))
+            []))))))
 
 (defn ^:private base-simple-type
   [double-gen char-gen string-gen]
- (one-of [int #?(:clj size-bounded-bigint :cljs large-integer) double-gen char-gen
+ (one-of [int size-bounded-bigint double-gen char-gen
           string-gen ratio boolean keyword keyword-ns symbol symbol-ns uuid]))
 
 (def simple-type
@@ -1577,27 +1490,15 @@
   can be equal to other objects (e.g., not a NaN)."
   (base-simple-type (double* {:NaN? false}) char-ascii string-ascii))
 
-#?(:cljs
-;; https://clojure.atlassian.net/browse/CLJS-1594
-   (defn ^:private hashable?
-     [x]
-     (if (number? x)
-       (not (or (js/isNaN x)
-                (= NEG_INFINITY x)
-                (= POS_INFINITY x)))
-       true)))
-
 (defn container-type
   [inner-type]
   (one-of [(vector inner-type)
            (list inner-type)
-           (set #?(:clj inner-type
-                   :cljs (such-that hashable? inner-type)))
+           (set inner-type)
            ;; scaling this by half since it naturally generates twice
            ;; as many elements
            (scale #(quot % 2)
-                  (map #?(:clj inner-type
-                          :cljs (such-that hashable? inner-type))
+                  (map inner-type
                        inner-type))]))
 
 ;; A few helpers for recursive-gen
@@ -1714,8 +1615,6 @@
   like 7 and 14 (bell and alternate character set command), and only generates
   objects that can be equal to other objects (e.g., do not contain a NaN)"
   (recursive-gen container-type simple-type-printable-equatable))
-
-
 
 ;; Macros
 ;; ---------------------------------------------------------------------------

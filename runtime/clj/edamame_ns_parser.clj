@@ -97,11 +97,3 @@
   (-ns ns-form))
 
 ;;;; Scratch
-
-(comment
-  (load-libs :require '[[foo.bar :as bar]])
-  (load-libs :require '[[foo [bar :as bar]]])
-  (parse-ns-form '(ns foo (:require [foo :as dude])))
-
-  )
-

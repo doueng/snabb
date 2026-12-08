@@ -93,7 +93,6 @@
     (.putAll (as-string-map env)))
   pb)
 
-#_{:clj-kondo/ignore [:unused-private-var]}
 (defn- debug [& strs]
   (binding [*out* *err*]
     (println (str/join " " strs))))
@@ -131,17 +130,15 @@
              :out out
              :err err)))
   ;; snabb: bb compiles this file with :clj, so deref takes a timeout.
-  #?@(:bb-interpreted []
-      :clj [clojure.lang.IBlockingDeref
+  clojure.lang.IBlockingDeref
             (deref [this timeout-ms timeout-value]
                    (if (.waitFor proc timeout-ms java.util.concurrent.TimeUnit/MILLISECONDS)
                      @this
-                     timeout-value))]))
+                     timeout-value)))
 
 (defmethod print-method Process [proc ^java.io.Writer w]
   (.write w (pr-str (into {} proc))))
 
-#_{:clj-kondo/ignore [:unused-private-var]}
 (defn- proc->Process [^java.lang.Process proc cmd prev]
   (let [stdin (.getOutputStream proc)
         stdout (.getInputStream proc)
@@ -653,7 +650,6 @@
         opts (merge {:out :string
                      :err :string} opts)]
     @(process* {:cmd cmd :opts opts :prev prev})))
-
 
 (defn exec
   "Replaces the current process image with the process image specified

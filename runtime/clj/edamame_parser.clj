@@ -8,53 +8,33 @@
   who contribured to those projects."
   {:no-doc true}
   (:require
-   #?(:cljd [edamame.impl.cljd-shim :as edn]
-      :cljs [cljs.tools.reader.edn :as edn]
-      :cljr [snabb.tools-reader.edn :as edn]
-      :clj  [snabb.tools-reader.edn :as edn])
-   #?(:cljd [edamame.impl.cljd-reader-types :as r]
-      :cljs [cljs.tools.reader.reader-types :as r]
-      :cljr [snabb.tools-reader.reader-types :as r]
-      :clj  [snabb.tools-reader.reader-types :as r])
-   #?(:cljd [edamame.impl.cljd-shim :as i]
-      :cljs [cljs.tools.reader.impl.inspect :as i]
-      :cljr [snabb.tools-reader.impl.inspect :as i]
-      :clj  [snabb.tools-reader.impl.inspect :as i])
-   #?(:cljd [edamame.impl.cljd-shim :as utils :refer [namespace-keys reader-conditional]]
-      :cljs [cljs.tools.reader.impl.utils :refer [namespace-keys reader-conditional]]
-      :cljr [snabb.tools-reader.impl.utils :as utils :refer [namespace-keys whitespace?]]
-      :clj [snabb.tools-reader.impl.utils :as utils :refer [namespace-keys]])
-   #?(:cljd [edamame.impl.cljd-shim :as commons]
-      :cljs [cljs.tools.reader.impl.commons :as commons]
-      :cljr [snabb.tools-reader.impl.commons :as commons]
-      :clj [snabb.tools-reader.impl.commons :as commons])
-   #?(:cljs [cljs.tagged-literals :refer [*cljs-data-readers*]])
+   [snabb.tools-reader.edn :as edn]
+   [snabb.tools-reader.reader-types :as r]
+   [snabb.tools-reader.impl.inspect :as i]
+   [snabb.tools-reader.impl.utils :as utils :refer [namespace-keys]]
+   [snabb.tools-reader.impl.commons :as commons]
+
    [clojure.string :as str]
-   [edamame.impl.macros :as macros]
    [edamame.impl.ns-parser :as ns-parser]
    [edamame.impl.read-fn :refer [read-fn]]
-   [edamame.impl.syntax-quote :refer [syntax-quote]])
-  #?(:cljs (:import
-            [goog.string StringBuffer]))
-  #?(:cljs (:require-macros [edamame.impl.parser :refer [kw-identical?]])))
+   [edamame.impl.syntax-quote :refer [syntax-quote]]))
 
-#?(:clj (set! *warn-on-reflection* true))
+(set! *warn-on-reflection* true)
 
 ;; cljd const-folds (Object.) into one shared instance, ^:unique opts out
-(def eof #?(:clj (Object.) :cljs (js/Object.) :cljd ^:unique (Object.) :cljr (Object.)))
-(def continue #?(:clj (Object.) :cljs (js/Object.) :cljd ^:unique (Object.) :cljr (Object.)))
-(def expected-delimiter #?(:clj (Object.) :cljs (js/Object.) :cljd ^:unique (Object.) :cljr (Object.)))
-#?(:cljs (def Exception js/Error))
+(def eof (Object.))
+(def continue (Object.))
+(def expected-delimiter (Object.))
 
 (defn throw-reader
   "Throw reader exception, including line line/column. line/column is
   read from the reader but it can be overriden by passing loc
   optional parameter."
-  ([ctx #?(:cljs ^:not-native reader :default reader) msg]
+  ([ctx reader msg]
    (throw-reader ctx reader msg nil))
-  ([ctx #?(:cljs ^:not-native reader :default reader) msg data]
+  ([ctx reader msg data]
    (throw-reader ctx reader msg data nil))
-  ([ctx #?(:cljs ^:not-native reader :default reader) msg data loc]
+  ([ctx reader msg data loc]
    (let [ir? (r/indexing-reader? reader)
          c (when ir? (:col loc (r/get-column-number reader)))
          l (when ir? (:row loc (r/get-line-number reader)))]
@@ -89,26 +69,16 @@
     (\" \; \@ \^ \` \~ \( \) \[ \] \{ \} \\) true
     false))
 
-#?(:cljd
-   (def whitespace? r/whitespace?)
-   :cljs
-   (defn whitespace?
-     [c]
-     (and c (< -1 (.indexOf #js [\return \newline \tab \space ","] c))))
-   :clj
-   (defmacro whitespace? [c]
+(defmacro whitespace? [c]
      `(and ~c (or (identical? ~c \,)
                   (Character/isWhitespace ~(with-meta c
-                                             {:tag 'java.lang.Character}))))))
+                                             {:tag 'java.lang.Character})))))
 
 (defn- read-token
   "Read in a single logical token from the reader"
-  ^String [#?(:clj rdr :cljs ^not-native rdr :cljd rdr :cljr rdr) _kind initch]
-  (loop [#?(:cljd ^StringBuffer sb :default sb)
-         #?(:clj (StringBuilder.)
-            :cljs (StringBuffer.)
-            :cljd (StringBuffer)
-            :cljr (StringBuilder.))
+  ^String [rdr _kind initch]
+  (loop [sb
+         (StringBuilder.)
          ch initch]
     (if (or (whitespace? ch)
             (macro-terminating? ch)
@@ -116,28 +86,22 @@
       (do (when ch
             (r/unread rdr ch))
           (str sb))
-      (recur #?(:clj (.append sb ch) :cljs (.append sb ch) :cljd (doto sb (.write ch)) :cljr (.Append sb (str ch))) (r/read-char rdr)))))
+      (recur (.append sb ch) (r/read-char rdr)))))
 
 (defn str-len [^String s]
-  #?(:clj (.length s)
-     :cljs (.-length s)
-     :cljd (.-length s)
-     :cljr (.Length s)))
+  (.length s))
 
 (defn- parse-long*
   "Parses char to num"
-  [#?(:clj ^Character c :default c)]
-  #?(:cljs (let [x (js/parseInt c)]
-             (when-not (NaN? x)
-               x))
-     :default (let [i (int c)
+  [^Character c]
+  (let [i (int c)
                     i (- i 48)]
                 (when (<= 0 i 9)
-                  i))))
+                  i)))
 
 (defn- array-dim [^String sym]
   (when (== 1 (str-len sym))
-    (when-let [i (parse-long* #?(:clj (.charAt sym 0) :cljs (.charAt sym 0) :cljd (nth sym 0) :cljr (.get_Chars sym 0)))]
+    (when-let [i (parse-long* (.charAt sym 0))]
       (when (pos? i)
         i))))
 
@@ -145,41 +109,33 @@
   "Parses a string into a vector of the namespace and symbol"
   [^String token]
   (when-not (or (= "" token)
-                (#?(:clj .endsWith :cljs .endsWith :cljd .endsWith :cljr .EndsWith) token ":")
-                (#?(:clj .startsWith :cljs .startsWith :cljd .startsWith :cljr .StartsWith) token "::"))
-    (let [ns-idx #?(:clj (.indexOf token "/") :cljs (.indexOf token "/") :cljd (.indexOf token "/") :cljr (.IndexOf token "/"))]
+                (.endsWith token ":")
+                (.startsWith token "::"))
+    (let [ns-idx (.indexOf token "/")]
       (if-let [^String ns (and (pos? ns-idx)
                                (subs token 0 ns-idx))]
         (let [ns-idx (inc ns-idx)]
           (when-not (== ns-idx (str-len token))
-            (when-not (#?(:clj .endsWith :cljs .endsWith :cljd .endsWith :cljr .EndsWith) ns ":")
+            (when-not (.endsWith ns ":")
               (let [^String sym (subs token ns-idx)]
                 (if (array-dim sym)
                   [ns sym]
                   (when (and (not (= "" sym))
-                             (not (parse-long* #?(:clj (.charAt sym 0) :cljs (.charAt sym 0) :cljd (nth sym 0) :cljr (.get_Chars sym 0))))
+                             (not (parse-long* (.charAt sym 0)))
                              (or (= "/" sym )
-                                 (== -1 #?(:clj (.indexOf sym "/") :cljs (.indexOf sym "/") :cljd (.indexOf sym "/") :cljr (.IndexOf sym "/")))))
+                                 (== -1 (.indexOf sym "/"))))
                     [ns sym]))))))
         (when (or (= "/" token)
-                  (== -1 #?(:clj (.indexOf token "/") :cljs (.indexOf token "/") :cljd (.indexOf token "/") :cljr (.IndexOf token "/"))))
+                  (== -1 (.indexOf token "/")))
           [nil token])))))
 
-#?(:cljd
-   (do
-     (def number-literal? commons/number-literal?)
-     (def escape-char edn/escape-char)
-     (def read-char* edn/read-char*)
-     (def read-symbolic-value edn/read-symbolic-value))
-   :default
-   (do
+(do
      (def number-literal? @#'commons/number-literal?)
      (def escape-char @#'edn/escape-char)
      (def read-char* @#'edn/read-char*)
-     (def read-symbolic-value  @#'edn/read-symbolic-value)))
+     (def read-symbolic-value  @#'edn/read-symbolic-value))
 
-#?(:clj
-   (defn- simple-number
+(defn- simple-number
      "Returns s as a Long for decimal integers of at most 18 digits with no
      leading zeros, or as a Double for decimals with a decimal point and no
      exponent or suffix. Accepts an optional sign. Returns nil otherwise."
@@ -202,15 +158,12 @@
                             (or (== digits 1)
                                 (not (== 48 (int (.charAt s start))))))
                    (Long/parseLong s)))
-               (Double/parseDouble s))))))))
+               (Double/parseDouble s)))))))
 
 (defn- read-number
-  [ctx #?(:clj rdr :cljs ^not-native rdr :cljd rdr :cljr rdr) initch]
-  (loop [#?(:cljd ^StringBuffer sb :default sb)
-         (doto #?(:clj (StringBuilder.)
-                  :cljs (StringBuffer.)
-                  :cljd (StringBuffer)
-                  :cljr (StringBuilder.)) #?(:clj (.append initch) :cljs (.append initch) :cljd (.write initch) :cljr (.Append (str initch))))
+  [ctx rdr initch]
+  (loop [sb
+         (doto (StringBuilder.) (.append initch))
          ch (r/read-char rdr)]
     (if (or (whitespace? ch)
             ;; why isn't this macro-terminating in tools.reader?
@@ -221,26 +174,23 @@
             (nil? ch))
       (let [s (str sb)]
         (r/unread rdr ch)
-        (or #?(:clj (simple-number s))
+        (or (simple-number s)
             (commons/match-number s)
             (throw-reader ctx rdr (str "Invalid number: " s))))
-      (recur (doto sb #?(:clj (.append ch) :cljs (.append ch) :cljd (.write ch) :cljr (.Append (str ch)))) (r/read-char rdr)))))
+      (recur (doto sb (.append ch)) (r/read-char rdr)))))
 
-(defn edn-read [ctx #?(:cljs ^not-native reader :default reader)]
+(defn edn-read [ctx reader]
   (let [tools-reader-opts (:tools.reader/opts ctx)]
     (edn/read tools-reader-opts reader)))
 
 (defn- parse-string*
-  [ctx #?(:cljs ^not-native reader :default reader)]
+  [ctx reader]
   (let [ir? (r/indexing-reader? reader)
         row (when ir? (r/get-line-number reader))
         col (when ir? (r/get-column-number reader))
         opened (r/read-char reader)]
-    (loop [#?(:cljd ^StringBuffer sb :default sb)
-           #?(:clj (StringBuilder.)
-              :cljs (StringBuffer.)
-              :cljd (StringBuffer)
-              :cljr (StringBuilder.))
+    (loop [sb
+           (StringBuilder.)
            ch (r/read-char reader)]
       (case ch
         nil (throw-reader ctx
@@ -250,10 +200,10 @@
                            :edamame/opened-delimiter (str opened)
                            :edamame/opened-delimiter-loc {:row row
                                                           :col col}})
-        \\ (recur (doto sb #?(:clj (.append (escape-char sb reader)) :cljs (.append (escape-char sb reader)) :cljd (.write (escape-char sb reader)) :cljr (.Append (str (escape-char sb reader)))))
+        \\ (recur (doto sb (.append (escape-char sb reader)))
                   (r/read-char reader))
         \" (str sb)
-        (recur (doto sb #?(:clj (.append ch) :cljs (.append ch) :cljd (.write ch) :cljr (.Append (str ch)))) (r/read-char reader))))))
+        (recur (doto sb (.append ch)) (r/read-char reader))))))
 
 ;;;; end tools.reader
 
@@ -265,29 +215,25 @@
 ;; record copy.
 (defrecord Delims [expected char row col])
 
-(defn location [#?(:cljs ^not-native reader :default reader)]
+(defn location [reader]
   (->Loc
    (r/get-line-number reader)
    (r/get-column-number reader)))
 
 (defmacro kw-identical? [k v]
-  ;; cljd keywords are not reference-equal
-  #?(:cljd `(= ~k ~v)
-     :default (macros/?
-               :clj `(identical? ~k ~v)
-               :cljs `(cljs.core/keyword-identical? ~k ~v))))
+  `(identical? ~k ~v))
 
 (declare parse-next)
 
 (defn parse-comment
-  [#?(:cljs ^not-native reader :default reader)]
+  [reader]
   (r/read-line reader)
   continue)
 
 (defn skip-whitespace
   "Skips whitespace. Returns :none or :some depending on whitespace
   read. If end of stream is reached, returns nil."
-  [_ctx #?(:cljs ^not-native reader :default reader)]
+  [_ctx reader]
   (loop [read :none]
     (when-let [c (r/read-char reader)]
       (if (whitespace? c)
@@ -305,18 +251,18 @@
 
 (defn parse-next-or-throw-eof
   "Parses the next form. Throws an EOF error at the end of input."
-  ([ctx #?(:cljs ^not-native reader :default reader)]
+  ([ctx reader]
    (parse-next-or-throw-eof ctx reader nil))
-  ([ctx #?(:cljs ^not-native reader :default reader) desugar]
+  ([ctx reader desugar]
    (let [v (parse-next ctx reader desugar)]
      (when (identical? eof v)
        (throw-eof-while-reading ctx reader))
      v)))
 
 (defn parse-to-delimiter
-  ([ctx #?(:cljs ^not-native reader :default reader) delimiter]
+  ([ctx reader delimiter]
    (parse-to-delimiter ctx reader delimiter []))
-  ([ctx #?(:cljs ^not-native reader :default reader) delimiter into]
+  ([ctx reader delimiter into]
    (let [ir? (r/indexing-reader? reader)
          row (when ir? (r/get-line-number reader))
          col (when ir? (r/get-column-number reader))
@@ -344,29 +290,26 @@
            :else
            (recur (conj! vals next-val))))))))
 
-(defn parse-list [ctx #?(:cljs ^not-native reader :default reader)]
+(defn parse-list [ctx reader]
   (apply list (parse-to-delimiter ctx reader \))))
 
 (defn read-regex-pattern
   "Modeled after tools.reader/read-regex."
-  [ctx #?(:cljs ^not-native reader :default reader)]
+  [ctx reader]
   (r/read-char reader) ;; ignore leading double-quote
-  (let [sb #?(:clj (StringBuilder.)
-              :cljs (StringBuffer.)
-              :cljd (StringBuffer)
-              :cljr (StringBuilder.))]
+  (let [sb (StringBuilder.)]
     (loop [ch (r/read-char reader)]
       (if (identical? \" ch)
         (str sb)
         (if (nil? ch)
           (throw-reader ctx reader "Error while parsing regex")
           (do
-            #?(:clj (.append sb ch) :cljs (.append sb ch) :cljd (doto sb (.write ch)) :cljr (.Append sb (str ch)))
+            (.append sb ch)
             (when (identical? \\ ch)
               (let [ch (r/read-char reader)]
                 (when (nil? ch)
                   (throw-reader ctx reader "Error while parsing regex"))
-                #?(:clj (.append sb ch) :cljs (.append sb ch) :cljd (doto sb (.write ch)) :cljr (.Append sb (str ch)))))
+                (.append sb ch)))
             (recur (r/read-char reader))))))))
 
 (defn- duplicate-keys-error [msg coll]
@@ -381,7 +324,7 @@
              ": " (interpose ", " dups)))))
 
 (defn throw-dup-keys
-  [ctx #?(:cljs ^not-native reader :default reader) loc kind ks]
+  [ctx reader loc kind ks]
   (throw-reader
    ctx reader
    (duplicate-keys-error
@@ -391,7 +334,7 @@
    loc))
 
 (defn parse-set
-  [ctx #?(:cljs ^not-native reader :default reader)]
+  [ctx reader]
   (let [start-loc (when (r/indexing-reader? reader)
                     (location reader))
         coll (parse-to-delimiter ctx reader \})]
@@ -402,7 +345,7 @@
           (throw-dup-keys ctx reader start-loc :set coll))
         the-set))))
 
-(defn throw-eof-in-reader-conditional [ctx #?(:cljs ^not-native reader :default reader)]
+(defn throw-eof-in-reader-conditional [ctx reader]
   (let [{:keys [:expected :row :col :char]} (:delims ctx)]
     (throw-reader ctx
                   reader
@@ -410,7 +353,7 @@
                   {:edamame/expected-delimiter (str expected)
                    :edamame/opened-delimiter (str char)})))
 
-(defn parse-first-matching-condition [ctx #?(:cljs ^not-native reader :default reader)]
+(defn parse-first-matching-condition [ctx reader]
   (let [features (:features ctx)
         features? (some? features)]
     (loop [match non-match]
@@ -445,11 +388,7 @@
                   (recur match))))))))))
 
 (defn iobj? [obj]
-  #?(:clj
-     (instance? clojure.lang.IObj obj)
-     :cljs (satisfies? IWithMeta obj)
-     :cljd (satisfies? IWithMeta obj)
-     :cljr (instance? clojure.lang.IObj obj)))
+  (instance? clojure.lang.IObj obj))
 
 (defn attach-splice [v splice? override?]
   (if (and splice? (iobj? v))
@@ -459,7 +398,7 @@
                      m)))
     v))
 
-(defn parse-reader-conditional [ctx #?(:cljs ^not-native reader :default reader)]
+(defn parse-reader-conditional [ctx reader]
   (skip-whitespace ctx reader)
   (let [opt (:read-cond ctx)
         splice? (= \@ (r/peek-char reader))]
@@ -508,9 +447,9 @@
                    {:expr (str ":" next-val)}))))
 
 (defn- read-symbol
-  ([ctx #?(:cljs ^not-native reader :default reader)]
+  ([ctx reader]
    (read-symbol ctx reader (r/read-char reader)))
-  ([ctx #?(:cljs ^not-native reader :default reader) initch]
+  ([ctx reader initch]
    (when-let [token (read-token reader :symbol initch)]
      (case token
 
@@ -525,7 +464,7 @@
            (throw-reader ctx reader (str "Invalid symbol: " token) (update (location reader)
                                                                            :col - (count token))))))))
 
-(defn parse-namespaced-map [ctx #?(:cljs ^not-native reader :default reader)]
+(defn parse-namespaced-map [ctx reader]
   (let [peeked-char (r/peek-char reader)
         whitespace-before? (whitespace? peeked-char)
         auto-resolved? (when (identical? \: peeked-char)
@@ -554,7 +493,7 @@
                 (vals the-map))))))
 
 (defn parse-sharp
-  [ctx #?(:cljs ^not-native reader :default reader)]
+  [ctx reader]
   (let [c (r/peek-char reader)]
     (case c
       nil (throw-reader ctx reader "Unexpected EOF.")
@@ -644,14 +583,13 @@
                   data (parse-next-or-throw-eof ctx reader)
                   f (or (when-let [readers (:readers ctx)]
                           (readers sym))
-                        #?(:cljs (*cljs-data-readers* sym)
-                           :default (default-data-readers sym)))]
+                        (default-data-readers sym))]
               (if f (f data)
-                  (throw (new #?(:clj Exception :cljs js/Error :cljd Exception :cljr Exception)
+                  (throw (new Exception
                               (str "No reader function for tag " sym)))))))))))
 
 (defn throw-odd-map
-  [ctx #?(:cljs ^not-native reader :default reader) loc elements]
+  [ctx reader loc elements]
   (throw-reader ctx reader
                 (str
                  "The map literal starting with "
@@ -663,7 +601,7 @@
                 loc))
 
 (defn parse-map
-  [ctx #?(:cljs ^not-native reader :default reader)]
+  [ctx reader]
   (let [ir? (r/indexing-reader? reader)
         start-loc (when ir? (location reader))
         elements (parse-to-delimiter ctx reader \})
@@ -672,14 +610,7 @@
       (apply mf elements)
       (do (when (odd? c)
             (throw-odd-map ctx reader start-loc elements))
-          #?(:cljd
-             (do (when (pos? c)
-                   (let [ks (take-nth 2 elements)]
-                     (when-not (apply distinct? ks)
-                       (throw-dup-keys ctx reader start-loc :map ks))))
-                 (apply hash-map elements))
-             :default
-             (loop [i 0
+          (loop [i 0
                     m (transient {})]
                (if (< i c)
                  (let [m (assoc! m (nth elements i) (nth elements (inc i)))]
@@ -687,9 +618,9 @@
                    (if (== (count m) (inc (quot i 2)))
                      (recur (+ i 2) m)
                      (throw-dup-keys ctx reader start-loc :map (take-nth 2 elements))))
-                 (persistent! m))))))))
+                 (persistent! m)))))))
 
-(defn parse-keyword [ctx #?(:cljs ^not-native reader :default reader)]
+(defn parse-keyword [ctx reader]
   (r/read-char reader) ;; ignore :
   (let [init-c (r/read-char reader)]
     (when (whitespace? init-c)
@@ -699,7 +630,7 @@
         (throw-reader ctx reader "Invalid keyword: :")
         (let [s (parse-symbol token)]
           (if s
-            (let [auto-resolve? (identical? \: #?(:clj (.charAt token 0) :cljs (.charAt token 0) :cljd (nth token 0) :cljr (.get_Chars token 0)))]
+            (let [auto-resolve? (identical? \: (.charAt token 0))]
               (if auto-resolve?
                 (let [token (if auto-resolve? (subs token 1) token)
                       [token-ns token-name] s]
@@ -734,7 +665,7 @@
 ;; NOTE: I tried optimizing for the :all option by dispatching to a function
 ;; that doesn't do any checking, but saw no significant speedup.
 (defn dispatch
-  [ctx #?(:cljs ^not-native reader :default reader) c]
+  [ctx reader c]
   (let [ir? (r/indexing-reader? reader)
         sharp? (= \# c)]
     (if sharp? (do
@@ -847,10 +778,7 @@
               :else (read-symbol ctx reader c)))))))
 
 (defn buf [reader]
-  #?(:cljd (r/log-string reader)
-     :clj (:buffer @(.source-log-frames ^snabb.tools_reader.reader_types.SourceLoggingPushbackReader reader))
-     :cljs (:buffer @(.-frames reader))
-     :cljr (:buffer @(.source-log-frames ^snabb.tools_reader.reader_types.SourceLoggingPushbackReader reader))))
+  (:buffer @(.source-log-frames ^snabb.tools_reader.reader_types.SourceLoggingPushbackReader reader)))
 
 (defn parse-next
   ([ctx reader] (parse-next ctx reader nil))
@@ -861,16 +789,10 @@
        (let [start-row (when ir? (r/get-line-number reader))
              start-col (when ir? (r/get-column-number reader))
              log? (:source ctx)
-             #?(:cljd buf :default ^StringBuilder buf) (when log? #?(:cljd nil :default (buf reader)))
-             offset (when log? #?(:clj (.length buf)
-                                  :cljs (.getLength buf)
-                                  :cljd (r/current-index reader)
-                                  :cljr (.Length buf)))
+             ^StringBuilder buf (when log? (buf reader))
+             offset (when log? (.length buf))
              obj (if log?
-                   #?(:clj (r/log-source reader (dispatch ctx reader c))
-                      :cljs (r/log-source* reader #(dispatch ctx reader c))
-                      :cljd (dispatch ctx reader c)
-                      :cljr (r/log-source reader (dispatch ctx reader c)))
+                   (r/log-source reader (dispatch ctx reader c))
                    (dispatch ctx reader c))]
          (if (identical? continue obj)
            (recur ctx reader desugar)
@@ -904,10 +826,7 @@
                    end-loc? (:end-location ctx)
                    iobj?? (iobj? obj)
                    src (when log?
-                         #?(:clj (.trim (subs (str buf) offset))
-                            :cljs (.trim (subs (str buf) offset))
-                            :cljd (.trim (r/source-subs reader offset (r/current-index reader)))
-                            :cljr (.Trim (subs (str buf) offset))))
+                         (.trim (subs (str buf) offset)))
                    loc? (and ir? (or (and iobj??
                                           (or (not location?)
                                               (location? obj)))
@@ -1048,15 +967,7 @@
 
 (defn reader
   [x]
-  #?(:clj (r/indexing-push-back-reader (r/push-back-reader x))
-     :cljs (let [string-reader (r/string-reader x)
-                 buf-len 1
-                 pushback-reader (r/PushbackReader. string-reader
-                                                    (object-array buf-len)
-                                                    buf-len buf-len)]
-             (r/indexing-push-back-reader pushback-reader))
-     :cljd (r/indexing-push-back-reader (r/push-back-reader x))
-     :cljr (r/indexing-push-back-reader (r/push-back-reader x))))
+  (r/indexing-push-back-reader (r/push-back-reader x)))
 
 (defn get-line-number [reader]
   (r/get-line-number reader))
@@ -1066,17 +977,6 @@
 
 (defn source-logging-reader
   [x]
-  #?(:clj (r/source-logging-push-back-reader (r/push-back-reader x))
-     :cljs (let [string-reader (r/string-reader x)
-                 buf-len 1
-                 pushback-reader (r/PushbackReader. string-reader
-                                                    (object-array buf-len)
-                                                    buf-len buf-len)]
-             (r/source-logging-push-back-reader pushback-reader))
-     :cljd (r/source-logging-push-back-reader x)
-     :cljr (r/source-logging-push-back-reader (r/push-back-reader x))))
+  (r/source-logging-push-back-reader (r/push-back-reader x)))
 
 ;;;; Scratch
-
-(comment
-  )

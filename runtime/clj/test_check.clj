@@ -41,7 +41,6 @@
      :time-elapsed-ms time-elapsed-ms
      :seed seed}))
 
-
 (defn ^:private legacy-result
   "Returns a value for the legacy :result key, which has the peculiar
   property of conflating returned exceptions with thrown exceptions."
@@ -49,12 +48,7 @@
   (if (satisfies? results/Result result)
     (let [d (results/result-data result)]
       (if-let [[_ e] (find d :clojure.test.check.properties/error)]
-        #?(:clj e
-           :cljs (if (instance? js/Error e)
-                   e
-                   (ex-info "Non-Error object thrown in test"
-                            {}
-                            e)))
+        e
         (results/pass? result)))
     result))
 

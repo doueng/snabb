@@ -43,9 +43,6 @@
   (toReader [_]
     rdr))
 
-(comment
-  (compile 'clojure.data.json))
-
 (deftype StringPBR [^String s ^:unsynchronized-mutable ^long pos ^long len]
   InternalPBR
   (readChar [_]
@@ -373,9 +370,6 @@
     (throw (eof-object-exception))
     (throw (Exception. (str "JSON error (non-string key in object), found `" (char c) "`, expected `\"`")))))
 
-(comment
-  (compile 'clojure.data.json))
-
 (defn- read-key [^InternalPBR stream]
   (let [c (int (next-token stream))]
     (if (= c (codepoint \"))
@@ -559,7 +553,6 @@
          (-read1 (string-pbr string) eof-error? eof-value))))
 
 ;;; JSON WRITER
-
 
 (defprotocol JSONWriter
   (-write [object out options]

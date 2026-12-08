@@ -81,14 +81,3 @@
                                      [(->input-stream (str "--" b "--"))
                                       (->input-stream crlf)]))]
     concat-stream))
-
-(comment
-  (def b (boundary))
-  (def ms [{:name "title" :content "My Awesome Picture"}
-           {:name "Content/type" :content "image/jpeg"}
-           {:name "foo.txt" :part-name "eggplant" :content "Eggplants"}
-           {:name "file" :content (io/file ".nrepl-port")}])
-  (with-open [xin (io/input-stream (body ms b))
-              xout (java.io.ByteArrayOutputStream.)]
-    (io/copy xin xout)
-    (String. (.toByteArray xout))))

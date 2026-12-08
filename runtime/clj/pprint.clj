@@ -135,7 +135,6 @@
 
 ;;; column_writer.clj -- part of the pretty printer for Clojure
 
-
 ;   Copyright (c) Rich Hickey. All rights reserved.
 ;   The use and distribution terms for this software are covered by the
 ;   Eclipse Public License 1.0 (http://opensource.org/licenses/eclipse-1.0.php)
@@ -242,7 +241,6 @@
         [java.io Writer])
 
 ;; TODO: Support for tab directives
-
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; Forward declarations
@@ -385,7 +383,6 @@
 ;;; the decision about whether to print this type of new line.
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-
 (defn- tokens-fit? [^Writer this tokens]
 ;;;  (prlabel tf? (get-column (getf :base) (buffer-length tokens))
   (let [maxcol (get-max-column (getf :base))]
@@ -427,7 +424,6 @@
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; Various support functions
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-
 
 (defn- get-section [buffer]
   (let [nl (first buffer) 
@@ -576,7 +572,6 @@
          (setf :buffering :writing)
          (last lines))))))
 
-
 (defn- p-write-char [^Writer this ^Integer c]
   (if (= (getf :mode) :writing)
     (do 
@@ -590,11 +585,9 @@
          (setf :pos newpos)
          (add-to-buffer this (make-buffer-blob (str (char c)) nil oldpos newpos)))))))
 
-
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; Initialize the pretty-writer instance
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-
 
 (defn- pretty-writer [writer max-columns miser-width]
   (let [lb (struct logical-block nil nil (ref 0) (ref 0) (ref false) (ref false))
@@ -653,7 +646,6 @@
 
       (close []
              (.flush ^Writer this)))))
-
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; Methods for pretty-writer
@@ -740,7 +732,6 @@
 ;; Author: Tom Faulhaber
 ;; April 3, 2009
 
-
 ;; This module implements the generic pretty print functions and special variables
 
 (in-ns 'clojure.pprint)
@@ -754,7 +745,6 @@
 ;;; TODO: use *print-dup* here (or is it supplanted by other variables?)
 ;;; TODO: make dispatch items like "(let..." get counted in *print-length*
 ;;; constructs
-
 
 (def ^:dynamic
  ^{:doc "Bind to true if you want write to use pretty printing", :added "1.2"}
@@ -818,8 +808,6 @@ radix specifier is in the form #XXr where XX is the decimal value of *print-base
    :added "1.2"}
  *print-base* 10)
 
-
-
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Internal variables that keep track of where we are in the 
 ;; structure
@@ -862,7 +850,6 @@ radix specifier is in the form #XXr where XX is the decimal value of *print-base
       :right-margin     'clojure.pprint/*print-right-margin*,
       :suppress-namespaces 'clojure.pprint/*print-suppress-namespaces*})
 
-
 (defmacro ^{:private true} binding-map [amap & body]
   (let []
     `(do
@@ -896,7 +883,6 @@ radix specifier is in the form #XXr where XX is the decimal value of *print-base
        ;; snabb: ppflush is void in Java; a proxy method returns its value.
        (.ppflush ^PrettyFlush *out*)
        nil)))
-
 
 ;;;TODO: if pretty print is not set, don't use pr but rather something that respects *print-base*, etc.
 (defn write-out 
@@ -967,7 +953,6 @@ The following keyword arguments can be passed with values:
               (pr object)))
           (if (nil? optval) 
             (.toString ^java.io.StringWriter base-writer)))))))
-
 
 (defn pprint 
   "Pretty print object to the optional output writer. If the writer is not provided, 
@@ -1101,7 +1086,6 @@ THIS FUNCTION IS NOT YET IMPLEMENTED."
   (check-enumerated-arg kind #{:line :section :line-relative :section-relative})
   (throw (UnsupportedOperationException. "pprint-tab is not yet implemented")))
 
-
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;;
 ;;; Helpers for dispatch function writing
@@ -1147,7 +1131,6 @@ nil
 
 ;; Author: Tom Faulhaber
 ;; April 3, 2009
-
 
 ;; This module implements the Common Lisp compatible format function as documented
 ;; in "Common Lisp the Language, 2nd edition", Chapter 22 (available online at:
@@ -1283,7 +1266,7 @@ http://www.lispworks.com/documentation/HyperSpec/Body/22_c.htm
          true 
          [raw-val navigator])]
     [[param [real-param offset]] new-navigator]))
-         
+
 (defn- realize-parameter-list [parameter-map navigator]
   (let [[pairs new-navigator] 
         (map-passing-context realize-parameter navigator parameter-map)]
@@ -1550,7 +1533,7 @@ Note this should only be used for the last one in the sequence"
                         (cond 
                          (and (not (empty? head-str)) (not (empty? tail-str))) 
                          (str head-str ", " tail-str)
-                         
+
                          (not (empty? head-str)) (str head-str "th")
                          :else tail-str))))
           (do (format-integer ;; for numbers > 10^63, we fall back on ~D
@@ -1567,7 +1550,6 @@ Note this should only be used for the last one in the sequence"
                         (and (== low-digit 3) not-teens) "rd"
                         :else "th")))))))
     navigator))
-
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; Support for roman numeral formats (~@R and ~@:R)
@@ -1689,7 +1671,6 @@ Note this should only be used for the last one in the sequence"
       (if (neg? dotloc)
         [(subs s 0 exploc) (subs s (inc exploc))]
         [(str (subs s 0 1) (subs s 2 exploc)) (subs s (inc exploc))]))))
-
 
 (defn- float-parts
   "Take care of leading and trailing zeros in decomposed floats"
@@ -1850,7 +1831,6 @@ string, or one character longer."
               (if append-zero "0"))))
     navigator))
 
-
 ;; the function to render ~E directives
 ;; TODO: support rationals. Back off to ~D/~A is the appropriate cases
 ;; TODO: define ~E representation for Infinity
@@ -1968,7 +1948,7 @@ string, or one character longer."
             (if (and (not (:colon params)) add-sign) (if (neg? arg) \- \+))
             full-repr))
     navigator))
-        
+
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; Support for the '~[...~]' conditional construct in its
 ;;; different flavors
@@ -2011,12 +1991,10 @@ string, or one character longer."
         arg-navigator)
       navigator)))
 
-
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; Support for the '~{...~}' iteration construct in its
 ;;; different flavors
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-
 
 ;; ~{...~} without any modifiers uses the next argument as an argument list that 
 ;; is consumed by all the iterations
@@ -2373,7 +2351,7 @@ It prints a table of squares and cubes for the numbers from 1 to 10:
   (if (pretty-writer? writer) 
     writer
     (pretty-writer writer *print-right-margin* *print-miser-width*)))
- 
+
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; Support for column-aware operations ~&, ~T
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -2407,7 +2385,6 @@ not a pretty writer (which keeps track of columns), this function always outputs
         space-count (+ colrel (if (= 0 offset) 0 (- colinc offset)))]
     (print (apply str (repeat space-count \space))))
   navigator)
-
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; Support for accessing the pretty printer from a format
@@ -2630,7 +2607,6 @@ not a pretty writer (which keeps track of columns), this function always outputs
              sub-navigator (init-navigator subargs)]
          (execute-sub-format subformat sub-navigator (:base-args params))
          navigator))))
-       
 
   (\(
    []
@@ -2666,7 +2642,7 @@ not a pretty writer (which keeps track of columns), this function always outputs
 
   (\; [:min-remaining [nil Integer] :max-columns [nil Integer]] 
    #{ :colon } { :separator true } nil) 
-   
+
   (\] [] #{} {} nil) 
 
   (\{
@@ -2685,7 +2661,6 @@ not a pretty writer (which keeps track of columns), this function always outputs
      true
      iterate-sublist))
 
-   
   (\} [] #{:colon} {} nil) 
 
   (\<
@@ -2771,7 +2746,6 @@ not a pretty writer (which keeps track of columns), this function always outputs
         (format-error "Badly formed parameters in format directive" offset)
         [ nil [s offset]]))))
 
-
 (defn- extract-params [s offset] 
   (consume extract-param [s offset false]))
 
@@ -2786,7 +2760,7 @@ not a pretty writer (which keeps track of columns), this function always outputs
     (and (= (.length p) 2) (= \' (nth p 0))) (nth p 1)
     true (Integer/parseInt p))
    offset])
- 
+
 (def ^{:private true}
      flag-defs { \: :colon, \@ :at})
 
@@ -2843,7 +2817,7 @@ of parameters as well."
                                 (class val))
                            (second %1))))
         params (:params def)))
-     
+
   (merge                                ; create the result map
    (into (array-map) ; start with the default values, make sure the order is right
          (reverse (for [[name [default]] (:params def)] [name [default offset]])))
@@ -2869,7 +2843,7 @@ of parameters as well."
            remainder (subs remainder trim-count)
            offset (+ offset trim-count)]
        [remainder offset])]))
-    
+
 (defn- compile-raw-string [s offset]
   (struct compiled-directive (fn [_ a _] (print s) a) nil { :string s } offset))
 
@@ -2878,7 +2852,6 @@ of parameters as well."
 (defn- else-separator? [this] 
   (and (:separator (:bracket-info (:def this)))
        (:colon (:params this))))
-  
 
 (declare collect-clauses)
 
@@ -2932,7 +2905,7 @@ of parameters as well."
          (cond
           (:else clause-map)
           (format-error "Two else clauses (\"~:;\") inside bracket construction." offset)
-         
+
           (not (:else bracket-info))
           (format-error "An else clause (\"~:;\") is in a bracket type that doesn't support it." 
                         offset)
@@ -2941,7 +2914,7 @@ of parameters as well."
           (format-error
            "The else clause (\"~:;\") is only allowed in the first position for this directive." 
            offset)
-         
+
           true         ; if the ~:; is in the last position, the else clause
                                         ; is next, this was a regular clause
           (if (= :first (:else bracket-info))
@@ -2954,11 +2927,11 @@ of parameters as well."
          (cond
           saw-else
           (format-error "A plain clause (with \"~;\") follows an else clause (\"~:;\") inside bracket construction." offset)
-         
+
           (not (:allows-separator bracket-info))
           (format-error "A separator (\"~;\") is in a bracket type that doesn't support it." 
                         offset)
-         
+
           true
           [true [(merge-with concat clause-map { :clauses [clause]})
                  false remainder]]))))
@@ -3099,7 +3072,6 @@ format-in can be either a control string or a previously compiled format."
 
 ;; Author: Tom Faulhaber
 ;; April 3, 2009
-
 
 ;; This module implements the default dispatch tables for pretty printing code and
 ;; data.
@@ -3260,7 +3232,6 @@ format-in can be either a control string or a previously compiled format."
     (.isArray (class obj)) (pprint-array obj)
     (and *print-suppress-namespaces* (symbol? obj)) (print (name obj))
     :else (pr obj)))
-
 
 (defmulti 
   simple-dispatch
@@ -3434,7 +3405,6 @@ format-in can be either a control string or a previously compiled format."
           ((formatter-out " ~_~{~w~^ ~_~}") (next (rest alis))))
         (pprint-simple-code-list alis)))))
 
-
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; Format something that looks like "if"
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -3583,78 +3553,9 @@ format-in can be either a control string or a previously compiled format."
 
 (set-pprint-dispatch simple-dispatch)
 
-
 ;;; For testing
-(comment
 
- (with-pprint-dispatch code-dispatch 
-   (pprint 
-    '(defn cl-format 
-       "An implementation of a Common Lisp compatible format function"
-       [stream format-in & args]
-       (let [compiled-format (if (string? format-in) (compile-format format-in) format-in)
-             navigator (init-navigator args)]
-         (execute-format stream compiled-format navigator)))))
-
- (with-pprint-dispatch code-dispatch 
-   (pprint 
-    '(defn cl-format 
-       [stream format-in & args]
-       (let [compiled-format (if (string? format-in) (compile-format format-in) format-in)
-             navigator (init-navigator args)]
-         (execute-format stream compiled-format navigator)))))
-
- (with-pprint-dispatch code-dispatch 
-   (pprint
-    '(defn- -write 
-       ([this x]
-        (condp = (class x)
-          String 
-          (let [s0 (write-initial-lines this x)
-                s (.replaceFirst s0 "\\s+$" "")
-                white-space (.substring s0 (count s))
-                mode (getf :mode)]
-            (if (= mode :writing)
-              (dosync
-               (write-white-space this)
-               (.col_write this s)
-               (setf :trailing-white-space white-space))
-              (add-to-buffer this (make-buffer-blob s white-space))))
-
-          Integer
-          (let [c ^Character x]
-            (if (= (getf :mode) :writing)
-              (do 
-                (write-white-space this)
-                (.col_write this x))
-              (if (= c (int \newline))
-                (write-initial-lines this "\n")
-                (add-to-buffer this (make-buffer-blob (str (char c)) nil))))))))))
-
- (with-pprint-dispatch code-dispatch 
-   (pprint 
-    '(defn pprint-defn [writer alis]
-       (if (next alis) 
-         (let [[defn-sym defn-name & stuff] alis
-               [doc-str stuff] (if (string? (first stuff))
-                                 [(first stuff) (next stuff)]
-                                 [nil stuff])
-               [attr-map stuff] (if (map? (first stuff))
-                                  [(first stuff) (next stuff)]
-                                  [nil stuff])]
-           (pprint-logical-block writer :prefix "(" :suffix ")"
-                                 (cl-format true "~w ~1I~@_~w" defn-sym defn-name)
-                                 (if doc-str
-                                   (cl-format true " ~_~w" doc-str))
-                                 (if attr-map
-                                   (cl-format true " ~_~w" attr-map))
-                                 ;; Note: the multi-defn case will work OK for malformed defns too
-                                 (cond
-                                   (vector? (first stuff)) (single-defn stuff (or doc-str attr-map))
-                                   :else (multi-defn stuff (or doc-str attr-map)))))
-         (pprint-simple-code-list writer alis))))))
 nil
-
 
 ;; ---------------------------------------------------------------- print_table
 

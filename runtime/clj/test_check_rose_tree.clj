@@ -12,18 +12,16 @@
 (ns clojure.test.check.rose-tree
   "A lazy tree data structure used for shrinking."
   (:refer-clojure :exclude [filter remove seq])
-  (:require [#?(:clj clojure.core :cljs cljs.core) :as core]))
+  (:require [clojure.core :as core]))
 
 (deftype RoseTree [root children]
-  #?(:clj  clojure.lang.Indexed
-     :cljs IIndexed)
-  (#?(:clj nth :cljs -nth) [this i]
+  clojure.lang.Indexed
+  (nth [this i]
     (cond (= i 0) root
           (= i 1) children
-          :else (throw #?(:clj  (IndexOutOfBoundsException.)
-                          :cljs (js/Error. "Index out of bounds in rose tree")))))
+          :else (throw (IndexOutOfBoundsException.))))
 
-  (#?(:clj nth :cljs -nth) [this i not-found]
+  (nth [this i not-found]
     (cond (= i 0) root
           (= i 1) children
           :else not-found)))
@@ -124,7 +122,7 @@
   "Returns an equivalent lazy seq that is not chunked."
   [a-lazy-seq]
   (take
-   #?(:clj Double/POSITIVE_INFINITY :cljs js/Infinity)
+   Double/POSITIVE_INFINITY
    a-lazy-seq))
 
 (defn shrink

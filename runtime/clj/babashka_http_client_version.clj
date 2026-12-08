@@ -5,4 +5,4 @@
   {:no-doc true})
 
 (def version
-  #_:version "0.4.26")
+   "0.4.26")

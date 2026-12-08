@@ -119,7 +119,6 @@ pub const embedded_libs = [_]Lib{
     .{ .name = "snabb.tools-reader.impl.commons", .src = lib("clj/tr_impl_commons.clj") },
     .{ .name = "snabb.tools-reader.reader-types", .src = lib("clj/tr_reader_types.clj") },
     .{ .name = "snabb.tools-reader.edn", .src = lib("clj/tr_edn.clj") },
-    .{ .name = "edamame.impl.macros", .src = lib("clj/edamame_macros.clj") },
     .{ .name = "edamame.impl.ns-parser", .src = lib("clj/edamame_ns_parser.clj") },
     .{ .name = "edamame.impl.read-fn", .src = lib("clj/edamame_read_fn.clj") },
     .{ .name = "edamame.impl.syntax-quote", .src = lib("clj/edamame_syntax_quote.clj") },

@@ -51,6 +51,3 @@
    headers))
 
 ;;;;
-
-(comment
-  (prefer-string-keys {:accept 1 "Accept" 2}))
