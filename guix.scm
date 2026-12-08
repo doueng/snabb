@@ -17,8 +17,7 @@
              ((guix licenses) #:prefix license:)
              (gnu packages compression)
              (gnu packages pcre)
-             (gnu packages sqlite)
-             (ice-9 match))
+             (gnu packages sqlite))
 
 (define %source-dir (dirname (current-filename)))
 

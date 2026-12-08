@@ -4,7 +4,6 @@
   runtime adds :ns and :name and fills a var's metadata on first read.
   Values that are host objects (SCI's inlined fns) are dropped."
   (:require [clojure.edn :as edn]
-            [clojure.pprint :as pp]
             [clojure.set]
             [clojure.string]
             [clojure.walk]))
