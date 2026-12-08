@@ -43,7 +43,6 @@
 //! what a builder excluded and why.
 const std = @import("std");
 const sys = @import("sys.zig");
-const builtin = @import("builtin");
 const posix = std.posix;
 const linux = std.os.linux;
 const heap = @import("heap.zig");
@@ -465,7 +464,6 @@ const Header = extern struct {
     runs_n: u64,
     heap_end: u64,
     code_end: u64,
-    data_off: u64,
     total_len: u64,
 };
 
@@ -583,12 +581,11 @@ fn save() linksection(".text.nsimage") !void {
     const g = image.globalsLen();
     var off: u64 = @sizeOf(Header) + g + inputs_n * @sizeOf(Input) + pool_len + loaded_names.len + volatile_inputs.len + excluded.len + runs_n * @sizeOf(Run);
     off = std.mem.alignForward(u64, off, alignment);
-    const data_off = off;
     for (runs[0..runs_n]) |*r| {
         r.off = off;
         off += r.len;
     }
-    const h = Header{ .magic = magic, .check = image.checkValue(), .page = page, .key = key, .exe = exe_stamp, .globals_len = g, .inputs_n = inputs_n, .pool_len = pool_len, .names_len = loaded_names.len, .volatile_len = volatile_inputs.len, .excl_len = excluded.len, .runs_n = runs_n, .heap_end = heap.frontier, .code_end = heap.code_top, .data_off = data_off, .total_len = off };
+    const h = Header{ .magic = magic, .check = image.checkValue(), .page = page, .key = key, .exe = exe_stamp, .globals_len = g, .inputs_n = inputs_n, .pool_len = pool_len, .names_len = loaded_names.len, .volatile_len = volatile_inputs.len, .excl_len = excluded.len, .runs_n = runs_n, .heap_end = heap.frontier, .code_end = heap.code_top, .total_len = off };
     var tmp_buf: [posix.PATH_MAX]u8 = undefined;
     const tmp = try std.fmt.bufPrint(&tmp_buf, "{s}.{d}.tmp", .{ img_path, linux.getpid() });
     const f = try std.Io.Dir.createFileAbsolute(sys.io(), tmp, .{});

@@ -6,9 +6,7 @@ const value = @import("value.zig");
 const heap = @import("heap.zig");
 const err = @import("err.zig");
 const str = @import("str.zig");
-const hash = @import("hash.zig");
 const limits = @import("limits.zig");
-const coll = @import("coll.zig");
 const Value = value.Value;
 const E = err.Error;
 

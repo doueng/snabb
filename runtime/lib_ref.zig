@@ -888,7 +888,7 @@ fn readStringF(args: []Value) E!Value {
     try arity(args, 1, 2, "read-string");
     const s = args[args.len - 1];
     const o = try @import("lib_io.zig").readOpts(if (args.len == 2) args[0] else .nil);
-    var r = reader.Reader{ .src = str.bytesOf(s), .extra_features = o.features, .preserve_cond = o.preserve };
+    var r = reader.Reader{ .src = str.bytesOf(s), .extra_features = o.features };
     if (try r.read()) |f| return f;
     if (o.eof != .unbound) return o.eof;
     return err.exInfo("EOF while reading", .{}, .nil);

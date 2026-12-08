@@ -29,7 +29,6 @@ pub var print_readably_var: *value.Var = undefined;
 pub var flush_on_newline_var: *value.Var = undefined;
 pub var out_var: *value.Var = undefined;
 pub var file_var: *value.Var = undefined;
-pub var unbound_class: Value = .nil;
 pub var booting: bool = false;
 pub var data_readers_var: *value.Var = undefined;
 pub var default_reader_var: *value.Var = undefined;
@@ -220,14 +219,6 @@ pub fn makeRegex(src: Value) E!Value {
     r.flags = 0;
     r.groups = 0;
     return Value.fromObj(r);
-}
-
-/// #uuid and #inst read as values; another tag reads as its form.
-pub fn taggedLiteral(tag: Value, form: Value) E!Value {
-    if (tag.is(.symbol) and ns.symNs(tag) == null) {
-        if (try @import("lib_host.zig").readTagged(ns.symName(tag), form)) |v| return v;
-    }
-    return form;
 }
 
 /// #?@ splicing: a marker the enclosing collection reader spreads.
@@ -901,8 +892,4 @@ pub fn findNsLoaded(s: *value.Symbol) E!?*value.Namespace {
     const n = ns.findNs(s) orelse return null;
     try ensureLoaded(n);
     return n;
-}
-
-pub fn markLoaded(s: *value.Symbol) E!void {
-    try loaded.put(s, .true);
 }

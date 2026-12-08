@@ -168,19 +168,6 @@ pub fn write(fd: fd_t, bytes: []const u8) Error!usize {
     return checkRetry(system.write, .{ fd, bytes.ptr, @min(bytes.len, 0x7ffff000) });
 }
 
-/// Writes every byte of iov, gathering, as 0.15's File.writevAll did.
-pub fn writevAll(fd: fd_t, iov: []posix.iovec_const) Error!void {
-    var i: usize = 0;
-    while (i < iov.len) {
-        var n = try checkRetry(system.writev, .{ fd, iov[i..].ptr, @as(c_uint, @intCast(@min(iov.len - i, 1024))) });
-        while (i < iov.len and n >= iov[i].len) : (i += 1) n -= iov[i].len;
-        if (i < iov.len and n > 0) {
-            iov[i].base += n;
-            iov[i].len -= n;
-        }
-    }
-}
-
 pub fn pread(fd: fd_t, buf: []u8, offset: u64) Error!usize {
     if (buf.len == 0) return 0;
     return checkRetry(system.pread, .{ fd, buf.ptr, @min(buf.len, 0x7ffff000), @as(i64, @bitCast(offset)) });
@@ -281,10 +268,6 @@ pub fn lseek_SET(fd: fd_t, offset: u64) Error!void {
     _ = try check(system.lseek(fd, @bitCast(offset), posix.SEEK.SET));
 }
 
-pub fn dup2(old_fd: fd_t, new_fd: fd_t) Error!void {
-    _ = try checkRetry(system.dup2, .{ old_fd, new_fd });
-}
-
 pub fn pipe2(flags: O) Error![2]fd_t {
     var fds: [2]fd_t = undefined;
     _ = try check(system.pipe2(&fds, flags));
@@ -302,11 +285,6 @@ pub fn accessZ(path: [*:0]const u8, mode: u32) Error!void {
 
 pub fn unlinkZ(path: [*:0]const u8) Error!void {
     _ = try check(system.unlink(path));
-}
-
-pub fn unlink(path: []const u8) Error!void {
-    const z = try toZ(path);
-    return unlinkZ(&z);
 }
 
 pub fn rmdirZ(path: [*:0]const u8) Error!void {
@@ -342,11 +320,6 @@ pub fn fchmodat(dirfd: fd_t, path: []const u8, mode: mode_t, flags: u32) Error!v
     _ = try check(system.fchmodat(dirfd, &z, mode, flags));
 }
 
-pub fn chdir(path: []const u8) Error!void {
-    const z = try toZ(path);
-    _ = try check(system.chdir(&z));
-}
-
 pub fn getcwd(out: []u8) Error![]u8 {
     if (@import("builtin").link_libc) {
         if (std.c.getcwd(out.ptr, out.len) == null) return fail(@fromBackingInt(@intCast(std.c._errno().*)));
@@ -366,10 +339,6 @@ pub fn mprotect(memory: []align(std.heap.page_size_min) u8, protection: posix.PR
 
 pub fn fork() Error!pid_t {
     return @intCast(try check(system.fork()));
-}
-
-pub fn execveZ(path: [*:0]const u8, argv: [*:null]const ?[*:0]const u8, envp: [*:null]const ?[*:0]const u8) Error {
-    return fail(posix.errno(system.execve(path, argv, envp)));
 }
 
 pub const WaitPidResult = struct { pid: pid_t, status: u32 };
@@ -403,10 +372,6 @@ pub fn listen(sock: socket_t, backlog: u31) Error!void {
     _ = try check(system.listen(sock, backlog));
 }
 
-pub fn accept(sock: socket_t, addr: ?*sockaddr, addr_size: ?*socklen_t, flags: u32) Error!socket_t {
-    return @intCast(try checkRetry(system.accept4, .{ sock, addr, addr_size, flags }));
-}
-
 pub fn getsockname(sock: socket_t, addr: *sockaddr, len: *socklen_t) Error!void {
     _ = try check(system.getsockname(sock, addr, len));
 }
@@ -417,16 +382,6 @@ pub fn getsockoptError(sock: fd_t) Error!void {
     var len: socklen_t = @sizeOf(u32);
     _ = try check(system.getsockopt(sock, posix.SOL.SOCKET, posix.SO.ERROR, @ptrCast(&e), &len));
     if (e != 0) return fail(@fromBackingInt(@intCast(e)));
-}
-
-pub const ShutdownHow = enum { recv, send, both };
-
-pub fn shutdown(sock: socket_t, how: ShutdownHow) Error!void {
-    _ = try check(system.shutdown(sock, switch (how) {
-        .recv => posix.SHUT.RD,
-        .send => posix.SHUT.WR,
-        .both => posix.SHUT.RDWR,
-    }));
 }
 
 /// The rest of file f, up to max bytes (std.fs.File.readToEndAlloc in 0.15).
@@ -451,11 +406,6 @@ pub fn nanoTimestamp() i128 {
 /// Milliseconds since the epoch (std.time.milliTimestamp in 0.15).
 pub fn milliTimestamp() i64 {
     return @intCast(@divFloor(nanoTimestamp(), std.time.ns_per_ms));
-}
-
-/// Seconds since the epoch (std.time.timestamp in 0.15).
-pub fn timestamp() i64 {
-    return @intCast(@divFloor(nanoTimestamp(), std.time.ns_per_s));
 }
 
 /// Nanoseconds on the monotonic clock, for intervals.
@@ -521,13 +471,6 @@ pub const Condition = struct {
 
     pub fn wait(self: *Condition, mutex: *Mutex) void {
         self.c.waitUncancelable(io(), &mutex.m);
-    }
-    /// error.Timeout after timeout_ns without a signal.
-    pub fn timedWait(self: *Condition, mutex: *Mutex, timeout_ns: u64) error{Timeout}!void {
-        self.c.waitTimeout(io(), &mutex.m, .{ .duration = .{ .raw = .fromNanoseconds(@intCast(timeout_ns)), .clock = .awake } }) catch |e| switch (e) {
-            error.Timeout => return error.Timeout,
-            error.Canceled => unreachable,
-        };
     }
     pub fn signal(self: *Condition) void {
         self.c.signal(io());

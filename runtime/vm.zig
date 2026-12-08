@@ -10,10 +10,8 @@ const value = @import("value.zig");
 const heap = @import("heap.zig");
 const err = @import("err.zig");
 const coll = @import("coll.zig");
-const eq = @import("eq.zig");
 const rt = @import("rt.zig");
 const eval = @import("eval.zig");
-const limits = @import("limits.zig");
 const jit = @import("jit.zig");
 const Value = value.Value;
 const E = err.Error;
@@ -729,10 +727,6 @@ pub fn exec(code: *Code, fr: [*]Value, cl: ?*value.Fn) E!Value {
 }
 
 const Handler = *const fn (pc: [*]const Inst, fr: [*]Value, cl: ?*value.Fn, code: *const Code) Value;
-
-inline fn nextOp(pc: [*]const Inst, fr: [*]Value, cl: ?*value.Fn, code: *const Code) Value {
-    return @call(.always_tail, dispatch[@intFromEnum(pc[0].op)], .{ pc, fr, cl, code });
-}
 
 inline fn step(pc: [*]const Inst, fr: [*]Value, cl: ?*value.Fn, code: *const Code) Value {
     const nxt = pc + 1;

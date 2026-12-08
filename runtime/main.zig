@@ -18,7 +18,6 @@ const classes = @import("classes.zig");
 const builtins = @import("builtins.zig");
 const printer = @import("printer.zig");
 const lib_str = @import("lib_str.zig");
-const limits = @import("limits.zig");
 const memcap = @import("memcap.zig");
 const Value = value.Value;
 

@@ -778,11 +778,6 @@ pub fn idle(ms: i64) E!void {
     _ = try @import("lib_fiber.zig").park(0, -1, 0, ms);
 }
 
-/// Whether a wait can be served: a watched descriptor, outside a hook.
-pub fn canServe() bool {
-    return watching();
-}
-
 // ---------------------------------------------------------------- signals
 // sun.misc.Signal/handle (clj/jdk.clj): the C handler writes the signal's
 // number to a self-pipe, which the script watches like a socket, so its
@@ -1169,7 +1164,6 @@ fn cStrings(a: std.mem.Allocator, v: Value) E![:null]?[*:0]const u8 {
 /// Redirect codes for proc-spawn*: a descriptor to dup (a file or another
 /// child's pipe), or one of these.
 const pipe_code: i64 = -1;
-const inherit_code: i64 = -2;
 const to_stdout_code: i64 = -3;
 
 fn execFailed(prog: []const u8, dir: Value, code: i32) E {

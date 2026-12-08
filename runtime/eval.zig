@@ -11,7 +11,6 @@ const heap = @import("heap.zig");
 const err = @import("err.zig");
 const coll = @import("coll.zig");
 const seq = @import("seq.zig");
-const num = @import("num.zig");
 const eq = @import("eq.zig");
 const ns = @import("ns.zig");
 const rt = @import("rt.zig");
@@ -329,10 +328,6 @@ pub fn init() !void {
     const p = try std.posix.mmap(null, len, .{ .READ = true, .WRITE = true }, .{ .TYPE = .PRIVATE, .ANONYMOUS = true, .NORESERVE = true }, -1, 0);
     heap.noHugePages(p.ptr, len);
     stack = @ptrCast(@alignCast(p.ptr));
-}
-
-pub fn makeLong(i: i64) E!Value {
-    return num.makeLong(i);
 }
 
 // ---------------------------------------------------------------- vars
@@ -1235,10 +1230,6 @@ pub fn evalTop(n: *Node, frame_size: u32) E!Value {
 pub fn liveSlots() []const Value {
     const n = @min(@as(usize, stack_top) + limits.gc_stack_margin_slots, stack_slots);
     return stack[0..n];
-}
-
-pub fn callDepth() u32 {
-    return depth;
 }
 
 /// Snapshot the top active Clojure call frames (innermost first) as a vector of

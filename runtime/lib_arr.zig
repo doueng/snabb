@@ -38,18 +38,6 @@ fn arity(args: []Value, min: usize, max: usize, name: []const u8) E!void {
     if (args.len < min or args.len > max) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: clojure.core/{s}", .{ args.len, name });
 }
 
-fn zero(kind: Kind) E!Value {
-    return switch (kind) {
-        .object, .string => .nil,
-        .long, .int => Value.makeFix(0),
-        .byte => num.makeByte(0),
-        .short => num.makeShort(0),
-        .char => Value.makeChar(0),
-        .double, .float => num.makeDouble(0.0),
-        .boolean => .false,
-    };
-}
-
 pub fn alloc(kind: Kind, n: usize) E!*Array {
     if (n > limits.array_len_max) return err.throwf(.OutOfMemoryError, "array of {d} elements is over limits.array_len_max", .{n});
     const k = @intFromEnum(kind);

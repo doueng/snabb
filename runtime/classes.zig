@@ -239,7 +239,6 @@ const sorted_map_ifaces = [_]Id{ .IPersistentMap, .Associative, .IPersistentColl
 const sorted_set_ifaces = [_]Id{ .IPersistentSet, .IPersistentCollection, .Seqable, .Counted, .IFn, .IObj, .IMeta, .IHashEq, .Set, .Collection, .Iterable };
 const map_ifaces = sorted_map_ifaces ++ [_]Id{.IEditableCollection};
 const set_ifaces = sorted_set_ifaces ++ [_]Id{.IEditableCollection};
-const throw_ifaces = [_]Id{};
 
 const defs = [_]Def{
     .{ .id = .Object, .name = "java.lang.Object", .super = null },

@@ -239,13 +239,11 @@ const Cond = enum(u4) {
 
 const cached_slots: u32 = 5;
 
-const PatchKind = enum { b, b_cond, cbz, cbnz, bl };
+const PatchKind = enum { b, b_cond, cbnz };
 const Patch = struct {
     at: u32,
     target_bc: u32,
     kind: PatchKind,
-    cond: Cond = .eq,
-    reg: u5 = 0,
 };
 
 const Asm = struct {
@@ -523,12 +521,12 @@ const JitGen = struct {
         self.a.patchB19(j_ok, self.a.len);
     }
 
-    fn addPatch(self: *JitGen, at: u32, target_bc: u32, kind: PatchKind, cond: Cond, reg: u5) void {
+    fn addPatch(self: *JitGen, at: u32, target_bc: u32, kind: PatchKind) void {
         if (self.patches_len >= self.patches.len) {
             self.a.failed = true;
             return;
         }
-        self.patches[self.patches_len] = .{ .at = at, .target_bc = target_bc, .kind = kind, .cond = cond, .reg = reg };
+        self.patches[self.patches_len] = .{ .at = at, .target_bc = target_bc, .kind = kind };
         self.patches_len += 1;
     }
 
@@ -669,8 +667,8 @@ const JitGen = struct {
         for (self.patches[0..self.patches_len]) |p| {
             const target = self.bc_offs[p.target_bc];
             switch (p.kind) {
-                .b, .bl => self.a.patchB(p.at, target),
-                .b_cond, .cbz, .cbnz => self.a.patchB19(p.at, target),
+                .b => self.a.patchB(p.at, target),
+                .b_cond, .cbnz => self.a.patchB19(p.at, target),
             }
         }
         if (self.a.failed) return null;
@@ -1086,7 +1084,7 @@ const JitGen = struct {
             },
             .jmp => {
                 const tgt: u32 = @intCast(@as(i32, @intCast(idx)) + inst.d);
-                self.addPatch(self.a.b(0), tgt, .b, .eq, 0);
+                self.addPatch(self.a.b(0), tgt, .b);
             },
             .tick_jmp => {
                 const tgt: u32 = @intCast(@as(i32, @intCast(idx)) + inst.d);
@@ -1101,7 +1099,7 @@ const JitGen = struct {
                 self.a.patchB19(j_no_err, self.a.len);
                 self.a.movImm64(R.ticks, 4096);
                 self.a.patchB19(j_ok, self.a.len);
-                self.addPatch(self.a.b(0), tgt, .b, .eq, 0);
+                self.addPatch(self.a.b(0), tgt, .b);
             },
             .jmp_false, .jmp_true => {
                 const tgt: u32 = @intCast(@as(i32, @intCast(idx)) + inst.d);
@@ -1109,7 +1107,7 @@ const JitGen = struct {
                 self.a.andImmNot8(R.x10, ra);
                 self.a.cmpImm(R.x10, 3);
                 const cond: Cond = if (inst.op == .jmp_false) .eq else .ne;
-                self.addPatch(self.a.bCond(cond, 0), tgt, .b_cond, cond, 0);
+                self.addPatch(self.a.bCond(cond, 0), tgt, .b_cond);
             },
             .jmp_lt_rr, .jmp_le_rr, .jmp_gt_rr, .jmp_ge_rr, .jmp_lt_rk, .jmp_le_rk, .jmp_gt_rk, .jmp_ge_rk => {
                 const tgt: u32 = @intCast(@as(i32, @intCast(idx)) + inst.d);
@@ -1155,7 +1153,7 @@ const JitGen = struct {
                     j_slow = self.a.bCond(.ne, 0);
                     self.a.cmpReg(ra, rb);
                 }
-                self.addPatch(self.a.bCond(cond, 0), tgt, .b_cond, cond, 0);
+                self.addPatch(self.a.bCond(cond, 0), tgt, .b_cond);
                 const j_done = self.a.b(0);
 
                 const slow = self.a.len;
@@ -1176,7 +1174,7 @@ const JitGen = struct {
                 self.a.movImm64(R.x0, Value.thrown.bits());
                 self.jumpEpilogue();
                 self.a.patchB19(j_ok, self.a.len);
-                self.addPatch(self.a.cbnz(R.x0, 0), tgt, .cbnz, .eq, R.x0);
+                self.addPatch(self.a.cbnz(R.x0, 0), tgt, .cbnz);
                 self.a.patchB(j_done, self.a.len);
             },
             .kw_get_ic => {

@@ -7,7 +7,6 @@ const err = @import("err.zig");
 const str = @import("str.zig");
 const coll = @import("coll.zig");
 const seq = @import("seq.zig");
-const num = @import("num.zig");
 const ns = @import("ns.zig");
 const rt = @import("rt.zig");
 const eval = @import("eval.zig");

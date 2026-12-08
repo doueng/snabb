@@ -11,7 +11,6 @@ const err = @import("err.zig");
 const coll = @import("coll.zig");
 const seq = @import("seq.zig");
 const num = @import("num.zig");
-const ns = @import("ns.zig");
 const str = @import("str.zig");
 const rt = @import("rt.zig");
 const eval = @import("eval.zig");
@@ -66,11 +65,6 @@ fn release(rx: *Regex) void {
     rx.prog = null;
     rx.groups = 0;
     compiled_count -= 1;
-}
-
-/// Distinct patterns compiled and kept, for FBB_STATS and tests.
-pub fn internedCount() usize {
-    return interned.count();
 }
 
 pub var mcontext: ?*c.pcre2_match_context_8 = null;
@@ -568,14 +562,6 @@ pub fn replaceImpl(args: []Value, first_only: bool) E!Value {
     if (!checked) return args[0];
     try b.append(s[last..]);
     return b.toValue();
-}
-
-fn replaceAllF(args: []Value) E!Value {
-    return replaceImpl(args, false);
-}
-
-fn replaceFirstF(args: []Value) E!Value {
-    return replaceImpl(args, true);
 }
 
 /// Pattern.split(s, limit) as Java does it.

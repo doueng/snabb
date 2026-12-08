@@ -33,8 +33,6 @@ pub const Reader = struct {
     locs: bool = false,
     /// Features #? matches besides bb, clj and default (read's :features).
     extra_features: Value = .nil,
-    /// read's {:read-cond :preserve}; not supported yet, read as :allow.
-    preserve_cond: bool = false,
     /// clojure.edn's reader: tags resolve through tag_readers and
     /// default_reader only, never *data-readers*.
     edn: bool = false,

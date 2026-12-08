@@ -21,7 +21,6 @@
 const std = @import("std");
 const sys = @import("sys.zig");
 const limits = @import("limits.zig");
-const value = @import("value.zig");
 const err = @import("err.zig");
 const gc = @import("gc.zig");
 const memcap = @import("memcap.zig");

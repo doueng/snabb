@@ -28,9 +28,6 @@ pub const Value = enum(u64) {
     pub inline fn truthy(v: Value) bool {
         return (v.bits() & ~@as(u64, 8)) != 3;
     }
-    pub inline fn isNil(v: Value) bool {
-        return v == .nil;
-    }
     pub inline fn isObj(v: Value) bool {
         return v.bits() & 7 == 0;
     }
@@ -80,10 +77,6 @@ pub const Value = enum(u64) {
         std.debug.assert(v.is(T.tag));
         return @ptrFromInt(v.bits());
     }
-    pub inline fn asOpt(v: Value, comptime T: type) ?*T {
-        if (!v.is(T.tag)) return null;
-        return @ptrFromInt(v.bits());
-    }
 };
 
 pub const fix_min: i64 = -(1 << 60);
@@ -130,10 +123,8 @@ pub const Tag = enum(u8) {
     regex,
     record,
     type_inst,
-    promise,
     transient,
     string_builder,
-    boxed,
     array,
     iter_seq,
     matcher,

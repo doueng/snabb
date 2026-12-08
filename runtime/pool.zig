@@ -5,7 +5,6 @@
 const std = @import("std");
 const sys = @import("sys.zig");
 const posix = std.posix;
-const linux = std.os.linux;
 const value = @import("value.zig");
 const heap = @import("heap.zig");
 const err = @import("err.zig");

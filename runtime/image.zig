@@ -51,10 +51,9 @@ const roots = .{
     &rt.ns_var,                          &rt.print_length_var,         &rt.print_level_var,
     &rt.out_var,                         &rt.file_var,                 &rt.print_ns_maps_var,
     &rt.print_meta_var,                  &rt.print_readably_var,       &rt.flush_on_newline_var,
-    &rt.unbound_class,                   &rt.data_readers_var,         &rt.default_reader_var,
-    &rt.builtin_meta,                    &rt.record_classes,           &rt.record_count,
-    &rt.unbound_cls,                     &rt.loaded,                   &classes.hosts,
-    &classes.host_count,                 &interop.builtin_methods,     &ns.var_serial,
+    &rt.data_readers_var,                &rt.default_reader_var,       &rt.builtin_meta,
+    &rt.record_classes,                  &rt.record_count,             &rt.unbound_cls,
+    &rt.loaded,                          &classes.hosts,               &classes.host_count,                 &interop.builtin_methods,     &ns.var_serial,
     &num.byte_boxes,                     &num.short_boxes,             &classes.host_full_hash,
     &classes.host_short_hash,            &printer.print_hook,          &printer.print_hook_classes,
     // snabb.watch sets it as it loads (ns_image.zig).

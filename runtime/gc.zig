@@ -244,11 +244,6 @@ noinline fn collectKind(major: bool) void {
     std.mem.doNotOptimizeAway(&regs);
 }
 
-/// Whether the object starting at a was marked by the collection under way.
-fn marked(a: usize) bool {
-    return heap.testBit(heap.mark_bits, heap.granuleOf(a));
-}
-
 /// Before a long wait (lib_fiber): collect when enough was allocated since
 /// the last collection, then hand the system back each run of blocks and
 /// each page the collection left empty. They stay free blocks; reuse zeroes them anyway

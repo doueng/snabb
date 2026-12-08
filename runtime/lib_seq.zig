@@ -12,7 +12,6 @@ const seq = @import("seq.zig");
 const num = @import("num.zig");
 const eq = @import("eq.zig");
 const ns = @import("ns.zig");
-const str = @import("str.zig");
 const rt = @import("rt.zig");
 const eval = @import("eval.zig");
 const builtins = @import("builtins.zig");

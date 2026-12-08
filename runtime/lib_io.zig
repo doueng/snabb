@@ -19,7 +19,6 @@ const eval = @import("eval.zig");
 const reader = @import("reader.zig");
 const classes = @import("classes.zig");
 const lib_host = @import("lib_host.zig");
-const lib_str = @import("lib_str.zig");
 const Entry = @import("builtins.zig").Entry;
 const Value = value.Value;
 const E = err.Error;
@@ -286,8 +285,8 @@ fn unread(v: Value) E!void {
 }
 
 /// One form from the reader; eof (or an error when eof is unbound) at the end.
-fn readForm(v: Value, eof: Value, features: Value, preserve: bool) E!Value {
-    return readFormWith(v, eof, .{ .src = "", .extra_features = features, .preserve_cond = preserve });
+fn readForm(v: Value, eof: Value, features: Value) E!Value {
+    return readFormWith(v, eof, .{ .src = "", .extra_features = features });
 }
 
 /// One form from the reader with cfg's options (its src is replaced).
@@ -402,15 +401,14 @@ fn readLineF(args: []Value) E!Value {
     return readLine(try in());
 }
 
-/// The :eof, :features and :read-cond of a reader options map.
-const Opts = struct { eof: Value = .unbound, features: Value = .nil, preserve: bool = false };
+/// The :eof and :features of a reader options map.
+const Opts = struct { eof: Value = .unbound, features: Value = .nil };
 
 pub fn readOpts(m: Value) E!Opts {
     var o = Opts{};
     if (m == .nil) return o;
     if (try coll.mapFind(m, try ns.kw("eof"))) |e| o.eof = e.*;
     if (try coll.mapFind(m, try ns.kw("features"))) |f| o.features = f.*;
-    if (try coll.mapFind(m, try ns.kw("read-cond"))) |c| o.preserve = c.* == try ns.kw("preserve");
     return o;
 }
 
@@ -418,14 +416,14 @@ pub fn readOpts(m: Value) E!Opts {
 /// and (read opts stream).
 fn readF(args: []Value) E!Value {
     try arity(args, 0, 4, "read");
-    if (args.len == 0) return readForm(try in(), .unbound, .nil, false);
-    if (args.len == 1) return readForm(args[0], .unbound, .nil, false);
+    if (args.len == 0) return readForm(try in(), .unbound, .nil);
+    if (args.len == 1) return readForm(args[0], .unbound, .nil);
     if (args.len == 2) {
         const o = try readOpts(args[0]);
-        return readForm(args[1], o.eof, o.features, o.preserve);
+        return readForm(args[1], o.eof, o.features);
     }
     const eof: Value = if (args[1].truthy()) .unbound else args[2];
-    return readForm(args[0], eof, .nil, false);
+    return readForm(args[0], eof, .nil);
 }
 
 /// (read+string ...): read's arguments, returns [form text-read].
