@@ -16,7 +16,9 @@ const rt = @import("rt.zig");
 const eval = @import("eval.zig");
 const printer = @import("printer.zig");
 const limits = @import("limits.zig");
-const Entry = @import("builtins.zig").Entry;
+const builtins = @import("builtins.zig");
+const Entry = builtins.Entry;
+const arity = builtins.arity;
 const Value = value.Value;
 const Regex = value.Regex;
 const E = err.Error;
@@ -625,10 +627,6 @@ pub fn splitF(args: []Value) E!Value {
 
 // ---------------------------------------------------------------- clojure.core
 
-fn arity(args: []Value, min: usize, max: usize, name: []const u8) E!void {
-    if (args.len < min or args.len > max) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: clojure.core/{s}", .{ args.len, name });
-}
-
 fn rePattern(args: []Value) E!Value {
     try arity(args, 1, 1, "re-pattern");
     if (args[0].is(.regex)) return args[0];
@@ -825,7 +823,6 @@ pub fn method(target: Value, name: []const u8, args: []Value) E!?Value {
 
 /// Pattern's static members.
 pub fn staticMember(member: []const u8) E!?Value {
-    const builtins = @import("builtins.zig");
     if (isM(member, "compile")) return try builtins.nativeByName("regex-compile*");
     if (isM(member, "quote")) return try builtins.nativeByName("regex-quote*");
     if (isM(member, "matches")) return try builtins.nativeByName("regex-matches*");

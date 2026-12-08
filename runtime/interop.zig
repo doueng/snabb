@@ -23,10 +23,7 @@ fn is(a: []const u8, b: []const u8) bool {
     return std.mem.eql(u8, a, b);
 }
 
-fn shortName(name: []const u8) []const u8 {
-    const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse return name;
-    return name[dot + 1 ..];
-}
+const shortName = builtins.shortClass;
 
 pub fn knownClassName(name: []const u8) bool {
     const s = shortName(name);
@@ -280,7 +277,7 @@ pub fn construct(class: Value, args: []Value) E!Value {
     return err.throwf(.IllegalArgumentException, "No matching ctor found for class {s}", .{name});
 }
 
-fn exceptionToString(e: Value) E!Value {
+pub fn exceptionToString(e: Value) E!Value {
     var b = str.Builder{};
     const ex = e.as(value.Exception);
     try b.append(ex.class.name.as(value.Str).bytes());

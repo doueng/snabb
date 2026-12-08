@@ -9,15 +9,13 @@ const limits = @import("limits.zig");
 const coll = @import("coll.zig");
 const num = @import("num.zig");
 const str = @import("str.zig");
-const Entry = @import("builtins.zig").Entry;
+const builtins = @import("builtins.zig");
+const Entry = builtins.Entry;
+const arity = builtins.implArity;
 const Value = value.Value;
 const E = err.Error;
 const posix = std.posix;
 const regex = @import("regex.zig");
-
-fn arity(args: []Value, n: usize, name: []const u8) E!void {
-    if (args.len != n) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: snabb.impl/{s}", .{ args.len, name });
-}
 
 /// A path argument as a NUL-terminated copy, for the C calls.
 fn cpath(v: Value, buf: *[posix.PATH_MAX + 1]u8) E![:0]const u8 {

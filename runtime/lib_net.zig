@@ -15,22 +15,16 @@ const num = @import("num.zig");
 const str = @import("str.zig");
 const lib_str = @import("lib_str.zig");
 const limits = @import("limits.zig");
-const Entry = @import("builtins.zig").Entry;
+const builtins = @import("builtins.zig");
+const Entry = builtins.Entry;
+const arity = builtins.implArity;
+const strArg = builtins.strArg;
 const Value = value.Value;
 const E = err.Error;
 
 const gpa = std.heap.page_allocator;
 
 var client: ?std.http.Client = null;
-
-fn arity(args: []Value, n: usize, name: []const u8) E!void {
-    if (args.len != n) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: snabb.impl/{s}", .{ args.len, name });
-}
-
-fn strArg(v: Value, what: []const u8) E![]const u8 {
-    if (!v.is(.string)) return err.throwf(.IllegalArgumentException, "{s} must be a string", .{what});
-    return str.bytesOf(v);
-}
 
 fn theClient() *std.http.Client {
     if (client == null) {

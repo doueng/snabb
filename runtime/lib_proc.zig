@@ -17,7 +17,10 @@ const num = @import("num.zig");
 const str = @import("str.zig");
 const lib_str = @import("lib_str.zig");
 const limits = @import("limits.zig");
-const Entry = @import("builtins.zig").Entry;
+const builtins = @import("builtins.zig");
+const Entry = builtins.Entry;
+const arity = builtins.implArity;
+const strArg = builtins.strArg;
 const Value = value.Value;
 const E = err.Error;
 const posix = std.posix;
@@ -36,15 +39,6 @@ const gpa = std.heap.page_allocator;
 
 extern "c" fn strerror(errnum: c_int) [*:0]const u8;
 extern "c" var environ: [*:null]?[*:0]u8;
-
-fn arity(args: []Value, n: usize, name: []const u8) E!void {
-    if (args.len != n) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: snabb.impl/{s}", .{ args.len, name });
-}
-
-fn strArg(v: Value, what: []const u8) E![]const u8 {
-    if (!v.is(.string)) return err.throwf(.IllegalArgumentException, "{s} must be a string", .{what});
-    return str.bytesOf(v);
-}
 
 fn fdArg(v: Value) E!posix.fd_t {
     const n = try num.toLong(v);

@@ -12,7 +12,9 @@ const num = @import("num.zig");
 const ns = @import("ns.zig");
 const str = @import("str.zig");
 const classes = @import("classes.zig");
-const Entry = @import("builtins.zig").Entry;
+const builtins = @import("builtins.zig");
+const Entry = builtins.Entry;
+const arity = builtins.arity;
 const Value = value.Value;
 const E = err.Error;
 const B = str.Builder;
@@ -352,10 +354,6 @@ pub fn strOf(b: *B, v: Value) E!bool {
 }
 
 // ---------------------------------------------------------------- natives
-
-fn arity(args: []Value, min: usize, max: usize, name: []const u8) E!void {
-    if (args.len < min or args.len > max) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: clojure.core/{s}", .{ args.len, name });
-}
 
 fn randomUuidF(args: []Value) E!Value {
     try arity(args, 0, 0, "random-uuid");

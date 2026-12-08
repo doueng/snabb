@@ -19,7 +19,9 @@ const lib_str = @import("lib_str.zig");
 const limits = @import("limits.zig");
 const fiber = @import("lib_fiber.zig");
 const spawn = @import("ffi_spawn.zig");
-const Entry = @import("builtins.zig").Entry;
+const builtins = @import("builtins.zig");
+const Entry = builtins.Entry;
+const arity = builtins.implArity;
 const Value = value.Value;
 const E = err.Error;
 
@@ -346,10 +348,6 @@ fn sym(args: []Value) E!Value {
     const n = try strArg(args[0]);
     for (&symbols) |s| if (std.mem.eql(u8, s.name, n)) return num.makeLong(@bitCast(@intFromPtr(s.addr)));
     return .nil;
-}
-
-fn arity(args: []Value, n: usize, name: []const u8) E!void {
-    if (args.len != n) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: snabb.impl/{s}", .{ args.len, name });
 }
 
 fn strArg(v: Value) E![]const u8 {

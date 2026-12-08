@@ -24,13 +24,8 @@ const lib_str = @import("lib_str.zig");
 const Value = value.Value;
 const E = err.Error;
 const arity = builtins.arity;
+const className = builtins.className;
 const Entry = builtins.Entry;
-
-fn className(v: Value) E![]const u8 {
-    var b = str.Builder{};
-    try printer.className(&b, v);
-    return b.slice();
-}
 
 // ---------------------------------------------------------------- atoms
 
@@ -351,23 +346,12 @@ pub fn derefValue(x: Value, timeout_ms: ?Value, timeout: ?Value) E!Value {
             }
             if (d.kind == 1 and d.done and d.h.aux == cancelled_aux) return err.throwValue(d.err);
             if (d.kind == 1 and d.done and d.err != .nil) {
-                return err.throwValue(try err.make(.ExecutionException, try causeMessage(d.err), .nil, d.err));
+                return err.throwValue(try err.make(.ExecutionException, try @import("interop.zig").exceptionToString(d.err), .nil, d.err));
             }
             return forceDelay(d);
         },
         else => return cantDeref(x),
     }
-}
-
-fn causeMessage(e: Value) E!Value {
-    var b = str.Builder{};
-    const ex = e.as(value.Exception);
-    try b.append(ex.class.name.as(value.Str).bytes());
-    if (ex.msg != .nil) {
-        try b.append(": ");
-        try b.append(ex.msg.as(value.Str).bytes());
-    }
-    return b.toValue();
 }
 
 fn cantDeref(x: Value) E {

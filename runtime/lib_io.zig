@@ -19,7 +19,9 @@ const eval = @import("eval.zig");
 const reader = @import("reader.zig");
 const classes = @import("classes.zig");
 const lib_host = @import("lib_host.zig");
-const Entry = @import("builtins.zig").Entry;
+const builtins = @import("builtins.zig");
+const Entry = builtins.Entry;
+const arity = builtins.arity;
 const Value = value.Value;
 const E = err.Error;
 
@@ -385,10 +387,6 @@ pub fn method(target: Value, name: []const u8, args: []Value) E!?Value {
 }
 
 // ---------------------------------------------------------------- natives
-
-fn arity(args: []Value, min: usize, max: usize, name: []const u8) E!void {
-    if (args.len < min or args.len > max) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: clojure.core/{s}", .{ args.len, name });
-}
 
 fn in() E!Value {
     const v = try eval.deref(in_var);

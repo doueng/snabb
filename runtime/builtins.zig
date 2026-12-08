@@ -29,6 +29,15 @@ pub fn arity(args: []Value, min: usize, max: usize, name: []const u8) E!void {
     if (args.len < min or args.len > max) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: clojure.core/{s}", .{ args.len, name });
 }
 
+pub fn implArity(args: []Value, n: usize, name: []const u8) E!void {
+    if (args.len != n) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: snabb.impl/{s}", .{ args.len, name });
+}
+
+pub fn strArg(v: Value, what: []const u8) E![]const u8 {
+    if (!v.is(.string)) return err.throwf(.IllegalArgumentException, "{s} must be a string", .{what});
+    return str.bytesOf(v);
+}
+
 pub fn makeNative(name: []const u8, f: *const value.NativeFn) E!Value {
     const name_v = try str.fromBytes(name);
     const n = try heap.alloc(value.Native, 0);
@@ -936,7 +945,7 @@ fn withMetaKeep(old: Value, new: Value) E!Value {
     return rt.withMeta(new, m);
 }
 
-fn className(v: Value) E![]const u8 {
+pub fn className(v: Value) E![]const u8 {
     var b = str.Builder{};
     try printer.className(&b, v);
     return b.slice();

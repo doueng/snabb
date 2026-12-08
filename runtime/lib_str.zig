@@ -20,6 +20,7 @@ const builtins = @import("builtins.zig");
 const Value = value.Value;
 const E = err.Error;
 const arity = builtins.arity;
+const className = builtins.className;
 const Entry = builtins.Entry;
 const B = str.Builder;
 
@@ -275,12 +276,6 @@ fn subsF(args: []Value) E!Value {
     const a = str.byteOffset(s, @intCast(start));
     const z = str.byteOffset(s, @intCast(end));
     return str.fromBytes(s.bytes()[a..z]);
-}
-
-fn className(v: Value) E![]const u8 {
-    var b = B{};
-    try printer.className(&b, v);
-    return b.slice();
 }
 
 fn nameF(args: []Value) E!Value {

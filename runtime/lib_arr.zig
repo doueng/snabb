@@ -11,7 +11,9 @@ const num = @import("num.zig");
 const str = @import("str.zig");
 const printer = @import("printer.zig");
 const limits = @import("limits.zig");
-const Entry = @import("builtins.zig").Entry;
+const builtins = @import("builtins.zig");
+const Entry = builtins.Entry;
+const arity = builtins.arity;
 const Value = value.Value;
 const Array = value.Array;
 const E = err.Error;
@@ -32,10 +34,6 @@ pub fn className(kind: u8) []const u8 {
         .float => "[F",
         .string => "[Ljava.lang.String;",
     };
-}
-
-fn arity(args: []Value, min: usize, max: usize, name: []const u8) E!void {
-    if (args.len < min or args.len > max) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: clojure.core/{s}", .{ args.len, name });
 }
 
 pub fn alloc(kind: Kind, n: usize) E!*Array {
