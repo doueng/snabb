@@ -35,6 +35,23 @@ echo '== zig build test (runtime invariants; virke-guard: no reach into another 
 if command -v guix >/dev/null; then zig() { guix shell -e '(load "zig.scm")' -- zig "$@"; }; fi
 zig build test
 
+# Zig's bundled musl defines these names; a second strong one in the binary
+# breaks the link (T400: runtime/memchr.zig and Tern's src/memchr.zig).
+echo '== no libc names exported (test/libc_exports.bb; it flags test/libc_exports/bad)'
+libc_s=$(zig env | sed -n 's/^ *\.lib_dir = "\(.*\)",$/\1/p')/libc/musl/libc.S
+bb test/libc_exports.bb "$libc_s" runtime bench
+bb test/libc_exports.bb "$libc_s" test/libc_exports/good
+if bb test/libc_exports.bb "$libc_s" test/libc_exports/bad >/dev/null; then
+  echo 'libc_exports: passed test/libc_exports/bad'; exit 1
+fi
+
+# Tern embeds snabb: its Guix build (Tern's test/guix_link.sh) against this
+# checkout, so a snabb change that breaks Tern's link fails here (T372, T400).
+TERN_DIR=${TERN_DIR:-../tern}
+echo "== Tern links against this snabb (TERN_DIR=$TERN_DIR)"
+if [ -x "$TERN_DIR/test/guix_link.sh" ]; then "$TERN_DIR/test/guix_link.sh" "$PWD"
+else echo "SKIPPED: no Tern checkout with test/guix_link.sh at $TERN_DIR"; fi
+
 echo '== zig build check-allocations (hot paths allocate nothing)'
 zig build check-allocations
 
