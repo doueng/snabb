@@ -99,8 +99,7 @@ const Load = struct {
     }
 };
 
-/// The pause budget (reported; T397's collector changes make zig build perf
-/// enforce it): with 20k maps live, a frame loop whose
+/// The pause budget (zig build perf): with 20k maps live, a frame loop whose
 /// maps die young collects in pauses of p90 under 1 ms and none over 4 ms of
 /// CPU time, a sixteenth and a quarter of a 60 Hz frame (T397). p90, not
 /// p99: of 62 pauses p99 is the slowest, and a P-core's clock dip can
@@ -135,7 +134,20 @@ fn framePauses(h: *bench.Harness) !bool {
     try h.metric("gc/frame-gc-percent", 100 * @as(f64, @floatFromInt(gc_ns)) / @as(f64, @floatFromInt(loop_ns)), .{ .unit = "%", .tolerance = 0.5 });
     // In CPU time: a busy machine's preemptions (a build on the same core)
     // lengthen wall-time pauses by milliseconds the collector did not spend.
-    const over = c.p90_ns > pause_p90_budget_ns or c.max_ns > pause_max_budget_ns;
+    // The same frames with gc.betweenFrames after each, as segel or Tern
+    // would call it: every collection then runs between frames, none in one.
+    var in_frame: u32 = 0;
+    var between: u32 = 0;
+    for (0..frames) |_| {
+        const n0 = api.gc.collections;
+        bench.keep(try api.eval.call(frame, &.{}));
+        in_frame += api.gc.collections - n0;
+        if (api.gc.betweenFrames()) between += 1;
+    }
+    try h.metric("gc/frame-hook-collections-between", @floatFromInt(between), .{ .unit = "count", .tolerance = 0.5 });
+    try h.metric("gc/frame-hook-collections-in-frame", @floatFromInt(in_frame), .{ .unit = "count" });
+    if (in_frame > 0 or between == 0) std.debug.print("gc/frame-pause: with gc.betweenFrames, {d} collections ran inside a frame and {d} between\n", .{ in_frame, between });
+    const over = c.p90_ns > pause_p90_budget_ns or c.max_ns > pause_max_budget_ns or in_frame > 0 or between == 0;
     if (over) std.debug.print("gc/frame-pause: over the pause budget: CPU p90 {d} us (budget {d}), max {d} us (budget {d})\n", .{ c.p90_ns / 1000, pause_p90_budget_ns / 1000, c.max_ns / 1000, pause_max_budget_ns / 1000 });
     return over;
 }
@@ -235,9 +247,9 @@ pub fn run(args: []const [:0]const u8) anyerror!void {
     try h.run("gc/minor-20k-live", .{}, &minor, Collect.op);
     var major: Collect = .{ .major = true };
     try h.run("gc/major-20k-live", .{}, &major, Collect.op);
-    _ = try framePauses(&h);
+    const over_budget = try framePauses(&h);
 
     const code_ = try h.finish();
     h.deinit();
-    std.process.exit(code_);
+    std.process.exit(if (over_budget and h.check) 1 else code_);
 }

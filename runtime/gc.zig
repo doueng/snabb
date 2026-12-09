@@ -61,9 +61,14 @@ var remset_last: usize = 0;
 var remset_epoch: u32 = 1;
 /// True when sticky marks from the last collection are valid for a minor GC.
 var gen_minor_ok: bool = false;
-var minor_since_major: u32 = 0;
 var old_live_after_major: usize = 0;
+/// Bytes minor collections promoted since the last major: lines marked in
+/// young blocks past what those blocks held before (block_lines).
 var minor_live_added: usize = 0;
+/// Each small block's marked lines at the last sweep: a minor collection
+/// recounts only the blocks allocated in since, as the others' line marks
+/// cannot change, and a young block's growth is what it promoted.
+var block_lines: [*]u16 = undefined;
 /// The top of the evaluator thread's stack, set where that thread starts.
 pub var stack_hi: usize = 0;
 
@@ -99,6 +104,7 @@ pub fn init(heap_len: usize) !void {
         mark_cap = std.math.clamp(n, 1, mark_cap);
     }
     mark_stack = try heap.reserveTable(usize, mark_cap);
+    block_lines = try heap.reserveTable(u16, heap_len / heap.block_bytes);
     remset = try heap.reserveTable(usize, remset_cap);
     remset_tab_addr = try heap.reserveTable(usize, remset_tab_cap);
     remset_tab_epoch = try heap.reserveTable(u32, remset_tab_cap);
@@ -241,8 +247,19 @@ fn segmentFound(info: *std.posix.dl_phdr_info, size: usize, _: void) error{Segme
 /// Collect the heap: minor generational collection when sticky marks hold,
 /// else full major mark-region collection.
 pub noinline fn collect() void {
-    const want_major = !gen_minor_ok or minor_since_major >= 7 or minor_live_added >= @max(budget_min, old_live_after_major);
-    collectKind(want_major);
+    collectKind(!gen_minor_ok or minor_live_added >= majorAfter());
+}
+
+/// Promoted bytes that call for a major collection: half the old live
+/// bytes, or two nurseries when that is more. Old garbage is at most what
+/// was promoted since the last major, so the heap stays within about
+/// 1.5 times live plus three nurseries, and a workload whose young
+/// objects die young (a frame's maps, a request's strings) runs only
+/// minor collections.
+fn majorAfter() usize {
+    // @min with a comptime bound is a u24: widen before doubling.
+    const nursery: usize = @min(budget_min, @as(usize, 8 << 20));
+    return @max(2 * nursery, old_live_after_major / 2);
 }
 
 pub noinline fn collectMajor() void {
@@ -280,7 +297,6 @@ noinline fn collectKind(major: bool) void {
         trace.plot("gc live bytes", live);
         old_live_after_major = live;
         minor_live_added = 0;
-        minor_since_major = 0;
         gen_minor_ok = true;
         major_collections += 1;
         // Adaptive nursery: if most of the heap survived (e.g. long live chains),
@@ -291,7 +307,6 @@ noinline fn collectKind(major: bool) void {
         const alloc_before = heap.allocated_bytes;
         const added = sweepMinor();
         minor_live_added += added;
-        minor_since_major += 1;
         minor_collections += 1;
         const base_minor = @min(budget_min, @as(usize, 8 << 20));
         if (added * 2 > alloc_before) {
@@ -302,7 +317,7 @@ noinline fn collectKind(major: bool) void {
         }
     }
     const ns = sys.monotonicNs() -| t0;
-    if (trace_on) std.debug.print("gc {s} {d} us: clear+stack {d}, roots {d}, remset {d}, mark {d}, sweep {d}; promoted {d} KB, budget {d} KB\n", .{ if (major) "major" else "minor", ns / 1000, (t_stack - t0) / 1000, (t_roots - t_stack) / 1000, (t_remset - t_roots) / 1000, (t_drain - t_remset) / 1000, (t0 + ns - t_drain) / 1000, minor_live_added >> 10, heap.budget_bytes >> 10 });
+    if (trace_on) std.debug.print("gc {s} {d} us: clear+stack {d}, roots {d}, remset {d}, mark {d}, sweep {d}; promoted {d} KB of {d} KB, budget {d} KB\n", .{ if (major) "major" else "minor", ns / 1000, (t_stack - t0) / 1000, (t_roots - t_stack) / 1000, (t_remset - t_roots) / 1000, (t_drain - t_remset) / 1000, (t0 + ns - t_drain) / 1000, minor_live_added >> 10, majorAfter() >> 10, heap.budget_bytes >> 10 });
     const cpu = threadCpuNs() -| c0;
     pause_log[pause_count % pause_log.len] = @intCast(@min(ns, std.math.maxInt(u32)));
     pause_cpu_log[pause_count % pause_log.len] = @intCast(@min(cpu, std.math.maxInt(u32)));
@@ -334,6 +349,27 @@ pub fn idle() void {
 }
 
 var released_after: u32 = 0;
+
+/// For an embedder between frames, or at any short idle moment (segel
+/// after it presents a frame, Tern after a burst of output): run the
+/// collection that is due soon now, so it does not land in the next frame.
+/// A major once promotion is three quarters of the way to majorAfter,
+/// else a collection once three quarters of the budget is allocated, else
+/// nothing: a call costs a few compares when none is near. True when it
+/// collected. Unlike idle, it gives no memory back.
+pub fn betweenFrames() bool {
+    if (!on) return false;
+    heap.retireHole();
+    if (gen_minor_ok and minor_live_added * 4 >= majorAfter() * 3) {
+        collectKind(true);
+        return true;
+    }
+    if (heap.allocated_bytes * 4 >= heap.budget_bytes * 3) {
+        collect();
+        return true;
+    }
+    return false;
+}
 
 /// FBB_GC_STRESS=1: collect at every allocation (heap.bytes takes its slow
 /// path each time), so a value some code holds where the collector cannot
@@ -435,7 +471,11 @@ fn clearMarks() void {
 }
 
 fn scanRoots() void {
-    for (segments[0..segments_len]) |s| scanRange(s.lo, s.hi);
+    // The binary's writable segments as the image's pages: only those
+    // written since exec. A page never written holds what the linker put
+    // there, which cannot point into a heap mapped at run time, and most of
+    // the 2.5 MB is buffers and stacks never or barely touched.
+    for (segments[0..segments_len]) |s| scanWritten(s.lo, s.hi);
     const slots = eval.liveSlots();
     scanRange(@intFromPtr(slots.ptr), @intFromPtr(slots.ptr + slots.len));
     @import("lib_fiber.zig").scanParked(&scanRange);
@@ -445,8 +485,9 @@ fn scanRoots() void {
     scanRange(heap.image_end, heap.coll_lo);
 }
 
-/// The pages of [lo, hi), mapped from the image, written since start: a
-/// private file page becomes anonymous when written.
+/// The pages of [lo, hi) written since exec: a private file page (the
+/// image, a segment's .data) becomes anonymous when written, and an
+/// untouched .bss page is not present.
 fn scanWritten(lo: usize, hi: usize) void {
     if (hi <= lo) return;
     const fd = pagemap_fd orelse return scanRange(lo, hi);
@@ -477,7 +518,20 @@ fn scanRange(lo: usize, hi: usize) void {
     const n = (hi - a) / 8;
     const clo = heap.coll_lo;
     const span = heap.frontier - clo;
-    for (words[0..n]) |w| {
+    // Most words are not pointers into the collectable region: test four
+    // at a time (two NEON compares) and look at one only when it is.
+    const V = @Vector(4, usize);
+    const vclo: V = @splat(clo);
+    const vspan: V = @splat(span);
+    var i: usize = 0;
+    while (i + 4 <= n) : (i += 4) {
+        const v: V = words[i..][0..4].*;
+        const hit = (v -% vclo) < vspan;
+        if (@reduce(.Or, hit)) {
+            inline for (0..4) |k| if (hit[k]) markWord(v[k]);
+        }
+    }
+    for (words[i..n]) |w| {
         if (w -% clo < span) markWord(w);
     }
 }
@@ -541,9 +595,26 @@ fn nextSet(bits: [*]const u64, g: usize, hi: usize) ?usize {
 }
 
 fn markWord(w: usize) void {
-    const f = find(w) orelse return;
+    // A small object's start first, and its end only when it is not
+    // marked yet: most words found point at objects already marked (shared
+    // keywords, symbols, old objects in a minor collection), and the start
+    // bit and mark bit are all they need.
+    const b0 = (w - heap.heap_base) / heap.block_bytes;
+    var f: Found = undefined;
+    if (heap.block_kinds[b0] == .small) {
+        const block_g = b0 * (heap.block_bytes / 8);
+        const wg = heap.granuleOf(w);
+        const sg = prevSet(heap.start_bits, wg, block_g) orelse return;
+        // Marked: w is in that object, or in a gap after it with no object.
+        if (heap.testBit(heap.mark_bits, sg)) return;
+        const eg = nextSet(heap.end_bits, sg, block_g + heap.block_bytes / 8) orelse unreachable;
+        if (wg > eg) return;
+        f = .{ .start = heap.heap_base + sg * 8, .last = heap.heap_base + eg * 8 };
+    } else {
+        f = find(w) orelse return;
+        if (heap.testBit(heap.mark_bits, heap.granuleOf(f.start))) return;
+    }
     const g = heap.granuleOf(f.start);
-    if (heap.testBit(heap.mark_bits, g)) return;
     heap.setBit(heap.mark_bits, g);
     heap.setBit(heap.mark_end_bits, heap.granuleOf(f.last));
     const b = (f.start - heap.heap_base) / heap.block_bytes;
@@ -559,8 +630,39 @@ fn markWord(w: usize) void {
         return;
     }
     std.debug.assert(mark_len < mark_cap);
-    mark_stack[mark_len] = f.start;
+    mark_stack[mark_len] = packMark(f);
     mark_len += 1;
+}
+
+/// A mark stack entry: the object's start, and above bit 48 its granules
+/// less one when they fit 16 bits, so drain need not find its end again
+/// (0 there: find it). Heap addresses sit below 2^48.
+fn packMark(f: Found) usize {
+    comptime std.debug.assert(heap.heap_base < 1 << 47);
+    const n = (f.last - f.start) / 8;
+    return f.start | (if (n < 0xffff) (n + 1) << 48 else 0);
+}
+
+fn unpackMark(e: usize) Found {
+    const s = e & ((1 << 48) - 1);
+    const n = e >> 48;
+    if (n == 0) {
+        const f = find(s) orelse unreachable;
+        std.debug.assert(f.start == s);
+        return f;
+    }
+    return .{ .start = s, .last = s + (n - 1) * 8 };
+}
+
+/// An object's words: scalar, as most are a few words and dense with
+/// pointers, where scanRange's four-wide test only adds work.
+fn scanObject(lo: usize, hi: usize) void {
+    const words: [*]const usize = @ptrFromInt(lo);
+    const clo = heap.coll_lo;
+    const span = heap.frontier - clo;
+    for (words[0 .. (hi - lo) / 8]) |w| {
+        if (w -% clo < span) markWord(w);
+    }
 }
 
 /// Scan marked objects until none is left unscanned. Each rescan follows
@@ -582,10 +684,8 @@ fn drainStack() void {
     while (mark_len > 0) : (scanned += 1) {
         std.debug.assert(scanned <= heap.granuleOf(heap.frontier));
         mark_len -= 1;
-        const s = mark_stack[mark_len];
-        const f = find(s) orelse unreachable;
-        std.debug.assert(f.start == s);
-        scanRange(s, f.last + 8);
+        const f = unpackMark(mark_stack[mark_len]);
+        scanObject(f.start, f.last + 8);
     }
 }
 
@@ -632,15 +732,14 @@ fn sweepMajor() usize {
                 b += 1;
             },
             .small => {
-                const marks = heap.line_marks[b * heap.lines_per_block ..][0..heap.lines_per_block];
-                var lines: usize = 0;
-                for (marks) |m| lines += m;
+                const lines = countLines(b);
+                block_lines[b] = lines;
                 if (lines == 0) heap.block_kinds[b] = .free;
                 if (lines < heap.lines_per_block) {
                     heap.reuse[queued] = @intCast(b);
                     queued += 1;
                 }
-                live += lines * heap.line_bytes;
+                live += @as(usize, lines) * heap.line_bytes;
                 b += 1;
             },
             .large_head => {
@@ -667,6 +766,19 @@ fn sweepMajor() usize {
     std.debug.assert(queued <= hi);
     heap.resetHoles(queued);
     return live;
+}
+
+/// Block b's marked lines (each mark 0 or 1), 32 at a time.
+fn countLines(b: usize) u16 {
+    const V = @Vector(32, u8);
+    const marks = heap.line_marks[b * heap.lines_per_block ..][0..heap.lines_per_block];
+    comptime std.debug.assert(heap.lines_per_block % 32 == 0 and heap.lines_per_block / 32 < 256);
+    var acc: V = @splat(0);
+    var i: usize = 0;
+    // Wrapping: a lane sums lines_per_block / 32 marks, so it cannot wrap,
+    // and ReleaseSafe's overflow check on a 32 x u8 add fires falsely (Zig 0.17.1, aarch64).
+    while (i < heap.lines_per_block) : (i += 32) acc +%= @as(V, marks[i..][0..32].*);
+    return @reduce(.Add, @as(@Vector(32, u16), acc));
 }
 
 /// Minor sweep: only touches start/end bitmaps of blocks that received young
@@ -696,15 +808,17 @@ fn sweepMinor() usize {
                         heap.end_bits[i] = heap.mark_end_bits[i];
                     }
                 }
-                const marks = heap.line_marks[b * heap.lines_per_block ..][0..heap.lines_per_block];
-                var lines: usize = 0;
-                for (marks) |m| lines += m;
+                const lines = if (is_young) countLines(b) else block_lines[b];
+                if (is_young) {
+                    // Sticky marks keep the old lines marked: the rest is promoted.
+                    added_live += @as(usize, lines -| block_lines[b]) * heap.line_bytes;
+                    block_lines[b] = lines;
+                }
                 if (lines == 0) heap.block_kinds[b] = .free;
                 if (lines < heap.lines_per_block) {
                     heap.reuse[queued] = @intCast(b);
                     queued += 1;
                 }
-                if (is_young) added_live += lines * heap.line_bytes;
                 b += 1;
             },
             .large_head => {

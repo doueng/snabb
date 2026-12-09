@@ -6,7 +6,8 @@
 #      built runtime against them, held to corpus/gates.edn
 #   4. the benchmark budgets of bench/budgets.edn
 #   5. the microbenchmarks (bench/main.zig): no case allocates past its
-#      max, and none regresses against bench/baseline.json (zig build perf)
+#      max, none regresses against bench/baseline.json, and a frame loop
+#      with 20k maps live keeps the collector's pause budget (zig build perf)
 # FAST=1 skips TLC and the benchmarks; check-allocations always runs.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -120,7 +121,8 @@ if [ "${FAST:-}" != 1 ]; then
   echo '== benchmark budgets'
   bb bench check
   # Instructions and allocations per op against the baseline, on a P-core
-  # (~2 s). A deliberate change: zig build bench -- --save-baseline.
+  # (~2 s), and gc/frame-pause's budget: CPU p90 under 1 ms, none over 4 ms.
+  # A deliberate change: zig build bench -- --save-baseline.
   echo '== zig build perf (microbenchmarks vs bench/baseline.json)'
   zig build perf
 fi
