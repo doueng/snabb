@@ -25,6 +25,11 @@ pub fn build(b: *std.Build) void {
         b.pathJoin(&.{ home, ".cache/snabb/src/sqlite-autoconf-3530400" });
     const zlib_dir = b.option([]const u8, "zlib", "unpacked zlib source directory") orelse
         b.pathJoin(&.{ home, ".cache/snabb/src/zlib-1.3.1" });
+    // -Dprofile keeps symbols and frame pointers (perf, samply); -Dtracy
+    // turns on the Tracy zones (read, macroexpand, compile, gc) of virke's
+    // trace module. docs/zig-perf-tooling.html in ~/guix.
+    const prof = @import("virke").profileOption(b);
+    const tracy = b.option(bool, "tracy", "Tracy zones (virke's trace module)") orelse false;
 
     const mod = b.createModule(.{
         .root_source_file = b.path("runtime/main.zig"),
@@ -36,12 +41,15 @@ pub fn build(b: *std.Build) void {
         .stack_protector = false,
         // -Dstrip drops debug info before the image is appended; a strip
         // afterwards would cut the image off (guix.scm).
-        .strip = b.option(bool, "strip", "strip debug info (default false)"),
+        .strip = if (prof) |p| p.strip else b.option(bool, "strip", "strip debug info (default false)"),
+        .omit_frame_pointer = if (prof) |p| p.omit_frame_pointer else null,
     });
     // sys, the posix wrappers, is virke's (github.com/doueng/virke), shared
-    // with Tern, segel and skal; build.zig.zon pins it.
-    const virke = b.dependency("virke", .{ .target = target, .optimize = optimize });
+    // with Tern, segel and skal; build.zig.zon pins it. trace is its Tracy
+    // toggle, empty without -Dtracy.
+    const virke = b.dependency("virke", .{ .target = target, .optimize = optimize, .tracy = tracy });
     mod.addImport("sys", virke.module("sys"));
+    mod.addImport("trace", virke.module("trace"));
     addPcre2(b, mod, pcre2_dir, null);
     addSqlite(b, mod, sqlite_dir);
     addZlib(b, mod, zlib_dir);
@@ -77,6 +85,7 @@ pub fn build(b: *std.Build) void {
     // pcre2_c, the translated pcre2.h, is public too: an embedder that
     // matches with the same PCRE2 imports it (Tern's search).
     embed_mod.addImport("sys", virke.module("sys"));
+    embed_mod.addImport("trace", virke.module("trace"));
     addPcre2(b, embed_mod, pcre2_dir, "pcre2_c");
     addSqlite(b, embed_mod, sqlite_dir);
     addZlib(b, embed_mod, zlib_dir);
@@ -86,15 +95,43 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "structure invariants of the runtime, and that it reaches into no other project");
     test_step.dependOn(&run_tests.step);
     test_step.dependOn(@import("virke").guard(b, virke, &.{}));
+
+    // The benchmarks (bench/main.zig) on the runtime as snabb ships it,
+    // ReleaseSafe, with symbols and frame pointers: zig build bench, perf,
+    // check-allocations and profile (virke's benchSteps). bench/baseline.json
+    // is the baseline the perf gate compares with.
+    const bench_mod = b.createModule(.{
+        .root_source_file = b.path("runtime/main.zig"),
+        .target = target,
+        .optimize = .ReleaseSafe,
+        .link_libc = true,
+        .stack_protector = false,
+        .strip = false,
+        .omit_frame_pointer = false,
+    });
+    bench_mod.addImport("sys", virke.module("sys"));
+    bench_mod.addImport("trace", virke.module("trace"));
+    addPcre2(b, bench_mod, pcre2_dir, null);
+    addSqlite(b, bench_mod, sqlite_dir);
+    addZlib(b, bench_mod, zlib_dir);
+    @import("virke").benchSteps(b, virke, .{
+        .project = "snabb",
+        .root_source_file = b.path("bench/main.zig"),
+        .target = target,
+        .optimize = .ReleaseSafe,
+        .link_libc = true,
+        .imports = &.{.{ .name = "snabb", .module = bench_mod }},
+        .sizes = &.{.{ .name = "snabb", .artifact = exe }},
+    });
 }
 
 const pcre2_sources = [_][]const u8{
-    "pcre2_auto_possess.c",  "pcre2_chkdint.c",     "pcre2_compile.c",      "pcre2_compile_cgroup.c",
-    "pcre2_compile_class.c", "pcre2_context.c",     "pcre2_extuni.c",       "pcre2_find_bracket.c",
-    "pcre2_jit_compile.c",   "pcre2_match.c",       "pcre2_match_data.c",   "pcre2_newline.c",
-    "pcre2_ord2utf.c",       "pcre2_pattern_info.c", "pcre2_script_run.c",  "pcre2_string_utils.c",
-    "pcre2_study.c",         "pcre2_substring.c",   "pcre2_tables.c",       "pcre2_ucd.c",
-    "pcre2_valid_utf.c",     "pcre2_xclass.c",      "pcre2_error.c",
+    "pcre2_auto_possess.c",  "pcre2_chkdint.c",      "pcre2_compile.c",    "pcre2_compile_cgroup.c",
+    "pcre2_compile_class.c", "pcre2_context.c",      "pcre2_extuni.c",     "pcre2_find_bracket.c",
+    "pcre2_jit_compile.c",   "pcre2_match.c",        "pcre2_match_data.c", "pcre2_newline.c",
+    "pcre2_ord2utf.c",       "pcre2_pattern_info.c", "pcre2_script_run.c", "pcre2_string_utils.c",
+    "pcre2_study.c",         "pcre2_substring.c",    "pcre2_tables.c",     "pcre2_ucd.c",
+    "pcre2_valid_utf.c",     "pcre2_xclass.c",       "pcre2_error.c",
 };
 
 /// SQLite's amalgamation, with the options Guix's libsqlite3 has that change

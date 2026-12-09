@@ -6,6 +6,7 @@
 const std = @import("std");
 const value = @import("value.zig");
 const heap = @import("heap.zig");
+const trace = @import("trace");
 const err = @import("err.zig");
 const coll = @import("coll.zig");
 const seq = @import("seq.zig");
@@ -594,6 +595,8 @@ pub fn macroexpand1(form: Value) E!Value {
 /// (C. args) (new C args), as SCI's macroexpand-1 shows them.
 pub fn macroexpand1Env(form: Value, env: Value, interop_: bool) E!Value {
     if (!isSeqForm(form)) return form;
+    const z = trace.zone(@src(), "macroexpand");
+    defer z.end();
     const items = try listItems(form);
     if (items.len == 0) return form;
     if (items[0].is(.var_)) {

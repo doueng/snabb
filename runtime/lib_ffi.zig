@@ -25,7 +25,6 @@ const arity = builtins.implArity;
 const Value = value.Value;
 const E = err.Error;
 
-
 // ---------------------------------------------------------------- symbols
 
 /// SQLite's API as this build compiles it (THREADSAFE=0 leaves out the
@@ -311,15 +310,13 @@ const sqlite_names = [_][]const u8{
 
 /// The libc calls scripts make through babashka.ffi (a job-control shell's).
 const libc_names = [_][]const u8{
-    "getpid", "getppid", "getpgrp", "setpgid", "getuid", "geteuid", "isatty", "tcgetpgrp", "tcsetpgrp",
-    "tcgetattr", "tcsetattr", "ioctl", "kill", "signal", "sigemptyset", "sigaddset", "sigprocmask",
-    "waitpid", "pipe", "pipe2", "close", "dup", "dup2", "read", "write", "open", "chdir", "getcwd",
-    "strerror", "strlen", "getenv", "setenv", "unsetenv", "malloc", "calloc", "free", "memcpy", "memmove", "memset",
-    "posix_spawnattr_init", "posix_spawnattr_destroy", "posix_spawnattr_setflags",
-    "posix_spawnattr_setpgroup", "posix_spawnattr_setsigdefault", "posix_spawnattr_setsigmask",
-    "posix_spawn_file_actions_init", "posix_spawn_file_actions_destroy", "posix_spawn_file_actions_adddup2",
-    "posix_spawn_file_actions_addclose", "posix_spawn_file_actions_addopen", "posix_spawn_file_actions_addchdir_np",
-    "div", "abs", "atoi", "strtol", "snprintf", "time", "usleep", "sleep",
+    "getpid",                        "getppid",                          "getpgrp",                          "setpgid",                           "getuid",                           "geteuid",                              "isatty",                    "tcgetpgrp",                     "tcsetpgrp",
+    "tcgetattr",                     "tcsetattr",                        "ioctl",                            "kill",                              "signal",                           "sigemptyset",                          "sigaddset",                 "sigprocmask",                   "waitpid",
+    "pipe",                          "pipe2",                            "close",                            "dup",                               "dup2",                             "read",                                 "write",                     "open",                          "chdir",
+    "getcwd",                        "strerror",                         "strlen",                           "getenv",                            "setenv",                           "unsetenv",                             "malloc",                    "calloc",                        "free",
+    "memcpy",                        "memmove",                          "memset",                           "posix_spawnattr_init",              "posix_spawnattr_destroy",          "posix_spawnattr_setflags",             "posix_spawnattr_setpgroup", "posix_spawnattr_setsigdefault", "posix_spawnattr_setsigmask",
+    "posix_spawn_file_actions_init", "posix_spawn_file_actions_destroy", "posix_spawn_file_actions_adddup2", "posix_spawn_file_actions_addclose", "posix_spawn_file_actions_addopen", "posix_spawn_file_actions_addchdir_np", "div",                       "abs",                           "atoi",
+    "strtol",                        "snprintf",                         "time",                             "usleep",                            "sleep",
 };
 
 const Sym = struct { name: []const u8, addr: *const anyopaque };
@@ -510,8 +507,8 @@ const Code = enum(u8) { i8, u8, i16, u16, i32, u32, i64, f32, f64, bool };
 
 fn codeArg(v: Value) E!Code {
     const c = try num.toLong(v);
-    if (c < 0 or c > @intFromEnum(Code.bool)) return err.throwf(.IllegalArgumentException, "babashka.ffi: type code {d}", .{c});
-    return @enumFromInt(@as(u8, @intCast(c)));
+    if (c < 0 or c > @backingInt(Code.bool)) return err.throwf(.IllegalArgumentException, "babashka.ffi: type code {d}", .{c});
+    return @fromBackingInt(@intCast(@as(u8, @intCast(c))));
 }
 
 fn readAt(a: usize, c: Code) E!Value {

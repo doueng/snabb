@@ -77,6 +77,8 @@ pub const api = struct {
     pub const lib_str = @import("lib_str.zig");
     pub const seq = @import("seq.zig");
     pub const limits = @import("limits.zig");
+    pub const reader = @import("reader.zig");
+    pub const analyze = @import("analyze.zig");
 };
 
 pub const embedded_libs = [_]Lib{

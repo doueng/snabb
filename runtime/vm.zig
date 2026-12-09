@@ -8,6 +8,7 @@
 const std = @import("std");
 const value = @import("value.zig");
 const heap = @import("heap.zig");
+const trace = @import("trace");
 const err = @import("err.zig");
 const coll = @import("coll.zig");
 const rt = @import("rt.zig");
@@ -640,6 +641,8 @@ pub fn compileArity(ar: *eval.Arity) ?*Code {
 
 pub fn compileTop(n: *Node, frame_size: u32) ?*Code {
     if (frame_size >= max_regs) return null;
+    const z = trace.zone(@src(), "compile");
+    defer z.end();
     return compileBody(n, frame_size, 0, false, null, false);
 }
 
@@ -721,7 +724,7 @@ pub fn exec(code: *Code, fr: [*]Value, cl: ?*value.Fn) E!Value {
             return r;
         }
     }
-    const r = dispatch[@intFromEnum(code.insns[0].op)](code.insns.ptr, fr, cl, code);
+    const r = dispatch[@backingInt(code.insns[0].op)](code.insns.ptr, fr, cl, code);
     if (r == .thrown) return error.Thrown;
     return r;
 }
@@ -730,12 +733,12 @@ const Handler = *const fn (pc: [*]const Inst, fr: [*]Value, cl: ?*value.Fn, code
 
 inline fn step(pc: [*]const Inst, fr: [*]Value, cl: ?*value.Fn, code: *const Code) Value {
     const nxt = pc + 1;
-    return @call(.always_tail, dispatch[@intFromEnum(nxt[0].op)], .{ nxt, fr, cl, code });
+    return @call(.always_tail, dispatch[@backingInt(nxt[0].op)], .{ nxt, fr, cl, code });
 }
 
 inline fn jump(pc: [*]const Inst, off: i32, fr: [*]Value, cl: ?*value.Fn, code: *const Code) Value {
     const nxt: [*]const Inst = if (off >= 0) pc + @as(usize, @intCast(off)) else pc - @as(usize, @intCast(-off));
-    return @call(.always_tail, dispatch[@intFromEnum(nxt[0].op)], .{ nxt, fr, cl, code });
+    return @call(.always_tail, dispatch[@backingInt(nxt[0].op)], .{ nxt, fr, cl, code });
 }
 
 noinline fn slowPrim1(v: *value.Var, a: Value) Value {

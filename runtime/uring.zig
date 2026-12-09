@@ -241,7 +241,7 @@ test "uring poll_add, cancel, and ext-arg timeout" {
     for (cqes[0..n]) |cqe| {
         const tok = Token.fromU64(cqe.user_data);
         if (tok.kind == .fiber) {
-            try std.testing.expectEqual(-@as(i32, @intFromEnum(linux.E.CANCELED)), cqe.res);
+            try std.testing.expectEqual(-@as(i32, @backingInt(linux.E.CANCELED)), cqe.res);
             saw_canceled = true;
         } else if (tok.kind == .cancel) {
             try std.testing.expectEqual(@as(i32, 0), cqe.res);
@@ -281,7 +281,7 @@ test "uring proactive read cancel delivers CQE before buffer reuse" {
     for (cqes[0..n]) |cqe| {
         const tok = Token.fromU64(cqe.user_data);
         if (tok.kind == .fiber_io) {
-            try std.testing.expectEqual(-@as(i32, @intFromEnum(linux.E.CANCELED)), cqe.res);
+            try std.testing.expectEqual(-@as(i32, @backingInt(linux.E.CANCELED)), cqe.res);
             saw_io = true;
         }
     }

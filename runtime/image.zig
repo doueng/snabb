@@ -40,24 +40,26 @@ const alignment: u64 = 64 << 10;
 /// Every global the runtime holds after boot. A new global that outlives
 /// boot must be listed here, or an image start loses it.
 const roots = .{
-    &analyze.syms,                       &builtins.impl_ns,            &classes.table,
-    &coll.empty_list,                    &coll.empty_vector,           &coll.empty_map,
-    &coll.empty_set,                     &coll.empty_hash_map,         &coll.empty_vnode,
-    &coll.next_edit,                     &err.oom_exception,           &lib_host.payload_fields,
-    &lib_host.tagged_fields,             &lib_host.conditional_fields, &lib_io.in_var,
-    &ns.syms,                            &ns.syms_count,               &ns.kws,
-    &ns.kws_count,                       &ns.nss,                      &ns.ns_count,
-    &ns.core,                            &ns.user,                     &reader.gensym_counter,
-    &rt.ns_var,                          &rt.print_length_var,         &rt.print_level_var,
-    &rt.out_var,                         &rt.file_var,                 &rt.print_ns_maps_var,
-    &rt.print_meta_var,                  &rt.print_readably_var,       &rt.flush_on_newline_var,
-    &rt.data_readers_var,                &rt.default_reader_var,       &rt.builtin_meta,
-    &rt.record_classes,                  &rt.record_count,             &rt.unbound_cls,
-    &rt.loaded,                          &classes.hosts,               &classes.host_count,                 &interop.builtin_methods,     &ns.var_serial,
-    &num.byte_boxes,                     &num.short_boxes,             &classes.host_full_hash,
-    &classes.host_short_hash,            &printer.print_hook,          &printer.print_hook_classes,
-    // snabb.watch sets it as it loads (ns_image.zig).
-    &@import("lib_proc.zig").watch_hook, &eval.prims_intact,
+    &analyze.syms,            &builtins.impl_ns,            &classes.table,
+    &coll.empty_list,         &coll.empty_vector,           &coll.empty_map,
+    &coll.empty_set,          &coll.empty_hash_map,         &coll.empty_vnode,
+    &coll.next_edit,          &err.oom_exception,           &lib_host.payload_fields,
+    &lib_host.tagged_fields,  &lib_host.conditional_fields, &lib_io.in_var,
+    &ns.syms,                 &ns.syms_count,               &ns.kws,
+    &ns.kws_count,            &ns.nss,                      &ns.ns_count,
+    &ns.core,                 &ns.user,                     &reader.gensym_counter,
+    &rt.ns_var,               &rt.print_length_var,         &rt.print_level_var,
+    &rt.out_var,              &rt.file_var,                 &rt.print_ns_maps_var,
+    &rt.print_meta_var,       &rt.print_readably_var,       &rt.flush_on_newline_var,
+    &rt.data_readers_var,     &rt.default_reader_var,       &rt.builtin_meta,
+    &rt.record_classes,       &rt.record_count,             &rt.unbound_cls,
+    &rt.loaded,               &classes.hosts,               &classes.host_count,
+    &interop.builtin_methods, &ns.var_serial,               &num.byte_boxes,
+    &num.short_boxes,         &classes.host_full_hash,      &classes.host_short_hash,
+    &printer.print_hook,      &printer.print_hook_classes,
+        // snabb.watch sets it as it loads (ns_image.zig).
+     &@import("lib_proc.zig").watch_hook,
+    &eval.prims_intact,
 };
 
 pub fn globalsLen() usize {

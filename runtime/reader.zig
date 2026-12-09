@@ -14,6 +14,7 @@ const coll = @import("coll.zig");
 const num = @import("num.zig");
 const rt = @import("rt.zig");
 const limits = @import("limits.zig");
+const trace = @import("trace");
 const Value = value.Value;
 const E = err.Error;
 
@@ -108,6 +109,8 @@ pub const Reader = struct {
 
     /// The next form, or null at end of input.
     pub fn read(self: *Reader) E!?Value {
+        const z = trace.zone(@src(), "read");
+        defer z.end();
         if (self.pos == 0 and std.mem.startsWith(u8, self.src, "#!")) {
             while (self.pos < self.src.len and self.src[self.pos] != '\n') self.pos += 1;
         }

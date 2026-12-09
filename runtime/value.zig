@@ -20,10 +20,10 @@ pub const Value = enum(u64) {
     _,
 
     pub inline fn bits(v: Value) u64 {
-        return @intFromEnum(v);
+        return @backingInt(v);
     }
     pub inline fn from(b: u64) Value {
-        return @enumFromInt(b);
+        return @fromBackingInt(@intCast(b));
     }
     pub inline fn truthy(v: Value) bool {
         return (v.bits() & ~@as(u64, 8)) != 3;

@@ -644,7 +644,7 @@ pub fn parkRead(fd: posix.fd_t, buf: []u8, ms: i64) E!IoResult {
     if (woke == .deadlock) return deadlockError();
     if (woke == .timeout) return .timeout;
     if (res == io_fallback_poll) return syncRead(fd, buf);
-    if (res < 0) return .{ .err = @enumFromInt(-res) };
+    if (res < 0) return .{ .err = @fromBackingInt(@intCast(-res)) };
     return .{ .ok = @intCast(res) };
 }
 
@@ -681,7 +681,7 @@ pub fn parkWrite(fd: posix.fd_t, data: []const u8, ms: i64) E!IoResult {
     if (woke == .deadlock) return deadlockError();
     if (woke == .timeout) return .timeout;
     if (res == io_fallback_poll) return syncWrite(fd, data);
-    if (res < 0) return .{ .err = @enumFromInt(-res) };
+    if (res < 0) return .{ .err = @fromBackingInt(@intCast(-res)) };
     return .{ .ok = @intCast(res) };
 }
 

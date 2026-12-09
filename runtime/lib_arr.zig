@@ -22,7 +22,7 @@ pub const Kind = enum(u8) { object = 0, long = 1, byte = 2, char = 3, double = 4
 
 /// The JVM class name of an array of kind.
 pub fn className(kind: u8) []const u8 {
-    return switch (@as(Kind, @enumFromInt(kind))) {
+    return switch (@as(Kind, @fromBackingInt(@intCast(kind)))) {
         .object => "[Ljava.lang.Object;",
         .long => "[J",
         .byte => "[B",
@@ -38,7 +38,7 @@ pub fn className(kind: u8) []const u8 {
 
 pub fn alloc(kind: Kind, n: usize) E!*Array {
     if (n > limits.array_len_max) return err.throwf(.OutOfMemoryError, "array of {d} elements is over limits.array_len_max", .{n});
-    const k = @intFromEnum(kind);
+    const k = @backingInt(kind);
     const a = try heap.alloc(Array, n * Array.elemSize(k));
     a.kind = k;
     a.len = @intCast(n);
@@ -49,7 +49,7 @@ pub fn alloc(kind: Kind, n: usize) E!*Array {
 }
 
 pub fn getElem(a: *Array, i: usize) E!Value {
-    return switch (@as(Kind, @enumFromInt(a.kind))) {
+    return switch (@as(Kind, @fromBackingInt(@intCast(a.kind)))) {
         .object, .string => a.items()[i],
         .long => num.makeLong(a.longs()[i]),
         .int => num.makeLong(a.ints()[i]),
@@ -63,7 +63,7 @@ pub fn getElem(a: *Array, i: usize) E!Value {
 }
 
 pub fn setElem(a: *Array, i: usize, x: Value) E!Value {
-    const kind: Kind = @enumFromInt(a.kind);
+    const kind: Kind = @fromBackingInt(@intCast(a.kind));
     return switch (kind) {
         .object => blk: {
             a.items()[i] = x;
@@ -129,7 +129,7 @@ pub fn setElem(a: *Array, i: usize, x: Value) E!Value {
 fn fillElem(a: *Array, x: Value) E!void {
     if (a.len == 0) return;
     _ = try setElem(a, 0, x);
-    switch (@as(Kind, @enumFromInt(a.kind))) {
+    switch (@as(Kind, @fromBackingInt(@intCast(a.kind)))) {
         .object, .string => @memset(a.items()[1..], a.items()[0]),
         .long => @memset(a.longs()[1..], a.longs()[0]),
         .int => @memset(a.ints()[1..], a.ints()[0]),
@@ -254,9 +254,9 @@ fn booleanArray(args: []Value) E!Value {
 fn kindOfClass(c: Value) Kind {
     const name: []const u8 = if (c.is(.class)) c.as(value.Class).name.as(value.Str).bytes() else if (c.is(.string)) str.bytesOf(c) else return .object;
     const table = [_]struct { n: []const u8, k: Kind }{
-        .{ .n = "long", .k = .long },     .{ .n = "int", .k = .int },         .{ .n = "double", .k = .double },
-        .{ .n = "float", .k = .float },   .{ .n = "byte", .k = .byte },       .{ .n = "char", .k = .char },
-        .{ .n = "short", .k = .short },   .{ .n = "boolean", .k = .boolean }, .{ .n = "java.lang.String", .k = .string },
+        .{ .n = "long", .k = .long },   .{ .n = "int", .k = .int },         .{ .n = "double", .k = .double },
+        .{ .n = "float", .k = .float }, .{ .n = "byte", .k = .byte },       .{ .n = "char", .k = .char },
+        .{ .n = "short", .k = .short }, .{ .n = "boolean", .k = .boolean }, .{ .n = "java.lang.String", .k = .string },
     };
     for (table) |t| if (std.mem.eql(u8, t.n, name)) return t.k;
     return .object;
@@ -322,7 +322,7 @@ fn asetKind(args: []Value, kind: ?Kind, name: []const u8) E!Value {
     var a = try arrayArg(args[0]);
     for (args[1 .. args.len - 2]) |i| a = try arrayArg(try getElem(a, try index(a, i)));
     const k = try index(a, args[args.len - 2]);
-    const ek: Kind = kind orelse @enumFromInt(a.kind);
+    const ek: Kind = kind orelse @fromBackingInt(@intCast(a.kind));
     const v = args[args.len - 1];
     // aset range-checks as Clojure's RT.aset does; the constructors truncate.
     if (num.isLong(v)) {
@@ -374,7 +374,7 @@ fn alength(args: []Value) E!Value {
 fn aclone(args: []Value) E!Value {
     try arity(args, 1, 1, "aclone");
     const a = try arrayArg(args[0]);
-    const b = try alloc(@enumFromInt(a.kind), a.len);
+    const b = try alloc(@fromBackingInt(@intCast(a.kind)), a.len);
     const n = a.byteLen();
     if (n > 0) @memcpy(b.rawBytes()[0..n], a.rawBytes()[0..n]);
     return Value.fromObj(b);

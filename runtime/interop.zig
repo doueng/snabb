@@ -193,7 +193,7 @@ pub fn newString(args: []Value) E!Value {
             return lib_str.decode(a.bytes()[off_u .. off_u + len_u], cs);
         }
         var b = str.Builder{};
-        for (off_u .. off_u + len_u) |k| try b.append(&.{@as(u8, @bitCast(@as(i8, @truncate(try num.toLong(try lib_arr.getElem(a, k))))))});
+        for (off_u..off_u + len_u) |k| try b.append(&.{@as(u8, @bitCast(@as(i8, @truncate(try num.toLong(try lib_arr.getElem(a, k))))))});
         return lib_str.decode(b.slice(), cs);
     }
     if (args.len == 1 and (args[0].is(.string) or (try rt.classOf(args[0])) == classes.val(.StringBuilder)))

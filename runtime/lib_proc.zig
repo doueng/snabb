@@ -388,7 +388,7 @@ pub fn onCloseFd(fd: posix.fd_t) void {
         } else {
             cancelAndWaitFiberIo(i);
             needs_flush = false;
-            _ = @import("lib_fiber.zig").completeFdIo(i, -@as(i32, @intFromEnum(linux.E.BADF)));
+            _ = @import("lib_fiber.zig").completeFdIo(i, -@as(i32, @backingInt(linux.E.BADF)));
         }
     }
     if (needs_flush) uring.flush();
@@ -458,7 +458,7 @@ fn handleFiberCqe(tok: uring.Token, res: i32) CqeEffect {
     std.debug.assert(armed_fibers > 0);
     armed_fibers -= 1;
     const revents: i16 = if (res < 0) blk: {
-        const e: linux.E = @enumFromInt(-res);
+        const e: linux.E = @fromBackingInt(@intCast(-res));
         if (e == .CANCELED) return .{};
         break :blk posix.POLL.NVAL;
     } else @intCast(res & 0x7fff);
@@ -479,7 +479,7 @@ fn handleFiberIoCqe(tok: uring.Token, res: i32) CqeEffect {
     if (res >= 0) {
         return .{ .woke_fiber = @import("lib_fiber.zig").completeFdIo(tok.idx, res) };
     }
-    const e: linux.E = @enumFromInt(-res);
+    const e: linux.E = @fromBackingInt(@intCast(-res));
     if (e == .CANCELED or canceling) return .{};
     if (e == .AGAIN or e == .INTR) {
         // O_NONBLOCK fd or signal interrupt: fall back to POLL_ADD; when it
@@ -517,7 +517,7 @@ fn handlePumpReadCqe(tok: uring.Token, res: i32) CqeEffect {
         armPump(tok.idx);
         return .{ .pump_progress = true };
     }
-    const e: linux.E = @enumFromInt(-res);
+    const e: linux.E = @fromBackingInt(@intCast(-res));
     if (e == .INTR) {
         armPump(tok.idx);
         return .{ .pump_progress = true };
@@ -535,7 +535,7 @@ fn handlePumpWriteCqe(tok: uring.Token, res: i32) CqeEffect {
     if (!p.used or p.fd < 0 or p.gen != tok.gen) return .{};
     p.inflight = false;
     if (res <= 0) {
-        const e: linux.E = if (res < 0) @enumFromInt(-res) else .PIPE;
+        const e: linux.E = if (res < 0) @fromBackingInt(@intCast(-res)) else .PIPE;
         if (e == .INTR) {
             armPump(tok.idx);
             return .{ .pump_progress = true };
@@ -560,7 +560,7 @@ fn handlePumpPollCqe(tok: uring.Token, res: i32) CqeEffect {
     if (!p.used or p.fd < 0 or p.gen != tok.gen) return .{};
     p.polling = false;
     if (res < 0) {
-        const e: linux.E = @enumFromInt(-res);
+        const e: linux.E = @fromBackingInt(@intCast(-res));
         if (e == .CANCELED) return .{};
         return .{ .woke_fiber = finish(p), .pump_progress = true };
     }
@@ -580,7 +580,7 @@ fn handleWatchCqe(tok: uring.Token, res: i32, allow_spawn: bool) E!CqeEffect {
     std.debug.assert(armed_watches > 0);
     armed_watches -= 1;
     if (res < 0) {
-        const e: linux.E = @enumFromInt(-res);
+        const e: linux.E = @fromBackingInt(@intCast(-res));
         if (e == .CANCELED) return .{};
     }
     if (!allow_spawn) return .{};

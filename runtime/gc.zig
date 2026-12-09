@@ -23,6 +23,7 @@ const heap = @import("heap.zig");
 const limits = @import("limits.zig");
 const eval = @import("eval.zig");
 const memcap = @import("memcap.zig");
+const trace = @import("trace");
 
 pub var collections: u32 = 0;
 pub var minor_collections: u32 = 0;
@@ -198,6 +199,9 @@ pub noinline fn collectMajor() void {
 
 noinline fn collectKind(major: bool) void {
     std.debug.assert(on);
+    const z = trace.zone(@src(), "gc");
+    defer z.end();
+    z.value(@intFromBool(major));
     const t0 = sys.monotonicNs();
     var regs: [16]usize = @splat(0);
     spillRegisters(&regs);
@@ -216,6 +220,7 @@ noinline fn collectKind(major: bool) void {
     if (!major and verify_on) verifyMinor(&regs, @frameAddress());
     if (major) {
         const live = sweepMajor();
+        trace.plot("gc live bytes", live);
         old_live_after_major = live;
         minor_live_added = 0;
         minor_since_major = 0;

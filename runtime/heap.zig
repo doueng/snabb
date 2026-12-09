@@ -88,6 +88,13 @@ var hole_start: usize = 0;
 
 /// Bytes handed out since the last collection, against its budget.
 pub var allocated_bytes: usize = 0;
+
+/// Every allocation and its bytes, for benchmarks: counted only when the
+/// root file declares `pub const snabb_count_allocs = true` (bench/main.zig),
+/// so snabb itself pays nothing.
+pub const count_allocs = @hasDecl(@import("root"), "snabb_count_allocs");
+pub var alloc_count: u64 = 0;
+pub var alloc_total_bytes: u64 = 0;
 pub var budget_bytes: usize = limits.gc_budget_bytes_min;
 
 /// Reserve len bytes of address space at addr: reserved, not committed.
@@ -227,6 +234,10 @@ pub inline fn testBit(bits: [*]const u64, g: usize) bool {
 pub fn bytes(n: usize) err.Error![*]u8 {
     const size = @max(std.mem.alignForward(usize, n, granule_bytes), granule_bytes);
     if (size > limit - top) return slowBytes(size);
+    if (count_allocs) {
+        alloc_count += 1;
+        alloc_total_bytes += size;
+    }
     const p = top;
     top += size;
     if (!arena) {
@@ -254,7 +265,13 @@ pub fn enterArena() void {
 /// Out of line, so bytes stays a leaf that saves no registers.
 noinline fn slowBytes(size: usize) err.Error![*]u8 {
     if (arena) return arenaOut();
-    if (size >= large_bytes_min) return large(size);
+    if (size >= large_bytes_min) {
+        if (count_allocs) {
+            alloc_count += 1;
+            alloc_total_bytes += size;
+        }
+        return large(size);
+    }
     var attempt: u32 = 0;
     while (attempt < 3) : (attempt += 1) {
         retireHole();

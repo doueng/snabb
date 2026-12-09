@@ -5,7 +5,9 @@
 #   3. the differential harness: bb against its golden outcomes, then every
 #      built runtime against them, held to corpus/gates.edn
 #   4. the benchmark budgets of bench/budgets.edn
-# FAST=1 skips TLC and the benchmarks.
+#   5. the microbenchmarks (bench/main.zig): no case allocates past its
+#      max, and none regresses against bench/baseline.json (zig build perf)
+# FAST=1 skips TLC and the benchmarks; check-allocations always runs.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -29,8 +31,11 @@ if [ ! bench/bin/peakrss -nt bench/peakrss.c ]; then
 fi
 
 echo '== zig build test (runtime invariants; virke-guard: no reach into another project)'
-if command -v guix >/dev/null; then guix shell -e '(load "zig.scm")' -- zig build test
-else zig build test; fi
+if command -v guix >/dev/null; then zig() { guix shell -e '(load "zig.scm")' -- zig "$@"; }; fi
+zig build test
+
+echo '== zig build check-allocations (hot paths allocate nothing)'
+zig build check-allocations
 
 echo '== quint models'
 if [ "${FAST:-}" = 1 ]; then bb verify --quick; else bb verify; fi
@@ -110,5 +115,9 @@ grep -E '^diff mutant' /tmp/snabb-mutant.txt | sed 's/^/caught: /'
 if [ "${FAST:-}" != 1 ]; then
   echo '== benchmark budgets'
   bb bench check
+  # Instructions and allocations per op against the baseline, on a P-core
+  # (~2 s). A deliberate change: zig build bench -- --save-baseline.
+  echo '== zig build perf (microbenchmarks vs bench/baseline.json)'
+  zig build perf
 fi
 echo 'check.sh: all gates hold'
