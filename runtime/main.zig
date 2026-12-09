@@ -19,6 +19,9 @@ const builtins = @import("builtins.zig");
 const printer = @import("printer.zig");
 const lib_str = @import("lib_str.zig");
 const memcap = @import("memcap.zig");
+comptime {
+    _ = @import("memchr.zig");
+}
 const Value = value.Value;
 
 const core_src = @embedFile("core.clj");
