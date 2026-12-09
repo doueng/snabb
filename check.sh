@@ -28,6 +28,10 @@ if [ ! bench/bin/peakrss -nt bench/peakrss.c ]; then
   gcc -O2 -Wall -Wextra -Werror -o bench/bin/peakrss bench/peakrss.c
 fi
 
+echo '== zig build test (runtime invariants; virke-guard: no reach into another project)'
+if command -v guix >/dev/null; then guix shell -e '(load "zig.scm")' -- zig build test
+else zig build test; fi
+
 echo '== quint models'
 if [ "${FAST:-}" = 1 ]; then bb verify --quick; else bb verify; fi
 

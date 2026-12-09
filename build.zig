@@ -83,7 +83,9 @@ pub fn build(b: *std.Build) void {
 
     const tests = b.addTest(.{ .root_module = mod });
     const run_tests = b.addRunArtifact(tests);
-    b.step("test", "structure invariants of the runtime").dependOn(&run_tests.step);
+    const test_step = b.step("test", "structure invariants of the runtime, and that it reaches into no other project");
+    test_step.dependOn(&run_tests.step);
+    test_step.dependOn(@import("virke").guard(b, virke, &.{}));
 }
 
 const pcre2_sources = [_][]const u8{
