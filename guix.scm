@@ -22,8 +22,10 @@
 
 (define %source-dir (dirname (current-filename)))
 
-;; Zig 0.17.1, which Guix does not package yet (zig.scm).
+;; Zig 0.17.1, which Guix does not package yet (zig.scm), and its build
+;; runner compiled once (zig-cache.scm).
 (define zig-0.17 (primitive-load (string-append %source-dir "/zig.scm")))
+(define zig-cache (primitive-load (string-append %source-dir "/zig-cache.scm")))
 
 ;; zig-build-system, but built here, never offloaded: the build runs snabb to
 ;; dump its core image, and a snabb compiled for the M1 (-Dcpu=apple_m1) died
@@ -109,9 +111,19 @@
       (description "virke's source, for zig-build-system.")
       (license license:expat))))
 
+;; What the build reads, and nothing else, so a commit to the docs, tests,
+;; corpus or bench leaves the package (and Tern and segel, which embed
+;; this list of snabb) alone.
 (define (source-file? file stat)
-  ;; The checkout without build products, caches or VCS state.
-  (not (member (basename file) '(".zig-cache" "zig-out" "zig-pkg" "build" "results" ".jj" ".git" ".cpcache"))))
+  (or (string=? file %source-dir)
+      (let ((rel (string-drop file (+ 1 (string-length %source-dir)))))
+        (and (member (car (string-split rel #\/))
+                     '("build.zig" "build.zig.zon" "runtime" "LICENSE"))
+             (not (member (basename file) '(".zig-cache" "zig-out")))))))
+
+;; PCRE2, SQLite and zlib, compiled once for snabb's CPU (cdeps.scm).
+(define snabb-cdeps
+  ((primitive-load (string-append %source-dir "/cdeps.scm")) virke '("-Dcpu=neoverse_n1")))
 
 (define-public snabb
   (package
@@ -129,10 +141,10 @@
       #:install-source? #f
       #:zig-build-flags
       #~(list "-Dcpu=neoverse_n1" "-Dstrip=true" "-Dpcre2=/tmp/pcre2-src/pcre2-10.47"
-              "-Dsqlite=/tmp/sqlite-src" "-Dzlib=/tmp/zlib-src")
-      ;; build.zig's test step: the runtime's structure invariants.
-      #:zig-test-flags
-      #~(list "-Dpcre2=/tmp/pcre2-src/pcre2-10.47" "-Dsqlite=/tmp/sqlite-src" "-Dzlib=/tmp/zlib-src")
+              "-Dsqlite=/tmp/sqlite-src" "-Dzlib=/tmp/zlib-src"
+              (string-append "-Dcdeps=" #$(file-append snabb-cdeps "/lib/libsnabbc.a")))
+      ;; check.sh runs zig build test, and more, before a commit lands.
+      #:tests? #f
       #:phases
       #~(modify-phases %standard-phases
           (add-after 'unpack 'unpack-pcre2
@@ -152,11 +164,17 @@
           ;; zig-build-system points Zig at glibc; snabb links Zig's own musl.
           (add-after 'configure 'use-zig-musl
             (lambda _ (unsetenv "ZIG_LIBC")))
+          (add-after 'configure 'warm-zig-cache
+            (lambda _
+              (copy-recursively #$zig-cache "/tmp/zig-cache" #:log (%make-void-port "w"))
+              (for-each make-file-writable (find-files "/tmp/zig-cache" #:directories? #t))))
           ;; The core image is appended to the binary, and strip would cut it
           ;; off; -Dstrip=true strips before the image goes on.
           (delete 'strip)
           ;; build.zig installs snabb at the prefix's top, as build/snabb.
-          (add-after 'install 'move-to-bin
+          ;; patch-shebangs follows the install in both zig-build-systems:
+          ;; 'install until Guix merged it into 'build+install (3 Nov 2026).
+          (add-before 'patch-shebangs 'move-to-bin
             (lambda _
               (mkdir-p (string-append #$output "/bin"))
               (rename-file (string-append #$output "/snabb")
