@@ -243,14 +243,15 @@ pub const Reader = struct {
         self.pos += 1;
         var b = str.Builder{};
         while (true) {
+            const j = @import("simd.zig").nextQuoteOrBackslash(self.src, self.pos);
+            if (j > self.pos) {
+                try b.raw(self.src[self.pos..j]);
+                self.pos = j;
+            }
             if (self.pos >= self.src.len) return self.fail("EOF while reading string", .{});
             const c = self.src[self.pos];
             self.pos += 1;
             if (c == '"') break;
-            if (c != '\\') {
-                try b.byte(c);
-                continue;
-            }
             if (self.pos >= self.src.len) return self.fail("EOF while reading string", .{});
             const e = self.src[self.pos];
             self.pos += 1;

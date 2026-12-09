@@ -918,7 +918,7 @@ fn slurpF(args: []Value) E!Value {
     const path = try @import("interop.zig").pathArg(args[0]);
     const src = rt.readFile(path) orelse return openError(path);
     // As Java's UTF-8 decoder: a malformed sequence becomes U+FFFD.
-    if (std.unicode.utf8ValidateSlice(src)) return str.fromBytes(src);
+    if (@import("simd.zig").utf8Valid(src)) return str.fromBytes(src);
     return @import("lib_str.zig").decode(src, .utf8);
 }
 

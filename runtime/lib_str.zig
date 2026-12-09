@@ -578,7 +578,7 @@ fn lowerCase(args: []Value) E!Value {
 }
 fn mapCase(s: []const u8, upper: bool) E!Value {
     const o = try str.alloc(s.len);
-    for (s, 0..) |c, i| o.bytes()[i] = if (upper) std.ascii.toUpper(c) else std.ascii.toLower(c);
+    @import("simd.zig").caseAscii(o.bytes(), s, upper);
     return str.finish(o);
 }
 fn capitalize(args: []Value) E!Value {
@@ -627,7 +627,7 @@ fn endsWith(args: []Value) E!Value {
 }
 fn includesP(args: []Value) E!Value {
     try arity(args, 2, 2, "includes?");
-    return Value.bool_(std.mem.indexOf(u8, try strArg(args[0], ""), try strArg(args[1], "")) != null);
+    return Value.bool_(@import("simd.zig").find(try strArg(args[0], ""), 0, try strArg(args[1], "")) != null);
 }
 fn unitIndex(s: []const u8, byte_index: usize) i64 {
     return str.countUnits(s[0..byte_index]);
@@ -645,7 +645,7 @@ fn indexOf(args: []Value) E!Value {
         const n = str.encodeChar(args[1].char(), &cb);
         break :blk str.bytesOf(try str.fromBytes(cb[0..n]));
     } else try strArg(args[1], "");
-    const i = std.mem.indexOfPos(u8, s, from, needle) orelse return .nil;
+    const i = (if (from <= s.len) @import("simd.zig").find(s, from, needle) else null) orelse return .nil;
     return num.makeLong(unitIndex(s, i));
 }
 fn lastIndexOf(args: []Value) E!Value {
@@ -739,17 +739,13 @@ fn replaceImpl(args: []Value, first_only: bool) E!Value {
     if (match.len == 0) return str.fromBytes(s);
     var b = B{};
     var i: usize = 0;
-    var done = false;
-    while (i < s.len) {
-        if (!done and std.mem.startsWith(u8, s[i..], match)) {
-            try b.append(repl);
-            i += match.len;
-            if (first_only) done = true;
-        } else {
-            try b.byte(s[i]);
-            i += 1;
-        }
+    while (@import("simd.zig").find(s, i, match)) |at| {
+        try b.raw(s[i..at]);
+        try b.append(repl);
+        i = at + match.len;
+        if (first_only) break;
     }
+    try b.raw(s[i..]);
     return b.toValue();
 }
 fn replaceF(args: []Value) E!Value {
@@ -1069,7 +1065,7 @@ pub fn stringMethod(target: Value, method: []const u8, args: []Value) E!?Value {
         return Value.bool_(std.mem.startsWith(u8, s[str.byteOffset(sv, @intCast(off))..], try strArg(args[0], "")));
     }
     if (is(method, "endsWith") and args.len == 1) return Value.bool_(std.mem.endsWith(u8, s, try strArg(args[0], "")));
-    if (is(method, "contains") and args.len == 1) return Value.bool_(std.mem.indexOf(u8, s, try strArg(args[0], "")) != null);
+    if (is(method, "contains") and args.len == 1) return Value.bool_(@import("simd.zig").find(s, 0, try strArg(args[0], "")) != null);
     if (is(method, "indexOf")) {
         // Java's indexOf(int ch) takes a character's code.
         const needle = if (num.isLong(args[0])) Value.makeChar(@intCast(num.longOf(args[0]))) else args[0];

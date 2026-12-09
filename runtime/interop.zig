@@ -213,7 +213,7 @@ pub fn construct(class: Value, args: []Value) E!Value {
         if (c == classes.get(.FileReader) and args.len >= 1) {
             const p = try pathArg(args[0]);
             const text = rt.readFile(p) orelse return err.throwf(.FileNotFoundException, "{s} (No such file or directory)", .{p});
-            return io.source(.FileReader, if (std.unicode.utf8ValidateSlice(text)) try str.fromBytes(text) else try @import("lib_str.zig").decode(text, .utf8));
+            return io.source(.FileReader, if (@import("simd.zig").utf8Valid(text)) try str.fromBytes(text) else try @import("lib_str.zig").decode(text, .utf8));
         }
         inline for (.{ classes.Id.BufferedReader, classes.Id.PushbackReader, classes.Id.LineNumberingPushbackReader, classes.Id.InputStreamReader, classes.Id.LineNumberReader }) |id| {
             if (c == classes.get(id) and args.len >= 1) return io.wrap(id, args[0]);

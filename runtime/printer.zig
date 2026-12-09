@@ -148,7 +148,13 @@ fn charName(c: u21) ?[]const u8 {
 
 fn prString(b: *B, s: []const u8) E!void {
     try b.byte('"');
-    for (s) |c| {
+    var i: usize = 0;
+    while (i < s.len) {
+        const j = @import("simd.zig").nextSpecial(s, i);
+        try b.raw(s[i..j]);
+        if (j >= s.len) break;
+        i = j + 1;
+        const c = s[j];
         switch (c) {
             '"' => try b.append("\\\""),
             '\\' => try b.append("\\\\"),

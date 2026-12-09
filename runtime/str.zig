@@ -8,6 +8,10 @@ const Str = value.Str;
 
 /// UTF-16 units of UTF-8 bytes; invalid bytes count one each.
 pub fn countUnits(b: []const u8) u32 {
+    return @import("simd.zig").unitsSimd(b);
+}
+
+pub fn countUnitsScalar(b: []const u8) u32 {
     var units: u32 = 0;
     var i: usize = 0;
     while (i < b.len) {
@@ -139,6 +143,12 @@ pub const Builder = struct {
             try self.append(&pair);
             return self.append(b[3..]);
         };
+        try self.ensure(b.len);
+        @memcpy(self.buf[self.len .. self.len + b.len], b);
+        self.len += b.len;
+    }
+    /// Bytes as they are, as byte() one at a time would (no surrogate join).
+    pub fn raw(self: *Builder, b: []const u8) err.Error!void {
         try self.ensure(b.len);
         @memcpy(self.buf[self.len .. self.len + b.len], b);
         self.len += b.len;
