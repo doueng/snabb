@@ -29,6 +29,18 @@ pub var collections: u32 = 0;
 pub var minor_collections: u32 = 0;
 pub var major_collections: u32 = 0;
 pub var collect_ns: u64 = 0;
+/// Each collection's pause in ns, the last pause_log.len of them, with
+/// the longest of all: FBB_STATS reports their p50, p99 and max, and the
+/// bench (bench/main.zig) its pause cases.
+pub var pause_log: [1024]u32 = @splat(0);
+pub var pause_max_ns: u64 = 0;
+/// The same pauses in the collecting thread's CPU time: what the collector
+/// itself cost, without the time another process held the core (the
+/// bench's pause budget gates on it).
+pub var pause_cpu_log: [1024]u32 = @splat(0);
+pub var pause_cpu_max_ns: u64 = 0;
+/// Pauses logged since start or resetPauses.
+pub var pause_count: u32 = 0;
 /// Bytes idle collections gave back to the system (FBB_STATS).
 pub var released_bytes: usize = 0;
 var on = false;
@@ -150,6 +162,8 @@ pub fn enable() void {
         budget_min = @max(kb, 1) << 10;
     }
     minor_budget_bytes = @min(budget_min, 8 << 20);
+    stress = std.c.getenv("FBB_GC_STRESS") != null;
+    trace_on = std.c.getenv("FBB_GC_TRACE") != null;
     // Start with budget_min (128 MB by default, or FBB_GC_BUDGET_KB) so short
     // scripts stay collection-free; once a workload exceeds budget_min, the
     // generational minor/major cycle keeps RSS low and pauses sub-millisecond.
@@ -158,6 +172,44 @@ pub fn enable() void {
     // with it only by chance, and each generation of snabb kept one more.
     pagemap_fd = sys.open("/proc/self/pagemap", .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0) catch null;
     on = true;
+}
+
+pub const Pauses = struct { n: u32, p50_ns: u64, p90_ns: u64, p99_ns: u64, max_ns: u64 };
+
+/// The logged pauses' p50, p90 and p99 (nearest rank) and the longest pause,
+/// in wall time, or with cpu in the collecting thread's CPU time.
+pub fn pauses() Pauses {
+    return ranked(&pause_log, pause_max_ns);
+}
+
+pub fn cpuPauses() Pauses {
+    return ranked(&pause_cpu_log, pause_cpu_max_ns);
+}
+
+fn ranked(log: *const [1024]u32, max_ns: u64) Pauses {
+    const n: u32 = @min(pause_count, log.len);
+    var sorted = log.*;
+    std.sort.pdq(u32, sorted[0..n], {}, std.sort.asc(u32));
+    const at = struct {
+        fn f(s: []const u32, pct: usize) u64 {
+            if (s.len == 0) return 0;
+            return s[@min(s.len - 1, (s.len * pct + 99) / 100 -| 1)];
+        }
+    }.f;
+    return .{ .n = n, .p50_ns = at(sorted[0..n], 50), .p90_ns = at(sorted[0..n], 90), .p99_ns = at(sorted[0..n], 99), .max_ns = max_ns };
+}
+
+fn threadCpuNs() u64 {
+    var ts: std.c.timespec = undefined;
+    if (std.c.clock_gettime(.THREAD_CPUTIME_ID, &ts) != 0) return 0;
+    return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
+}
+
+/// Start the pause log over: for a measurement of one workload's pauses.
+pub fn resetPauses() void {
+    pause_count = 0;
+    pause_max_ns = 0;
+    pause_cpu_max_ns = 0;
 }
 
 pub fn enabled() bool {
@@ -203,20 +255,25 @@ noinline fn collectKind(major: bool) void {
     defer z.end();
     z.value(@intFromBool(major));
     const t0 = sys.monotonicNs();
+    const c0 = threadCpuNs();
     var regs: [16]usize = @splat(0);
     spillRegisters(&regs);
     if (major) clearMarks();
     const sp = @intFromPtr(&regs);
     std.debug.assert(sp < stack_hi);
     scanRange(sp, stack_hi);
+    const t_stack = sys.monotonicNs();
     scanRoots();
+    const t_roots = sys.monotonicNs();
     if (!major) {
         for (remset[0..remset_len]) |addr| {
             if (find(addr)) |f| scanRange(f.start, f.last + 8);
         }
         clearRemset();
     }
+    const t_remset = sys.monotonicNs();
     drain();
+    const t_drain = sys.monotonicNs();
     if (!major and verify_on) verifyMinor(&regs, @frameAddress());
     if (major) {
         const live = sweepMajor();
@@ -244,8 +301,16 @@ noinline fn collectKind(major: bool) void {
             heap.budget_bytes = base_minor;
         }
     }
+    const ns = sys.monotonicNs() -| t0;
+    if (trace_on) std.debug.print("gc {s} {d} us: clear+stack {d}, roots {d}, remset {d}, mark {d}, sweep {d}; promoted {d} KB, budget {d} KB\n", .{ if (major) "major" else "minor", ns / 1000, (t_stack - t0) / 1000, (t_roots - t_stack) / 1000, (t_remset - t_roots) / 1000, (t_drain - t_remset) / 1000, (t0 + ns - t_drain) / 1000, minor_live_added >> 10, heap.budget_bytes >> 10 });
+    const cpu = threadCpuNs() -| c0;
+    pause_log[pause_count % pause_log.len] = @intCast(@min(ns, std.math.maxInt(u32)));
+    pause_cpu_log[pause_count % pause_log.len] = @intCast(@min(cpu, std.math.maxInt(u32)));
+    pause_count +%= 1;
+    pause_max_ns = @max(pause_max_ns, ns);
+    pause_cpu_max_ns = @max(pause_cpu_max_ns, cpu);
     collections += 1;
-    collect_ns += sys.monotonicNs() -| t0;
+    collect_ns += ns;
     std.mem.doNotOptimizeAway(&regs);
 }
 
@@ -269,6 +334,14 @@ pub fn idle() void {
 }
 
 var released_after: u32 = 0;
+
+/// FBB_GC_STRESS=1: collect at every allocation (heap.bytes takes its slow
+/// path each time), so a value some code holds where the collector cannot
+/// see it, or a store into an old object with no write barrier, fails at
+/// once and not one run in thousands. Slow: for tests.
+pub var stress = false;
+/// FBB_GC_TRACE=1: each collection's phases on stderr.
+var trace_on = false;
 
 /// From coll_lo only: below it is the core image's private file mapping,
 /// which DONTNEED would put back to the file's bytes.

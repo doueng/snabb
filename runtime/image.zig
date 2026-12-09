@@ -118,13 +118,15 @@ pub fn save(path: []const u8) !void {
     try f.writePositionalAll(sys.io(), std.mem.asBytes(&t), end);
 }
 
-/// Map the image appended to this binary, if there is one that fits it;
-/// false means boot from source. Call after heap.init and before anything
-/// allocates.
+/// Map the image appended to this binary, or the image file FBB_IMAGE
+/// names (bench/main.zig dumps its own and boots from it, as an embedder
+/// does), if it fits this binary; false means boot from source. Call after
+/// heap.init and before anything allocates.
 pub fn load() bool {
     std.debug.assert(heap.used() == 0 and heap.codeUsed() == 0);
     if (std.c.getenv("FBB_NO_IMAGE") != null) return false;
-    const f = std.Io.Dir.openFileAbsolute(sys.io(), "/proc/self/exe", .{}) catch return false;
+    const path: []const u8 = if (std.c.getenv("FBB_IMAGE")) |p| std.mem.span(p) else "/proc/self/exe";
+    const f = std.Io.Dir.openFileAbsolute(sys.io(), path, .{}) catch return false;
     defer f.close(sys.io());
     const size = f.length(sys.io()) catch return false;
     if (size < @sizeOf(Trailer)) return false;

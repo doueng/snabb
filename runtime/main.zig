@@ -363,7 +363,8 @@ fn usage() noreturn {
 /// FBB_STATS=1: heap and code use on stderr, after boot and at exit.
 fn stats(when: []const u8) void {
     if (std.c.getenv("FBB_STATS") == null) return;
-    std.debug.print("snabb {s}: heap {d} KB, code {d} KB, {d} collections in {d} ms, {d} KB released, {d} mark rescans\n", .{ when, heap.used() >> 10, heap.codeUsed() >> 10, gc.collections, gc.collect_ns / std.time.ns_per_ms, gc.released_bytes >> 10, gc.mark_rescans });
+    const ps = gc.pauses();
+    std.debug.print("snabb {s}: heap {d} KB, code {d} KB, {d} collections in {d} ms (pauses p50 {d} us, p99 {d} us, max {d} us), {d} KB released, {d} mark rescans\n", .{ when, heap.used() >> 10, heap.codeUsed() >> 10, gc.collections, gc.collect_ns / std.time.ns_per_ms, ps.p50_ns / 1000, ps.p99_ns / 1000, ps.max_ns / 1000, gc.released_bytes >> 10, gc.mark_rescans });
     if (std.mem.eql(u8, when, "boot")) {
         const s = memcap.sizes;
         std.debug.print("snabb sizes: heap {d} MB, code {d} MB, eval stack {d} MB, fiber stack {d} MB; caps: address space {?d} MB, memory.max {?d} MB\n", .{ s.heap >> 20, s.code >> 20, s.eval_stack >> 20, s.fiber_stack >> 20, if (memcap.caps.as_bytes) |a| a >> 20 else null, if (memcap.caps.mem_bytes) |m| m >> 20 else null });

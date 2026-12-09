@@ -98,6 +98,10 @@ if [ -x build/snabb ]; then
   # Property tests for VM/JIT parity, minor-GC write barriers, HostIC, flat and parallel.
   build/snabb test/runtime/vm_jit_gc_props.clj build/snabb
   FBB_GC_VERIFY=1 FBB_GC_BUDGET_KB=64 build/snabb test/runtime/vm_jit_gc_props.clj build/snabb
+  # The collector at every allocation (FBB_GC_STRESS, ~11k collections in
+  # a second), then with each minor collection checked against a full trace.
+  FBB_GC_STRESS=1 build/snabb test/runtime/gc_stress.clj
+  FBB_GC_VERIFY=1 FBB_GC_STRESS=1 build/snabb test/runtime/gc_stress.clj
   # At a real terminal, a Rex pane (guix's desktop/build/rexdrive): read-line
   # reads what is typed, Ctrl+C ends a script with 130, a shell child gets
   # the terminal. Exit 2 means no rexdrive was found: skipped.

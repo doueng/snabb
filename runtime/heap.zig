@@ -275,8 +275,12 @@ noinline fn slowBytes(size: usize) err.Error![*]u8 {
     var attempt: u32 = 0;
     while (attempt < 3) : (attempt += 1) {
         retireHole();
-        if (attempt > 0) gc.collectMajor() else if (gc.due()) gc.collect();
-        if (nextHole(size)) return bytes(size);
+        if (attempt > 0) gc.collectMajor() else if (gc.due() or gc.stress) gc.collect();
+        if (nextHole(size)) {
+            // Stress: a hole of just this object, so the next one collects too.
+            if (gc.stress) limit = top + size;
+            return bytes(size);
+        }
         if (!gc.enabled() or attempt > 0) break;
         allocated_bytes = budget_bytes;
     }
@@ -371,7 +375,7 @@ pub fn resetHoles(reuse_count: u32) void {
 fn large(size: usize) err.Error![*]u8 {
     const n = std.math.divCeil(usize, size, block_bytes) catch unreachable;
     allocated_bytes += n * block_bytes;
-    if (gc.due()) {
+    if (gc.due() or gc.stress) {
         retireHole();
         gc.collect();
     }
