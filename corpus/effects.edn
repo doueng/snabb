@@ -608,6 +608,11 @@
   :tags #{:process :fs},
   :program
   "(require '[babashka.fs :as fs] '[babashka.process :as p]) (p/shell \"touch made-by-child\") [(fs/exists? \"made-by-child\") (fs/size \"made-by-child\")]"}
+ {:id :effects-http-unresolvable-host,
+  :layer :effects,
+  :tags #{:net},
+  :program
+  "(require '[babashka.http-client :as http]) (try (http/get \"http://no-such-host.invalid/\" {:throw false}) (catch java.net.ConnectException e :connect-exception) (catch Exception e [(type e) (ex-message e)]))"}
  {:id :effects-httpkit-serve,
   :layer :effects,
   :tags #{:proc :net},

@@ -704,6 +704,11 @@
   :tags #{:interop},
   :program
   "[(Integer/toHexString 255) (Integer/toHexString -1) (Long/toHexString -1) (Integer/toUnsignedLong -1) (Long/toUnsignedString -1) (Character/toLowerCase (int \\A)) (Character/toUpperCase \\a)]"}
+ {:id :core-host-character-code-points,
+  :layer :core,
+  :tags #{:interop},
+  :program
+  "[(map #(Character/isValidCodePoint %) [-1 0 65 0xFFFF 0x10000 0x10FFFF 0x110000]) (map #(Character/isBmpCodePoint %) [-1 0 0xFFFF 0x10000]) (map #(Character/isSupplementaryCodePoint %) [0xFFFF 0x10000 0x10FFFF 0x110000])]"}
  {:id :core-host-biginteger-radix,
   :layer :core,
   :tags #{:interop},

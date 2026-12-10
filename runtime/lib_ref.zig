@@ -1439,6 +1439,24 @@ fn charCharCount(args: []Value) E!Value {
     try arity(args, 1, 1, "Character/charCount");
     return Value.makeFix(if (try num.toLong(args[0]) >= 0x10000) 2 else 1);
 }
+/// Character/isValidCodePoint, isBmpCodePoint, isSupplementaryCodePoint:
+/// where an int falls in Unicode's code space, as in Java.
+fn codePointArg(args: []Value, name: []const u8) E!i64 {
+    try arity(args, 1, 1, name);
+    return num.toLong(args[0]);
+}
+fn charValidCodePoint(args: []Value) E!Value {
+    const n = try codePointArg(args, "Character/isValidCodePoint");
+    return Value.bool_(n >= 0 and n <= 0x10FFFF);
+}
+fn charBmpCodePoint(args: []Value) E!Value {
+    const n = try codePointArg(args, "Character/isBmpCodePoint");
+    return Value.bool_(n >= 0 and n <= 0xFFFF);
+}
+fn charSupplementaryCodePoint(args: []Value) E!Value {
+    const n = try codePointArg(args, "Character/isSupplementaryCodePoint");
+    return Value.bool_(n >= 0x10000 and n <= 0x10FFFF);
+}
 fn charUpper(args: []Value) E!Value {
     const c = try charArg(args, "Character/isUpperCase");
     return Value.bool_(c < 128 and std.ascii.isUpper(@intCast(c)));
@@ -1614,6 +1632,9 @@ pub const entries = [_]Entry{
     .{ .name = "ref-watches*", .f = refWatches, .internal = true },
     .{ .name = "char-toChars", .f = charToChars, .internal = true },
     .{ .name = "char-charCount", .f = charCharCount, .internal = true },
+    .{ .name = "char-isValidCodePoint", .f = charValidCodePoint, .internal = true },
+    .{ .name = "char-isBmpCodePoint", .f = charBmpCodePoint, .internal = true },
+    .{ .name = "char-isSupplementaryCodePoint", .f = charSupplementaryCodePoint, .internal = true },
     .{ .name = "char-isLetter", .f = charLetter, .internal = true },
     .{ .name = "char-isLetterOrDigit", .f = charLetterOrDigit, .internal = true },
     .{ .name = "char-isWhitespace", .f = charWhitespace, .internal = true },

@@ -45,7 +45,7 @@ fn theClient() *std.http.Client {
 fn netError(e: anyerror, host: []const u8) E {
     return switch (e) {
         error.ConnectionRefused, error.NetworkUnreachable, error.ConnectionTimedOut, error.HostUnreachable => err.throwf(.ConnectException, "", .{}),
-        error.UnknownHostName, error.NameServerFailure, error.TemporaryNameServerFailure, error.HostLacksNetworkAddresses => err.throwf(.ConnectException, "", .{}),
+        error.UnknownHostName, error.NameServerFailure, error.TemporaryNameServerFailure, error.HostLacksNetworkAddresses, error.NoAddressReturned => err.throwf(.ConnectException, "", .{}),
         error.TlsInitializationFailed, error.TlsFailure, error.TlsAlert, error.TlsCertificateNotVerified, error.CertificateBundleLoadFailure => err.throwf(.SSLHandshakeException, "{s}: {s}", .{ host, @errorName(e) }),
         error.UnsupportedUriScheme => err.throwf(.IllegalArgumentException, "invalid URI scheme", .{}),
         error.UriMissingHost => err.throwf(.IllegalArgumentException, "unsupported URI", .{}),

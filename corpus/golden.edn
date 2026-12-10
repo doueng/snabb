@@ -150,6 +150,11 @@
   :exit 0},
  :core-host-biginteger-radix
  {:value "[\"255\" true true false]", :out "", :exit 0},
+ :core-host-character-code-points
+ {:value
+  "[(false true true true true true false) (false true true false) (false true true false)]",
+  :out "",
+  :exit 0},
  :core-host-collections
  {:value
   "[[] [1] {:a 1} [1 2 3] [3 2 1] [1 2 3] 5 2 2 [:x :x :x] true [1 2 3 7 8] 1 2 true [1 2]]",
@@ -662,6 +667,8 @@
   "[\"{\\\"method\\\":\\\"put\\\",\\\"body\\\":\\\"\\\"}\" \"{\\\"method\\\":\\\"put\\\",\\\"body\\\":\\\"hi\\\"}\" [\"{\\\"method\\\":\\\"put\\\",\\\"body\\\":\\\"0\\\"}\" \"{\\\"method\\\":\\\"put\\\",\\\"body\\\":\\\"1\\\"}\" \"{\\\"method\\\":\\\"put\\\",\\\"body\\\":\\\"2\\\"}\"] [204 \"\"] [204 \"\"] [200 \"\"] \"{\\\"method\\\":\\\"put\\\",\\\"body\\\":\\\"kit\\\"}\"]",
   :out "",
   :exit 0},
+ :effects-http-unresolvable-host
+ {:value ":connect-exception", :out "", :exit 0},
  :effects-httpkit-bind
  {:value "[:bind-exception :stopped]", :out "", :exit 0},
  :effects-httpkit-client
