@@ -1396,7 +1396,135 @@ fn procSelf(args: []Value) E!Value {
     return coll.vectorFrom(&.{ try num.makeLong(linux.getpid()), try num.makeLong(linux.getppid()) });
 }
 
+// ---------------------------------------------------------------- pseudo-terminals
+
+/// struct winsize of <sys/ioctl.h>.
+const Winsize = extern struct { row: u16, col: u16, xpixel: u16 = 0, ypixel: u16 = 0 };
+
+fn setWinsize(fd: posix.fd_t, rows: i32, cols: i32) bool {
+    if (rows <= 0 or cols <= 0 or rows > 0xffff or cols > 0xffff) return false;
+    var ws = Winsize{ .row = @intCast(rows), .col = @intCast(cols) };
+    return linux.errno(linux.ioctl(fd, linux.T.IOCSWINSZ, @intFromPtr(&ws))) == .SUCCESS;
+}
+
+/// (pty-spawn* argv env dir rows cols) -> [pid master pidfd]: a new
+/// pseudo-terminal of ROWS by COLS, and the program on it in a session of
+/// its own, the terminal its controlling one and its stdin, stdout and
+/// stderr. MASTER is the parent's end, close-on-exec. ENV and DIR as
+/// proc-spawn* takes them. IOException Cannot run program, as Java's.
+fn ptySpawn(args: []Value) E!Value {
+    try arity(args, 5, "pty-spawn*");
+    if (live_children >= limits.procs_max) return err.throwf(.IOException, "more than {d} child processes running (limits.procs_max)", .{limits.procs_max});
+    ignoreSigpipe();
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const argv = try cStrings(a, args[0]);
+    if (argv.len == 0) return err.throwf(.IndexOutOfBoundsException, "Index 0 out of bounds for length 0", .{});
+    const prog = std.mem.span(argv[0].?);
+    const envp: [*:null]const ?[*:0]const u8 = if (args[1] == .nil) @ptrCast(environ) else (try cStrings(a, args[1])).ptr;
+    var dirz: ?[:0]const u8 = null;
+    if (args[2] != .nil) dirz = a.dupeSentinel(u8, try strArg(args[2], "dir"), 0) catch return err.throwf(.OutOfMemoryError, "Java heap space", .{});
+    if (dirz) |d| {
+        const st = sys.fstatatZ(posix.AT.FDCWD, d, 0) catch return execFailed(prog, args[2], 2);
+        if (st.mode & posix.S.IFMT != posix.S.IFDIR) return execFailed(prog, args[2], 20);
+    }
+    var pathbuf: [posix.PATH_MAX + 1]u8 = undefined;
+    const exe: [:0]const u8 = resolve(prog, &pathbuf) orelse return execFailed(prog, args[2], 2);
+    const rows = try intArg(args[3]);
+    const cols = try intArg(args[4]);
+
+    const mrc = linux.open("/dev/ptmx", .{ .ACCMODE = .RDWR, .NOCTTY = true, .CLOEXEC = true }, 0);
+    if (linux.errno(mrc) != .SUCCESS) return err.throwf(.IOException, "cannot open /dev/ptmx: {s}", .{strerror(@intCast(@backingInt(linux.errno(mrc))))});
+    const master: posix.fd_t = @intCast(mrc);
+    errdefer sys.close(master);
+    var unlock: c_int = 0;
+    if (linux.errno(linux.ioctl(master, linux.T.IOCSPTLCK, @intFromPtr(&unlock))) != .SUCCESS) return err.throwf(.IOException, "cannot unlock the pseudo-terminal", .{});
+    if (!setWinsize(master, rows, cols)) return err.throwf(.IllegalArgumentException, "bad terminal size {d}x{d}", .{ rows, cols });
+    // O_RDWR | O_NOCTTY | O_CLOEXEC: the child makes it its terminal itself.
+    const peer_flags: usize = @as(u32, @bitCast(linux.O{ .ACCMODE = .RDWR, .NOCTTY = true, .CLOEXEC = true }));
+    const src = linux.ioctl(master, linux.T.IOCGPTPEER, peer_flags);
+    if (linux.errno(src) != .SUCCESS) return err.throwf(.IOException, "cannot open the pseudo-terminal's peer", .{});
+    const slave: posix.fd_t = @intCast(src);
+    defer sys.close(slave);
+
+    const report = sys.pipe2(.{ .CLOEXEC = true }) catch return err.throwf(.IOException, "pipe failed", .{});
+    lib_str.flushStdoutLines();
+    const pid = sys.fork() catch return err.throwf(.IOException, "Cannot run program \"{s}\": fork failed", .{prog});
+    if (pid == 0) ptyChild(exe, argv.ptr, envp, dirz, slave, report[1]);
+    sys.close(report[1]);
+    var code: i32 = 0;
+    const n = posix.read(report[0], std.mem.asBytes(&code)) catch 0;
+    sys.close(report[0]);
+    if (n == @sizeOf(i32)) {
+        _ = sys.waitpid(pid, 0);
+        return execFailed(prog, args[2], code);
+    }
+    live_children += 1;
+    if (reapedEntry(pid)) |r| r.* = .{};
+    const pidfd_rc = linux.pidfd_open(pid, 0);
+    const pidfd: i64 = if (linux.errno(pidfd_rc) == .SUCCESS) @intCast(pidfd_rc) else -1;
+    if (pidfd >= 0) _ = sys.fcntl(@intCast(pidfd), posix.F.SETFD, posix.FD_CLOEXEC) catch {};
+    return coll.vectorFrom(&.{ try num.makeLong(pid), try num.makeLong(master), try num.makeLong(pidfd) });
+}
+
+/// After fork: a session of its own whose controlling terminal is the
+/// pseudo-terminal, which becomes fds 0-2; then exec, as child does.
+fn ptyChild(exe: [:0]const u8, argv: [*:null]const ?[*:0]const u8, envp: [*:null]const ?[*:0]const u8, dir: ?[:0]const u8, slave: posix.fd_t, report: posix.fd_t) noreturn {
+    const dfl = posix.Sigaction{ .handler = .{ .handler = posix.SIG.DFL }, .mask = posix.sigemptyset(), .flags = 0 };
+    for ([_]posix.SIG{ .PIPE, .INT, .QUIT, .HUP, .TERM, .CHLD, .WINCH }) |s| posix.sigaction(s, &dfl, null);
+    var none = linux.sigemptyset();
+    _ = linux.sigprocmask(linux.SIG.SETMASK, &none, null);
+    if (linux.errno(linux.setsid()) != .SUCCESS) fail(report, 1);
+    if (linux.errno(linux.ioctl(slave, linux.T.IOCSCTTY, 0)) != .SUCCESS) fail(report, 25);
+    for (0..3) |i| {
+        if (linux.errno(linux.dup2(slave, @intCast(i))) != .SUCCESS) fail(report, 9);
+    }
+    if (dir) |d| {
+        const rc = linux.chdir(d);
+        if (linux.errno(rc) != .SUCCESS) fail(report, @backingInt(linux.errno(rc)));
+    }
+    const rc = linux.execve(exe, argv, envp);
+    fail(report, @backingInt(linux.errno(rc)));
+}
+
+/// (pty-resize* master rows cols) -> true once the terminal is ROWS by
+/// COLS; the kernel sends SIGWINCH to its foreground process group.
+fn ptyResize(args: []Value) E!Value {
+    try arity(args, 3, "pty-resize*");
+    if (!setWinsize(try fdArg(args[0]), try intArg(args[1]), try intArg(args[2]))) return .false;
+    return .true;
+}
+
+/// (pty-read* master max ms) -> up to MAX bytes as a byte[] once some
+/// came, an empty one after MS (negative: no limit), nil once the terminal
+/// has hung up (every process holding it has gone: EIO on Linux). The
+/// pumps run while it waits.
+fn ptyRead(args: []Value) E!Value {
+    try arity(args, 3, "pty-read*");
+    const fd = try fdArg(args[0]);
+    const max: usize = @intCast(@max(1, @min(try num.toLong(args[1]), 1 << 16)));
+    const ms = try num.toLong(args[2]);
+    var buf: [1 << 16]u8 = undefined;
+    switch (try @import("lib_fiber.zig").parkRead(fd, buf[0..max], ms)) {
+        .ok => |got| {
+            if (got == 0) return .nil;
+            return lib_str.byteArray(buf[0..got]);
+        },
+        .timeout => return lib_str.byteArray(""),
+        .err => |e| switch (e) {
+            .AGAIN => return lib_str.byteArray(""),
+            .IO => return .nil,
+            .BADF, .INVAL => return err.throwf(.IOException, "Stream Closed", .{}),
+            else => return err.throwf(.IOException, "{s}", .{@tagName(e)}),
+        },
+    }
+}
+
 pub const entries = [_]Entry{
+    .{ .name = "pty-spawn*", .f = ptySpawn, .internal = true },
+    .{ .name = "pty-resize*", .f = ptyResize, .internal = true },
+    .{ .name = "pty-read*", .f = ptyRead, .internal = true },
     .{ .name = "proc-spawn*", .f = procSpawn, .internal = true },
     .{ .name = "proc-wait*", .f = procWait, .internal = true },
     .{ .name = "proc-poll*", .f = procPoll, .internal = true },

@@ -131,6 +131,7 @@ pub const embedded_libs = [_]Lib{
     .{ .name = "clojure.java.shell", .src = lib("clj/java_shell.clj") },
     .{ .name = "babashka.classpath", .src = lib("clj/babashka_classpath.clj") },
     .{ .name = "snabb.watch", .src = lib("clj/watch.clj") },
+    .{ .name = "snabb.pty", .src = lib("clj/pty.clj") },
     .{ .name = "org.httpkit.server", .src = lib("clj/httpkit_server.clj") },
     .{ .name = "babashka.nrepl.server", .src = lib("clj/nrepl_server.clj") },
     .{ .name = "org.httpkit.client", .src = lib("clj/httpkit_client.clj") },

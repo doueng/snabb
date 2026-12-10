@@ -89,6 +89,9 @@ if [ -x build/snabb ]; then
   # io_uring scheduler and proactive I/O edge cases (and poll fallback parity).
   build/snabb test/runtime/uring.clj
   FBB_NO_URING=1 build/snabb test/runtime/uring.clj
+  # snabb.pty: programs on a pseudo-terminal of their own (T404).
+  build/snabb test/runtime/pty.clj >/dev/null
+  FBB_NO_URING=1 build/snabb test/runtime/pty.clj >/dev/null
   # A dead server's keep-alive connection is not handed out again.
   build/snabb test/runtime/http_pool.clj build/snabb
   # gzip and deflate responses of every shape, as Java inflates them (T316).

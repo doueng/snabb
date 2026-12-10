@@ -171,6 +171,16 @@ snabb run test</code></pre>
 (let [a (later "one") b (later "two")]
   (println @a @b))</code></pre>
 <pre class=out><code>one two</code></pre>
+<p>One namespace is snabb's own, with no bb counterpart: <code>snabb.pty</code> runs a program on a pseudo-terminal, the way a terminal emulator does, so a script can test a shell, an editor or any other full-screen program. <code>spawn</code> starts it in a session of its own at a given size. <code>read</code> returns what it drew (with a timeout), <code>write</code> types, <code>resize</code> sends SIGWINCH, <code>hangup</code> closes the terminal, and <code>wait</code> and <code>close</code> return its exit code:</p>
+<pre><code>(require '[snabb.pty :as pty])
+
+(let [p (pty/spawn ["sh" "-c" "read x; echo got:$x"] {:rows 30 :cols 100})]
+  (pty/write p "hello\r")
+  (Thread/sleep 100)
+  (print (String. (pty/read p {:timeout-ms 1000})))
+  (pty/wait p))</code></pre>
+<pre class=out><code>hello
+got:hello</code></pre>
 <p>To try snabb on scripts you already have, run them with <code>snabb</code> in place of <code>bb</code>. A shebang line <code>#!/usr/bin/env snabb</code> makes a script use it by default.</p>
 <p class=so><b>So:</b> anywhere you would type bb, type snabb.</p>
 </section>
