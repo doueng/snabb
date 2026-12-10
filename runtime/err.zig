@@ -38,7 +38,10 @@ pub fn make(cls: classes.Id, msg: Value, data: Value, cause: Value) Error!Value 
 
 /// Throw an exception of class cls with a formatted message.
 /// An empty fmt gives no message (nil), as Java's no-argument constructors.
-pub fn throwf(cls: classes.Id, comptime fmt: []const u8, args: anytype) Error {
+/// Cold and out of line: inlined, its 2 KB buffer sat in the frame of every
+/// caller, such as builtins.arity on each builtin call (T412).
+pub noinline fn throwf(cls: classes.Id, comptime fmt: []const u8, args: anytype) Error {
+    @branchHint(.cold);
     if (fmt.len == 0) {
         thrown = make(cls, .nil, .nil, .nil) catch |e| return e;
         return error.Thrown;
@@ -51,7 +54,8 @@ pub fn throwf(cls: classes.Id, comptime fmt: []const u8, args: anytype) Error {
 }
 
 /// An ex-info with message and data, the class SCI uses for analysis errors.
-pub fn exInfo(comptime fmt: []const u8, args: anytype, data: Value) Error {
+pub noinline fn exInfo(comptime fmt: []const u8, args: anytype, data: Value) Error {
+    @branchHint(.cold);
     var buf: [2048]u8 = undefined;
     const msg = std.fmt.bufPrint(&buf, fmt, args) catch buf[0..];
     const s = str.fromBytes(msg) catch |e| return e;
