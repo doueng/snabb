@@ -62,21 +62,39 @@ fn zoneDir(buf: []u8) []const u8 {
 
 /// (tz-offset* "Europe/London" epoch-second): [offset-seconds abbreviation],
 /// or nil when there is no such zone.
+/// The zone tzOffset found last on this thread: its id and TZ spec. A run
+/// of calls for one zone (each file's time in a listing) resolves and
+/// checks it once.
+threadlocal var last_id: [128]u8 = undefined;
+threadlocal var last_id_len: usize = 0;
+threadlocal var last_spec: [std.fs.max_path_bytes + 2]u8 = undefined;
+threadlocal var last_spec_len: usize = 0;
+
 fn tzOffset(args: []Value) E!Value {
     try arity(args, 2, 2, "tz-offset*");
     const id = str.bytesOf(args[0]);
     if (id.len == 0 or id[0] == '/' or std.mem.indexOf(u8, id, "..") != null) return .nil;
-    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const dir = zoneDir(&dir_buf);
-    var tz: [std.fs.max_path_bytes + 2]u8 = undefined;
-    const spec = std.fmt.bufPrintSentinel(&tz, ":{s}/{s}", .{ dir, id }, 0) catch return .nil;
-    std.Io.Dir.cwd().access(sys.io(), spec[1..], .{}) catch return .nil;
+    if (last_id_len == 0 or !std.mem.eql(u8, id, last_id[0..last_id_len])) {
+        var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+        const dir = zoneDir(&dir_buf);
+        const spec = std.fmt.bufPrintSentinel(&last_spec, ":{s}/{s}", .{ dir, id }, 0) catch return .nil;
+        last_id_len = 0;
+        std.Io.Dir.cwd().access(sys.io(), spec[1..], .{}) catch return .nil;
+        if (id.len <= last_id.len) {
+            @memcpy(last_id[0..id.len], id);
+            last_id_len = id.len;
+        }
+        last_spec_len = spec.len;
+    }
+    const spec: [:0]const u8 = last_spec[0..last_spec_len :0];
     // TZ names the zone for localtime_r; the script's TZ comes back after.
+    // No tzset after the restore: musl's localtime runs it itself, and one
+    // here reloaded the script's zone file only for the next call to load
+    // this one again, two zone-file loads a call (T412).
     var saved: [std.fs.max_path_bytes + 1]u8 = undefined;
     const prev: ?[:0]const u8 = if (sys.getenv("TZ")) |p| (std.fmt.bufPrintSentinel(&saved, "{s}", .{p}, 0) catch null) else null;
     defer {
         if (prev) |p| _ = setenv("TZ", p.ptr, 1) else _ = unsetenv("TZ");
-        tzset();
     }
     _ = setenv("TZ", spec.ptr, 1);
     tzset();
