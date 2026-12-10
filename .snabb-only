@@ -4,5 +4,3 @@ bench/runtimes.edn  # bb and the mutant are runtimes the harness compares
 bench/baseline-bb.edn  # bb's own benchmark numbers
 src/snabb/usage.clj  # asks the real bb which built-ins exist
 runtime/**  # bb's own messages and version, reproduced
-README.md  # says what snabb replaces
-docs/index.html  # says what snabb replaces
