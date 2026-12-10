@@ -308,7 +308,9 @@ pub const Reader = struct {
         const start = self.pos;
         const n = std.unicode.utf8ByteSequenceLength(self.src[start]) catch 1;
         var end = start + n;
-        while (end < self.src.len and !isDelim(self.src[end])) end += 1;
+        // A character's token ends where Clojure's does: at a delimiter or
+        // a terminating macro character, so \~\( is two characters.
+        while (end < self.src.len and !isDelim(self.src[end]) and !isCharEnd(self.src[end])) end += 1;
         self.pos = end;
         const t = self.src[start..end];
         if (t.len == n) {
@@ -407,6 +409,12 @@ pub const Reader = struct {
         self.pos += 1;
         if (self.pos >= self.src.len) return self.fail("EOF while reading dispatch", .{});
         const c = self.src[self.pos];
+        // clojure.edn reads only data: Clojure's EdnReader has no #', #",
+        // #(, #?, #= or #! (code, not data).
+        if (self.edn) switch (c) {
+            '\'', '"', '(', '?', '=', '!' => return err.throwf(.RuntimeException, "No dispatch macro for: {c}", .{c}),
+            else => {},
+        };
         switch (c) {
             '{' => {
                 self.pos += 1;
@@ -681,6 +689,15 @@ fn checkDuplicates(items: []const Value, stride: usize) E!void {
             }
         }
     }
+}
+
+/// Terminating macro characters that are not delimiters: they end a
+/// character literal's token, as in Clojure's reader.
+fn isCharEnd(c: u8) bool {
+    return switch (c) {
+        '\\', '@', '^', '`', '~' => true,
+        else => false,
+    };
 }
 
 pub fn isDelim(c: u8) bool {

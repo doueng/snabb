@@ -704,6 +704,21 @@
   :tags #{:interop},
   :program
   "[(Integer/toHexString 255) (Integer/toHexString -1) (Long/toHexString -1) (Integer/toUnsignedLong -1) (Long/toUnsignedString -1) (Character/toLowerCase (int \\A)) (Character/toUpperCase \\a)]"}
+ {:id :core-rewrite-clj,
+  :layer :core,
+  :tags #{:lib},
+  :program
+  "(require '[rewrite-clj.zip :as z] '[rewrite-clj.parser :as p] '[rewrite-clj.node :as n] '[rewrite-clj.paredit :as pe] '[rewrite-clj.zip.subedit :as se]) (let [zl (z/of-string \"(defn f [x] (not= x 1)) ; hi\")] [(z/sexpr zl) (z/root-string (z/edit-> zl (z/find-value z/next 'not=) (z/replace 'distinct?))) (n/string (p/parse-string \"#{1 2} ^:m [a]\")) (z/root-string (pe/slurp-forward (z/find-value (z/of-string \"[[1] 2]\") z/next 1))) (z/root-string (se/subedit-> zl z/down z/right (z/replace 'g))) (map n/tag (n/children (p/parse-string-all \"a ;c\\n:k\")))])"}
+ {:id :core-clojure-zip,
+  :layer :core,
+  :tags #{:lib},
+  :program
+  "(require '[clojure.zip :as z]) (let [v (z/vector-zip [1 [2 3] 4])] [(-> v z/down z/right z/down z/node) (-> v z/down z/right (z/edit conj 9) z/root) (->> v (iterate z/next) (take-while (complement z/end?)) (map z/node) (filter number?)) (-> v z/down z/right z/remove z/root) (z/root (z/insert-child v 0))])"}
+ {:id :core-edn-rejects-code,
+  :layer :core,
+  :tags #{:reader},
+  :program
+  "(require '[clojure.edn :as edn]) (for [s [\"#(+ % 1)\" \"#'x\" \"#\\\"a\\\"\" \"#?(:clj 1)\" \"#=(+ 1 2)\" \"#{1}\" \"#_ 1 2\" \"##Inf\"]] (try (edn/read-string s) (catch Exception e [(type e) (ex-message e)])))"}
  {:id :core-host-character-code-points,
   :layer :core,
   :tags #{:interop},

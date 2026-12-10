@@ -5,7 +5,8 @@
 ;; snabb.tools-reader.* throughout); tags fall back to clojure.core/default-data-readers,
 ;; which equals clojure.tools.reader/default-data-readers; RT/map and
 ;; PersistentHashSet/createWithCheck are rt-map and check-dups in Clojure, and
-;; PersistentList/create is apply list.
+;; PersistentList/create is apply list. read-string is tools.reader's, for
+;; rewrite-clj.
 ;;   Copyright (c) Nicola Mometto, Rich Hickey & contributors.
 ;;   The use and distribution terms for this software are covered by the
 ;;   Eclipse Public License 1.0 (http://opensource.org/licenses/eclipse-1.0.php)
@@ -448,3 +449,16 @@
                                      :column (get-column-number reader)
                                      :file   (get-file-name reader)}))
                            e)))))))
+
+(defn read-string
+  "Reads one object from the string s.
+   Returns nil when s is nil or empty.
+
+   Reads data in the edn format (subset of Clojure data):
+   http://edn-format.org
+
+   opts is a map as per snabb.tools-reader.edn/read"
+  ([s] (read-string {:eof nil} s))
+  ([opts s]
+     (when (and s (not (identical? s "")))
+       (read opts (snabb.tools-reader.reader-types/string-push-back-reader s)))))

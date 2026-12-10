@@ -29,6 +29,10 @@
   :exit 0},
  :core-binding-unwind-on-throw {:value "0", :out "", :exit 0},
  :core-binding-with-redefs {:value "[2 1]", :out "", :exit 0},
+ :core-clojure-zip
+ {:value "[2 [1 [2 3 9] 4] (1 2 3 4) [1 4] [0 1 [2 3] 4]]",
+  :out "",
+  :exit 0},
  :core-coll-assoc-vector
  {:value "[[1 2 3] \"java.lang.IndexOutOfBoundsException\"]",
   :out "",
@@ -96,6 +100,11 @@
  :core-eval-order-map-literal {:value "[1]", :out "", :exit 0},
  :core-exc-catch-order {:value "\"Divide by zero\"", :out "", :exit 0},
  :core-exc-cause {:value "\"inner\"", :out "", :exit 0},
+ :core-edn-rejects-code
+ {:value
+  "([java.lang.RuntimeException \"No dispatch macro for: (\"] [java.lang.RuntimeException \"No dispatch macro for: '\"] [java.lang.RuntimeException \"No dispatch macro for: \\\"\"] [java.lang.RuntimeException \"No dispatch macro for: ?\"] [java.lang.RuntimeException \"No dispatch macro for: =\"] #{1} 2 ##Inf)",
+  :out "",
+  :exit 0},
  :core-exc-class-cast
  {:err-class "java.lang.ClassCastException",
   :err-msg "java.lang.String cannot be cast to java.lang.Number",
@@ -294,6 +303,11 @@
  :core-regex-fns
  {:value
   "[[\"12-34\" \"12\" \"34\"] (\"a\" \"bc\" \"d\") [\"a\" nil] \"a<1>b<22>\"]",
+  :out "",
+  :exit 0},
+ :core-rewrite-clj
+ {:value
+  "[(defn f [x] (not= x 1)) \"(defn f [x] (distinct? x 1)) ; hi\" \"#{1 2}\" \"[[1 2]]\" \"(defn g [x] (not= x 1)) ; hi\" (:token :whitespace :comment :token)]",
   :out "",
   :exit 0},
  :core-sci-shim-escapes
