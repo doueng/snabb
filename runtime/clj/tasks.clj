@@ -57,10 +57,28 @@
   [& _]
   (throw (ex-info "babashka.tasks/clojure is not supported by snabb (no JVM)" {:babashka/exit 1})))
 
-;; The bb.edn the runner read: {:tasks ... :order [names as bb lists them]}.
-;; bb 1.13.229 lists the tasks map's keys in its own order, which snabb's
-;; maps keep (Clojure's hash order beyond eight).
+;; The bb.edn the runner read: {:tasks ... :order [the tasks map's keys]
+;; :path}. `tasks` lists them in the file's order, as bb does.
 (def ^:private config (atom nil))
+
+(defn- key-order
+  "The symbols naming tasks in bb.edn's source, in the order written: bb's
+  babashka.impl.tasks/key-order, over rewrite-clj."
+  [edn]
+  (require 'rewrite-clj.parser 'rewrite-clj.node 'rewrite-clj.zip)
+  (let [parse-string-all (resolve 'rewrite-clj.parser/parse-string-all)
+        tag (resolve 'rewrite-clj.node/tag)
+        z (fn [f] @(resolve (symbol "rewrite-clj.zip" (name f))))
+        forms (parse-string-all edn)
+        the-map (some #(when (= :map (tag %)) %) (:children forms))
+        loc (-> ((z 'edn) the-map) ((z 'down)) ((z 'find-value) :tasks) ((z 'right)) ((z 'down)))]
+    (into []
+          (comp (take-nth 2)
+                (take-while #(not ((z 'end?) %)))
+                (filter (z 'sexpr-able?))
+                (map (z 'sexpr))
+                (filter symbol?))
+          (iterate (z 'right) loc))))
 
 (defn- task-map [tasks name]
   (let [t (get tasks name)]
@@ -145,14 +163,14 @@
 
 (defn -config!
   "Notes the bb.edn at path for the runner. True when it has :tasks."
-  [_path cfg]
+  [path cfg]
   (let [order (keys (:tasks cfg))
         tasks (reduce-kv (fn [m k v]
                            (if (and (symbol? k) (map? v) (vector? (:doc v)))
                              (assoc m k (update v :doc #(str/join "\n" %)))
                              (assoc m k v)))
                          {} (:tasks cfg))]
-    (reset! config {:tasks tasks :order order})
+    (reset! config {:tasks tasks :order order :path path})
     (boolean (seq tasks))))
 
 (defn -task?
@@ -161,7 +179,9 @@
 
 (defn -list-tasks []
   (let [tasks (:tasks @config)
-        names (->> (:order @config)
+        names (->> (or (try (some-> (:path @config) str slurp key-order not-empty)
+                            (catch Exception _ nil))
+                       (:order @config))
                    (filter symbol?)
                    (map str)
                    (remove #(str/starts-with? % "-"))
