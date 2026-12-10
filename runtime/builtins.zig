@@ -987,19 +987,42 @@ fn cantAssoc(c: Value) E {
 /// recursion does; an empty path is the nil key, as there.
 fn updateInF(args: []Value) E!Value {
     try arity(args, 3, std.math.maxInt(usize), "update-in");
-    var keys: [limits.update_in_depth_max]Value = undefined;
-    var maps: [limits.update_in_depth_max]Value = undefined;
+    // A path of up to 8 keys, nearly all of them, works in a small frame:
+    // ReleaseSafe fills an undefined array with 0xAA, and two arrays of
+    // update_in_depth_max cost a 4 KB memset per call (T412). A longer path
+    // goes on from where it stopped, so the path is walked once.
+    var keys: [8]Value = undefined;
     var n: usize = 0;
     var s = try seq.seq(args[1]);
+    while (s != .nil and n < keys.len) : (n += 1) {
+        keys[n] = try seq.first(s);
+        s = try seq.next(s);
+    }
+    if (s == .nil) return updateInKeys(keys.len, args, keys[0..n]);
+    return updateInLong(args, keys[0..n], s);
+}
+
+/// update-in past 8 keys: the keys read so far, then the rest of the path.
+noinline fn updateInLong(args: []Value, head: []const Value, rest: Value) E!Value {
+    var keys: [limits.update_in_depth_max]Value = undefined;
+    @memcpy(keys[0..head.len], head);
+    var n = head.len;
+    var s = rest;
     while (s != .nil) : (n += 1) {
         if (n == keys.len) return err.throwf(.IllegalArgumentException, "update-in path longer than {d} keys (limits.update_in_depth_max)", .{keys.len});
         keys[n] = try seq.first(s);
         s = try seq.next(s);
     }
-    if (n == 0) {
-        keys[0] = .nil;
-        n = 1;
-    }
+    return updateInKeys(keys.len, args, keys[0..n]);
+}
+
+/// update-in over the path's keys, with room for cap maps.
+inline fn updateInKeys(comptime cap: usize, args: []Value, path: []const Value) E!Value {
+    var keys: []const Value = path;
+    const nil_path = [1]Value{.nil};
+    if (keys.len == 0) keys = &nil_path;
+    const n = keys.len;
+    var maps: [cap]Value = undefined;
     maps[0] = args[0];
     for (1..n) |i| maps[i] = try rt.get(maps[i - 1], keys[i - 1], .nil);
     const extra = args[3..];

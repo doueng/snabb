@@ -235,6 +235,10 @@ pub fn run(args: []const [:0]const u8) anyerror!void {
     _ = try load("(def bench-map (zipmap (map keyword (map str (range 64))) (range 64)))");
     var get: Call = .{ .f = try load("(fn [] (get bench-map :42))") };
     try h.run("coll/get-kw-map-64", .{ .max_allocs = 0 }, &get, Call.op);
+    // update-in on a two-key path, the shape of (update-in acc [k :n] f x).
+    _ = try load("(def bench-nested {3 {:n 1} 5 {:n 2}})");
+    var update_in: Call = .{ .f = try load("(fn [] (update-in bench-nested [3 :n] + 1))") };
+    try h.run("coll/update-in-2", .{}, &update_in, Call.op);
     _ = try load("(def bench-text (apply str (repeat 400 \"the quick brown fox jumps over the lazy dog \")))");
     var index_of: Call = .{ .f = try load("(fn [] (clojure.string/index-of bench-text \"needle\"))") };
     try h.run("str/index-of-miss-17k", .{ .max_allocs = 0, .bytes = 400 * 44 }, &index_of, Call.op);

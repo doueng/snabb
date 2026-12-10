@@ -79,6 +79,11 @@
  {:value "[{:a 2, :b 1} #{1 2 3} {2 :b, 1 :a}]", :out "", :exit 0},
  :core-coll-subvec {:value "[[1 2 3] [1 2 3 9] 3]", :out "", :exit 0},
  :core-coll-transient {:value "[0 1 2 3 4]", :out "", :exit 0},
+ :core-coll-update-in-path-lengths
+ {:value
+  "[{nil {:a 1}} {7 {6 {5 {4 {3 {2 {1 {0 {:x 3}}}}}}}}} (1 1 1 1 1) {0 {1 {2 {3 {4 {5 {6 {7 {8 {9 {10 #}}}}}}}}}}} :too-long 12]",
+  :out "",
+  :exit 0},
  :core-deftype-mutable-fields
  {:value "[1 2 [2 11 :k 2 v] [2 12 :k 2 v]]", :out "", :exit 0},
  :core-deftype-reify {:value "\"T1R\"", :out "", :exit 0},

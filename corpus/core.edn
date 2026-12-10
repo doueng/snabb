@@ -490,6 +490,17 @@
   :tags #{:collections},
   :program
   "(-> {} (assoc-in [:a :b] 1) (update-in [:a :b] inc) (update :c (fnil conj []) 1))"}
+ {:id :core-coll-update-in-path-lengths,
+  :layer :core,
+  :tags #{:collections},
+  :program
+  "(let [deep (fn [n] (reduce (fn [m k] {k m}) {:x 0} (range n)))]
+  [(update-in {} [] assoc :a 1)
+   (update-in (deep 8) (concat (reverse (range 8)) [:x]) + 1 2)
+   (map (fn [n] (get-in (update-in (deep n) (concat (reverse (range n)) [:x]) inc) (concat (reverse (range n)) [:x]))) [7 8 9 30 255])
+   (update-in {} (map identity (range 12)) (fnil conj []) :leaf)
+   (try (update-in {} (range 257) inc) (catch Exception _ :too-long))
+   (let [n (atom 0)] (update-in {} (eduction (map (fn [k] (swap! n inc) k)) (range 12)) (constantly 1)) @n)])"}
  {:id :core-coll-keys-vals-nil,
   :layer :core,
   :tags #{:collections},
