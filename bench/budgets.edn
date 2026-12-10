@@ -1,4 +1,4 @@
-;; Benchmark budgets that bb bench check enforces, per runtime and workload.
+;; Benchmark budgets that snabb bench check enforces, per runtime and workload.
 ;; Times are median ms and scale with the machine's load (hello on bb now
 ;; over its baseline, never below 1); memory is peak RSS in MB, and :idle is
 ;; the private memory of an idle process, started with its binary out of the

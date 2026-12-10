@@ -1,4 +1,4 @@
-;; The stage's minimum compatible share per layer, in percent, for bb diff.
+;; The stage's minimum compatible share per layer, in percent, for snabb diff.
 ;; :bb against its own golden outcomes must be exact: anything less means the
 ;; harness or bb changed. The new runtime's minimums rise stage by stage
 ;; (docs/index.html, the roadmap).
@@ -6,5 +6,5 @@
  :min {:bb {:core 100.0 :builtins 100.0 :interop 100.0 :real 100.0 :model 100.0 :effects 100.0}
        ;; Stage 5's gate is core 99 and real 100; real rises as stage 5 lands.
        :snabb {:model 100.0 :core 99.0 :builtins 95.0 :interop 80.0 :effects 100.0 :real 90.0}
-       ;; The mutant must fail: check.sh requires bb diff mutant to exit non-zero.
+       ;; The mutant must fail: check.sh requires snabb diff mutant to exit non-zero.
        :mutant {:core 100.0 :builtins 100.0}}}

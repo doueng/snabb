@@ -80,7 +80,7 @@ pub fn meta(v: Value) E!Value {
 }
 
 /// bb's metadata for the public vars of its built-in namespaces
-/// (runtime/clj/meta.edn, from bb gen-meta), read on first use.
+/// (runtime/clj/meta.edn, from snabb gen-meta), read on first use.
 const builtin_meta_src = @embedFile("clj/meta.edn");
 pub var builtin_meta: Value = .unbound;
 

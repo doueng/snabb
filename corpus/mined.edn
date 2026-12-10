@@ -1,4 +1,4 @@
-;; Programs mined from SCI's and bb's test suites by bb mine. :expect-src is the
+;; Programs mined from SCI's and bb's test suites by snabb mine. :expect-src is the
 ;; suite's expected value as text, a hint only; bb's own outcome is the oracle.
 [{:program
   "(let [a (to-array-2d [[1 2] [3 4]])] (aset a 1 0 :changed) (aget a 1 0))",

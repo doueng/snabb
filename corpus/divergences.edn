@@ -3,7 +3,7 @@
 ;; language. :follow :bb cases stay in the comparison: the new runtime follows
 ;; bb there, since the scripts it runs were written for bb, and the Quint models do too.
 ;; :follow :clojure (sci's internals and bugs) and :follow :neither cases are
-;; left out of bb diff's counts (snabb.compat/report).
+;; left out of snabb diff's counts (snabb.compat/report).
 [{:case :core-lazy-throw-ends,
   :follow :bb,
   :bb

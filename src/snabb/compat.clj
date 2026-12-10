@@ -1,7 +1,7 @@
 (ns snabb.compat
-  "Compatibility runs over the corpora. bb golden records bb's Outcome for
+  "Compatibility runs over the corpora. snabb golden records bb's Outcome for
   every case, twice, and marks cases whose two runs differ as
-  nondeterministic. bb diff RUNTIME runs every case on RUNTIME, compares with
+  nondeterministic. snabb diff RUNTIME runs every case on RUNTIME, compares with
   the golden Outcomes and reports a percentage per layer, checked against
   the stage's minimums in corpus/gates.edn."
   (:require [babashka.fs :as fs]
@@ -42,7 +42,7 @@
 
 (defn- spit-golden! [f g]
   (fs/create-dirs (fs/parent (fs/absolutize f)))
-  (spit f (str ";; bb's Outcome for every case, by bb golden. A case with :skip is not counted.\n"
+  (spit f (str ";; bb's Outcome for every case, by snabb golden. A case with :skip is not counted.\n"
                (with-out-str (pp/pprint g)))))
 
 (defn- strip [o] (dissoc o :ms))
@@ -116,7 +116,7 @@
 
 (defn capped!
   "Whether RUNTIME-ID's results (snabb under an address-space cap, after
-  bb diff RUNTIME-ID) are snabb's, but for corpus/capped.edn's cases, which
+  snabb diff RUNTIME-ID) are snabb's, but for corpus/capped.edn's cases, which
   must not crash."
   [runtime-id]
   (let [read (fn [f] (edn/read-string {:default (fn [_ v] v)} (slurp f)))
@@ -145,4 +145,4 @@
     "golden" (golden! rt)
     "diff" (when-not (diff! (keyword (or rt "bb"))) (System/exit 1))
     "capped" (when-not (capped! (keyword rt)) (System/exit 1))
-    (do (println "usage: bb golden [LAYER] | bb diff [RUNTIME] | bb capped RUNTIME") (System/exit 2))))
+    (do (println "usage: snabb golden [LAYER] | snabb diff [RUNTIME] | snabb capped RUNTIME") (System/exit 2))))

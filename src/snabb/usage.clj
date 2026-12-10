@@ -1,6 +1,6 @@
 (ns snabb.usage
   "Which built-ins real Clojure code uses. Reads every .clj, .bb and
-  .cljc file and every bb shebang script under the roots (bb usage DIR...,
+  .cljc file and every bb shebang script under the roots (snabb usage DIR...,
   else config.edn's :usage-roots in snabb.local, else .) with edamame, resolves
   aliases and refers from ns and require forms, and counts each var by
   occurrences and by files. Writes usage/usage.edn, the list that scopes layer
@@ -173,7 +173,7 @@
         r (report (scan roots))]
     (fs/create-dirs "usage")
     (spit "usage/usage.edn"
-          (str ";; Built-in use across " (count roots) " source trees, by bb usage on " (java.time.LocalDate/now) ".\n"
+          (str ";; Built-in use across " (count roots) " source trees, by snabb usage on " (java.time.LocalDate/now) ".\n"
                ";; Only vars of namespaces bb itself provides count. Each entry is [name occurrences files]. :vars-to-cover maps a share of all var\n"
                ";; occurrences to how many distinct vars, most used first, reach it.\n"
                (with-out-str (pp/pprint r))))

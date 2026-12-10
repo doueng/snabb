@@ -185,7 +185,7 @@
             mine (set (map :id (local/read-edn "bench/workloads.edn" [])))
             write (fn [f m]
                     (fs/create-dirs (fs/parent (fs/absolutize f)))
-                    (spit f (str ";; bb's numbers on this machine, from bb bench baseline. Times in ms, memory in MB.\n"
+                    (spit f (str ";; bb's numbers on this machine, from snabb bench baseline. Times in ms, memory in MB.\n"
                                  (with-out-str (clojure.pprint/pprint (into (sorted-map) m))))))]
         (write "bench/baseline-bb.edn"
                (assoc (into {} (remove (comp mine key)) res)
@@ -225,4 +225,4 @@
         (when (seq problems) (System/exit 1))
         (println "bench: budgets hold"))
 
-      (do (println "usage: bb bench baseline|check") (System/exit 2)))))
+      (do (println "usage: snabb bench baseline|check") (System/exit 2)))))

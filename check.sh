@@ -20,8 +20,9 @@ export SNABB_LOCAL
 
 # The oracle is Babashka: bb's answers are the golden ones. Where bb on PATH
 # is snabb itself, SNABB_ORACLE must name a real Babashka.
-if [ -z "${SNABB_ORACLE:-}" ] && bb -e "(System/exit (if (or (find-ns 'snabb.impl) (find-ns 'fastbb.impl)) 0 1))"; then
-  echo 'bb on PATH is snabb: set SNABB_ORACLE to a real Babashka'; exit 1
+oracle=${SNABB_ORACLE:-bb}
+if "$oracle" -e "(System/exit (if (or (find-ns 'snabb.impl) (find-ns 'fastbb.impl)) 0 1))"; then
+  echo "the oracle ($oracle) is snabb: set SNABB_ORACLE to a real Babashka"; exit 1
 fi
 export SNABB_ORACLE
 echo "== oracle: ${SNABB_ORACLE:-bb}"
@@ -39,9 +40,9 @@ zig build test
 # breaks the link (T400: runtime/memchr.zig and Tern's src/memchr.zig).
 echo '== no libc names exported (test/libc_exports.bb; it flags test/libc_exports/bad)'
 libc_s=$(zig env | sed -n 's/^ *\.lib_dir = "\(.*\)",$/\1/p')/libc/musl/libc.S
-bb test/libc_exports.bb "$libc_s" runtime bench
-bb test/libc_exports.bb "$libc_s" test/libc_exports/good
-if bb test/libc_exports.bb "$libc_s" test/libc_exports/bad >/dev/null; then
+snabb test/libc_exports.bb "$libc_s" runtime bench
+snabb test/libc_exports.bb "$libc_s" test/libc_exports/good
+if snabb test/libc_exports.bb "$libc_s" test/libc_exports/bad >/dev/null; then
   echo 'libc_exports: passed test/libc_exports/bad'; exit 1
 fi
 
@@ -56,7 +57,7 @@ echo '== zig build check-allocations (hot paths allocate nothing)'
 zig build check-allocations
 
 echo '== quint models'
-if [ "${FAST:-}" = 1 ]; then bb verify --quick; else bb verify; fi
+if [ "${FAST:-}" = 1 ]; then snabb verify --quick; else snabb verify; fi
 
 echo '== model agrees with bb'
 if command -v quint >/dev/null; then
@@ -66,7 +67,7 @@ else
 fi
 
 echo '== differential harness'
-bb diff bb
+snabb diff bb
 if [ -x build/snabb ]; then
   # Namespace images (runtime/ns_image.zig) in a directory of this run's
   # own, built as each case first loads: the run under pressure below
@@ -74,14 +75,14 @@ if [ -x build/snabb ]; then
   FBB_NS_IMAGE_DIR=$(mktemp -d /tmp/snabb-ns-images.XXXXXX)
   export FBB_NS_IMAGE_DIR FBB_NS_IMAGE_SYNC=1
   trap 'rm -rf "$FBB_NS_IMAGE_DIR"' EXIT
-  bb diff snabb | tee /tmp/snabb-diff.txt
+  snabb diff snabb | tee /tmp/snabb-diff.txt
   echo "ns images: $(find "$FBB_NS_IMAGE_DIR" -name 'ns-*.img' | wc -l) built"
   # Under address-space caps (runtime/memcap.zig): 2 GB and
   # 512 MB give snabb's results but for corpus/capped.edn's cases; snabb
   # starts, runs daemon-like work and fails cleanly under 2 GB, 512 MB, 128 MB.
   for rt in snabb-2g snabb-512m; do
-    bb diff "$rt" > "/tmp/snabb-diff-$rt.txt"
-    bb capped "$rt"
+    snabb diff "$rt" > "/tmp/snabb-diff-$rt.txt"
+    snabb capped "$rt"
   done
   test/runtime/memcap.sh
   # What a long-running snabb gives back: dead regexes, children's pipes.
@@ -101,13 +102,13 @@ if [ -x build/snabb ]; then
   # The collector under pressure: a 256 KB budget collects thousands of
   # times a run, so a root it misses shows as a case that fails only here.
   if [ "${FAST:-}" != 1 ]; then
-    FBB_GC_BUDGET_KB=256 bb diff snabb > /tmp/snabb-diff-gc.txt
+    FBB_GC_BUDGET_KB=256 snabb diff snabb > /tmp/snabb-diff-gc.txt
     if ! diff <(grep -E '^(diff|failing)' /tmp/snabb-diff.txt) <(grep -E '^(diff|failing)' /tmp/snabb-diff-gc.txt); then
       echo 'diff snabb: results differ when the collector runs often'; exit 1
     fi
     echo 'gc stress: same results with FBB_GC_BUDGET_KB=256, namespace images mapped'
     # Arena mode (FBB_ARENA=1, heap.zig): nothing collected, the same results.
-    FBB_ARENA=1 bb diff snabb > /tmp/snabb-diff-arena.txt
+    FBB_ARENA=1 snabb diff snabb > /tmp/snabb-diff-arena.txt
     if ! diff <(grep -E '^(diff|failing)' /tmp/snabb-diff.txt) <(grep -E '^(diff|failing)' /tmp/snabb-diff-arena.txt); then
       echo 'diff snabb: results differ in arena mode'; exit 1
     fi
@@ -126,20 +127,20 @@ if [ -x build/snabb ]; then
   # At a real terminal, a Rex pane (guix's desktop/build/rexdrive): read-line
   # reads what is typed, Ctrl+C ends a script with 130, a shell child gets
   # the terminal. Exit 2 means no rexdrive was found: skipped.
-  status=0; bb test/rex_cli.clj build/snabb || status=$?
+  status=0; snabb test/rex_cli.clj build/snabb || status=$?
   if [ $status = 2 ]; then echo 'skip rex_cli: no rexdrive (REXDRIVE)'; elif [ $status != 0 ]; then exit $status; fi
 else
   echo 'diff snabb: not built (stage 1)'
 fi
 # The harness must catch a runtime that is wrong on purpose (bench/mutant.clj).
-if bb diff mutant > /tmp/snabb-mutant.txt; then
+if snabb diff mutant > /tmp/snabb-mutant.txt; then
   echo 'diff mutant: the harness passed a broken runtime'; exit 1
 fi
 grep -E '^diff mutant' /tmp/snabb-mutant.txt | sed 's/^/caught: /'
 
 if [ "${FAST:-}" != 1 ]; then
   echo '== benchmark budgets'
-  bb bench check
+  snabb bench check
   # Instructions and allocations per op against the baseline, on a P-core
   # (~2 s), and gc/frame-pause's budget: CPU p90 under 1 ms, none over 4 ms.
   # A deliberate change: zig build bench -- --save-baseline.

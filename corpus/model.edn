@@ -1,4 +1,4 @@
-;; Core-subset programs from snabb.gens.core at seed 2249, by bb model. The
+;; Core-subset programs from snabb.gens.core at seed 2249, by snabb model. The
 ;; Quint model computes bb's answer for each (model/quint/generated.qnt).
 [{:id :model-000,
   :layer :model,

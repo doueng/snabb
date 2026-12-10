@@ -1,4 +1,4 @@
-;; bb verify checks each model with TLC over every state. :states is the
+;; snabb verify checks each model with TLC over every state. :states is the
 ;; number of distinct states TLC finds; update it when you change a model's
 ;; state space. generated.qnt's tests run apart, in check.sh, with one sample
 ;; each, since its machine is deterministic.

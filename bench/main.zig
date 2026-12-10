@@ -1,7 +1,7 @@
 //! snabb's microbenchmarks: the runtime's hot operations in process, on a
 //! P-core, with counters and the heap's allocations per op (virke's bench
 //! harness; docs/zig-perf-tooling.html in ~/guix). bench/workloads.edn and
-//! `bb bench` stay the whole-program benchmarks (startup, peak memory).
+//! `snabb bench` stay the whole-program benchmarks (startup, peak memory).
 //!
 //!   zig build bench [-- --filter read --long]
 //!   zig build perf                 the gate check.sh runs, vs bench/baseline.json

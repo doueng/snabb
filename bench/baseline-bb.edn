@@ -1,4 +1,4 @@
-;; bb's numbers on this machine, from bb bench baseline. Times in ms, memory in MB.
+;; bb's numbers on this machine, from snabb bench baseline. Times in ms, memory in MB.
 {:atoms
  {:median-ms 96.399122, :min-ms 84.069328, :peak-rss-mb 110.4375},
  :bb-version "babashka v1.13.229",

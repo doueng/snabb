@@ -1,20 +1,20 @@
 {:paths ["src" "test"]
- :tasks {pbt {:doc "test.check: built-in programs on a runtime against bb: bb pbt [RUNTIME] [TRIALS]"
+ :tasks {pbt {:doc "test.check: built-in programs on a runtime against bb: snabb pbt [RUNTIME] [TRIALS]"
               :requires ([snabb.pbt])
               :task (apply snabb.pbt/-main *command-line-args*)}
-         verify {:doc "Quint checks of model/quint: bb verify [--quick|--mc] [MODEL...]"
+         verify {:doc "Quint checks of model/quint: snabb verify [--quick|--mc] [MODEL...]"
                  :requires ([snabb.verify])
                  :task (apply snabb.verify/-main *command-line-args*)}
          model {:doc "Generate core programs, bb's answers, and model/quint/generated.qnt"
                 :requires ([snabb.model.agree])
                 :task (apply snabb.model.agree/-main *command-line-args*)}
-         capped {:doc "After bb diff snabb and bb diff CAPPED: CAPPED's results are snabb's but for corpus/capped.edn"
+         capped {:doc "After snabb diff snabb and snabb diff CAPPED: CAPPED's results are snabb's but for corpus/capped.edn"
                  :requires ([snabb.compat])
                  :task (apply snabb.compat/-main "capped" *command-line-args*)}
          golden {:doc "Record bb's outcome for every corpus case into corpus/golden.edn"
                  :requires ([snabb.compat])
                  :task (apply snabb.compat/-main "golden" *command-line-args*)}
-         diff {:doc "Compare a runtime with the golden outcomes: bb diff [bb|snabb]"
+         diff {:doc "Compare a runtime with the golden outcomes: snabb diff [bb|snabb]"
                :requires ([snabb.compat])
                :task (apply snabb.compat/-main "diff" *command-line-args*)}
          gen {:doc "Programs from the generators at a fixed seed into corpus/generated.edn"
@@ -29,6 +29,6 @@
          gen-meta {:doc "bb's var metadata for the built-in namespaces into runtime/clj/meta.edn"
                    :requires ([snabb.gen-meta])
                    :task (snabb.gen-meta/-main)}
-         bench {:doc "Benchmarks: bb bench baseline | bb bench check"
+         bench {:doc "Benchmarks: snabb bench baseline | snabb bench check"
                 :requires ([snabb.bench])
                 :task (apply snabb.bench/-main *command-line-args*)}}}

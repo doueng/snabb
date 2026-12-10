@@ -1,5 +1,5 @@
 (ns snabb.pbt
-  "bb pbt CANDIDATE [TRIALS]: test.check over snabb.gens.builtins/program
+  "snabb pbt CANDIDATE [TRIALS]: test.check over snabb.gens.builtins/program
   with the property snabb.props.diff/check, oracle bb. A failure is shrunk
   by test.check and printed. With CANDIDATE bb it checks the harness itself:
   bb must agree with bb."

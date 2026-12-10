@@ -1,4 +1,4 @@
-;; bb's Outcome for every case, by bb golden. A case with :skip is not counted.
+;; bb's Outcome for every case, by snabb golden. A case with :skip is not counted.
 {:builtins-biginteger-wide
  {:value
   "[\"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\" \"258\" \"ffffffffffffffffffffffffffffffffffffffff\" \"1461501637330902918203684832716283019655932542975\" true 153 \"-100 FF 341616807575530379006368233343265341697\" \"2-1-1\" \"Invalid signum value\"]",

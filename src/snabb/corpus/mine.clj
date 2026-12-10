@@ -113,7 +113,7 @@
 (defn -main [& _]
   (let [cases (mine)]
     (spit "corpus/mined.edn"
-          (str ";; Programs mined from SCI's and bb's test suites by bb mine. :expect-src is the\n"
+          (str ";; Programs mined from SCI's and bb's test suites by snabb mine. :expect-src is the\n"
                ";; suite's expected value as text, a hint only; bb's own outcome is the oracle.\n"
                (with-out-str (pp/pprint cases))))
     (println "mined" (count cases) "cases from" (count (distinct (map :from cases))) "files")))
