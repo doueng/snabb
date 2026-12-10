@@ -11,6 +11,9 @@
 # FAST=1 skips TLC and the benchmarks; check-allocations always runs.
 set -euo pipefail
 cd "$(dirname "$0")"
+echo '== snabb only (snabb-only: no Python, no bb)'
+# snabb-only comes from ~/guix (desktop/bin); elsewhere this step is skipped.
+if command -v snabb-only >/dev/null; then snabb-only; else echo 'SKIPPED: no snabb-only on PATH'; fi
 
 # This machine's additions (src/snabb/local.clj): local corpus layers,
 # workloads, and an env.sh that may set SNABB_ORACLE.
