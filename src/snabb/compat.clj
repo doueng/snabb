@@ -33,7 +33,7 @@
   []
   (vec (concat
         (for [f corpora :when (fs/exists? f) c (edn/read-string (slurp f))] (assoc c :layer (layer-of c)))
-        (for [f (local/corpora) c (edn/read-string (slurp f))] (assoc c :layer (layer-of c) :local true)))))
+        (for [c (local/present (for [f (local/corpora) c (edn/read-string (slurp f))] c))] (assoc c :layer (layer-of c) :local true)))))
 
 (defn golden
   "bb's Outcomes: the repo's corpus/golden.edn and the local one."

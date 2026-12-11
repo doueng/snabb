@@ -123,13 +123,15 @@
 (defn workloads
   "bench/workloads.edn and the local ones (snabb.local)."
   []
-  (vec (concat (read-edn "bench/workloads.edn") (local/read-edn "bench/workloads.edn" []))))
+  (vec (concat (read-edn "bench/workloads.edn") (local/present (local/read-edn "bench/workloads.edn" [])))))
 
 (defn- budgets
-  "bench/budgets.edn with the local budgets merged in, per runtime."
-  []
-  (let [mine (local/read-edn "bench/budgets.edn" {})]
-    (update (read-edn "bench/budgets.edn") :runtimes #(merge-with merge % (:runtimes mine)))))
+  "bench/budgets.edn with the local budgets merged in, per runtime; a local
+  budget whose workload was skipped (snabb.local/present) is left out."
+  [workloads]
+  (let [ids (conj (set (map :id workloads)) :idle)
+        mine (into {} (for [[rt b] (:runtimes (local/read-edn "bench/budgets.edn" {}))] [rt (select-keys b ids)]))]
+    (update (read-edn "bench/budgets.edn") :runtimes #(merge-with merge % mine))))
 
 (defn measure
   "Results for RUNTIME-ID over WORKLOADS, keyed by workload id."
@@ -201,7 +203,7 @@
       ;; load factor at the start can miss: a runtime whose budgets fail is
       ;; measured once more, on the workloads that failed, with the load
       ;; measured again, and fails only if they fail again.
-      (let [budgets (budgets)
+      (let [budgets (budgets workloads)
             baseline (merge (read-edn "bench/baseline-bb.edn") (local/read-edn "bench/baseline-bb.edn" {}))
             factor (load-factor baseline)
             check-rt (fn [rt-id b factor]

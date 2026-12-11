@@ -14,7 +14,8 @@
 
   Every part is optional: without it the harness runs on the repo alone."
   (:require [babashka.fs :as fs]
-            [clojure.edn :as edn]))
+            [clojure.edn :as edn]
+            [clojure.string :as str]))
 
 (defn dir
   "The local directory: SNABB_LOCAL, else ~/.config/snabb."
@@ -37,6 +38,26 @@
   "config.edn's value for K, or DEFAULT."
   [k default]
   (get (read-edn "config.edn" {}) k default))
+
+(defn- paths-of
+  "The files and directories item X names: its :cp roots, :dir and :file,
+  and its :idle :program."
+  [x]
+  (concat (some-> (:cp x) (str/split #":"))
+          (keep x [:dir :file])
+          (some-> (get-in x [:idle :program]) list)))
+
+(defn present
+  "The local ITEMS (corpus cases or workloads) whose paths all exist. The
+  rest are left out with a warning on stderr, so a checkout moved or deleted
+  since the local files were written skips its cases rather than fails them."
+  [items]
+  (vec (for [x items
+             :let [gone (vec (remove fs/exists? (paths-of x)))]
+             :when (or (empty? gone)
+                       (binding [*out* *err*]
+                         (println "WARNING: snabb.local: skipped" (:id x) "- missing" (str/join ", " gone))))]
+         x)))
 
 (defn corpora
   "The local corpus files, golden.edn aside."
