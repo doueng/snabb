@@ -4,11 +4,15 @@
 #   2. the core model computes bb's answer for every generated program
 #   3. the differential harness: bb against its golden outcomes, then every
 #      built runtime against them, held to corpus/gates.edn
-#   4. the benchmark budgets of bench/budgets.edn
-#   5. the microbenchmarks (bench/main.zig): no case allocates past its
-#      max, none regresses against bench/baseline.json, and a frame loop
-#      with 20k maps live keeps the collector's pause budget (zig build perf)
-# FAST=1 skips TLC and the benchmarks; check-allocations always runs.
+#   4. the microbenchmarks (bench/main.zig): no case allocates past its
+#      max (zig build check-allocations: counts, not times)
+# FAST=1 skips TLC and the collector stress runs.
+# Timings are not gated here: a machine loaded by other work fails them
+# (T436). ./check.sh --perf runs them alone, by hand, on a quiet machine:
+#   snabb bench check   the benchmark budgets of bench/budgets.edn
+#   zig build perf      no microbenchmark regresses against
+#                       bench/baseline.json, and a frame loop with 20k maps
+#                       live keeps the collector's pause budget
 set -euo pipefail
 cd "$(dirname "$0")"
 echo '== snabb only (snabb-only: no Python, no bb)'
@@ -35,8 +39,22 @@ if [ ! bench/bin/peakrss -nt bench/peakrss.c ]; then
   gcc -O2 -Wall -Wextra -Werror -o bench/bin/peakrss bench/peakrss.c
 fi
 
-echo '== zig build test (runtime invariants; virke-guard: no reach into another project)'
 if command -v guix >/dev/null; then zig() { guix shell -e '(load "zig.scm")' -- zig "$@"; }; fi
+
+if [ "${1:-}" = --perf ]; then
+  echo '== benchmark budgets'
+  snabb bench check
+  # Instructions and allocations per op against the baseline, on a P-core
+  # (~2 s), and gc/frame-pause's budget: CPU p90 under 1 ms, none over 4 ms.
+  # A deliberate change: zig build bench -- --save-baseline.
+  echo '== zig build perf (microbenchmarks vs bench/baseline.json)'
+  zig build perf
+  echo 'check.sh --perf: all perf gates hold'
+  exit
+fi
+if [ -n "${1:-}" ]; then echo 'usage: ./check.sh [--perf]'; exit 2; fi
+
+echo '== zig build test (runtime invariants; virke-guard: no reach into another project)'
 zig build test
 
 # Zig's bundled musl defines these names; a second strong one in the binary
@@ -143,13 +161,4 @@ if snabb diff mutant > /tmp/snabb-mutant.txt; then
 fi
 grep -E '^diff mutant' /tmp/snabb-mutant.txt | sed 's/^/caught: /'
 
-if [ "${FAST:-}" != 1 ]; then
-  echo '== benchmark budgets'
-  snabb bench check
-  # Instructions and allocations per op against the baseline, on a P-core
-  # (~2 s), and gc/frame-pause's budget: CPU p90 under 1 ms, none over 4 ms.
-  # A deliberate change: zig build bench -- --save-baseline.
-  echo '== zig build perf (microbenchmarks vs bench/baseline.json)'
-  zig build perf
-fi
 echo 'check.sh: all gates hold'

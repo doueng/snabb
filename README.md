@@ -41,8 +41,11 @@ tasks (`snabb tasks`, `snabb run TASK`).
 ## Develop
 
 `./check.sh` runs every gate: the differential harness against real
-Babashka, the Quint models, memory caps and the benchmark budgets
-(`FAST=1` skips the slow ones). Machine-specific additions, such as a
+Babashka, the Quint models and memory caps (`FAST=1` skips the slow
+ones). The timed gates, the benchmark budgets of bench/budgets.edn and the
+microbenchmarks against bench/baseline.json, fail on a machine loaded by other
+work, so they are not in it: run `./check.sh --perf` by hand on a quiet
+machine. Machine-specific additions, such as a
 corpus of your own scripts, live outside the repo; see
 src/snabb/local.clj.
 
