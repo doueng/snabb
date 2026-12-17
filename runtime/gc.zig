@@ -99,8 +99,8 @@ var pagemap_fd: ?std.posix.fd_t = null;
 
 pub fn init(heap_len: usize) !void {
     mark_cap = memcap.markSlots(heap_len);
-    if (std.c.getenv("FBB_GC_MARK_SLOTS")) |s| {
-        const n = std.fmt.parseInt(usize, std.mem.span(s), 10) catch mark_cap;
+    if (sys.getenv("FBB_GC_MARK_SLOTS")) |s| {
+        const n = std.fmt.parseInt(usize, s, 10) catch mark_cap;
         mark_cap = std.math.clamp(n, 1, mark_cap);
     }
     mark_stack = try heap.reserveTable(usize, mark_cap);
@@ -108,7 +108,7 @@ pub fn init(heap_len: usize) !void {
     remset = try heap.reserveTable(usize, remset_cap);
     remset_tab_addr = try heap.reserveTable(usize, remset_tab_cap);
     remset_tab_epoch = try heap.reserveTable(u32, remset_tab_cap);
-    if (std.c.getenv("FBB_GC_VERIFY") != null) {
+    if (sys.getenv("FBB_GC_VERIFY") != null) {
         verify_on = true;
         verify_bits = try heap.reserveTable(u64, heap_len / 8 / 64);
         verify_stack = try heap.reserveTable(usize, mark_cap);
@@ -163,13 +163,13 @@ fn clearRemset() void {
 pub fn enable() void {
     std.debug.assert(stack_hi != 0 and !on);
     findSegments();
-    if (std.c.getenv("FBB_GC_BUDGET_KB")) |s| {
-        const kb = std.fmt.parseInt(usize, std.mem.span(s), 10) catch limits.gc_budget_bytes_min >> 10;
+    if (sys.getenv("FBB_GC_BUDGET_KB")) |s| {
+        const kb = std.fmt.parseInt(usize, s, 10) catch limits.gc_budget_bytes_min >> 10;
         budget_min = @max(kb, 1) << 10;
     }
     minor_budget_bytes = @min(budget_min, 8 << 20);
-    stress = std.c.getenv("FBB_GC_STRESS") != null;
-    trace_on = std.c.getenv("FBB_GC_TRACE") != null;
+    stress = sys.getenv("FBB_GC_STRESS") != null;
+    trace_on = sys.getenv("FBB_GC_TRACE") != null;
     // Start with budget_min (128 MB by default, or FBB_GC_BUDGET_KB) so short
     // scripts stay collection-free; once a workload exceeds budget_min, the
     // generational minor/major cycle keeps RSS low and pauses sub-millisecond.
@@ -206,8 +206,8 @@ fn ranked(log: *const [1024]u32, max_ns: u64) Pauses {
 }
 
 fn threadCpuNs() u64 {
-    var ts: std.c.timespec = undefined;
-    if (std.c.clock_gettime(.THREAD_CPUTIME_ID, &ts) != 0) return 0;
+    var ts: std.os.linux.timespec = undefined;
+    if (std.os.linux.clock_gettime(.THREAD_CPUTIME_ID, &ts) != 0) return 0;
     return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
 }
 

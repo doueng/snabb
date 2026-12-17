@@ -280,8 +280,8 @@ pub fn spawn(kind: Kind, arg: Value, daemon: bool, convey: bool) E!i64 {
 fn reap() void {
     for (fibers[1..high], 1..) |*f, i| {
         if (f.status != .done or i == cur) continue;
-        _ = std.c.madvise(@ptrFromInt(f.stack_lo + std.heap.pageSize()), f.stack_hi - f.stack_lo - std.heap.pageSize(), posix.MADV.DONTNEED);
-        _ = std.c.madvise(@ptrCast(@alignCast(f.vstack)), @as(usize, memcap.sizes.fiber_value_slots) * 8, posix.MADV.DONTNEED);
+        _ = std.os.linux.madvise(@ptrFromInt(f.stack_lo + std.heap.pageSize()), f.stack_hi - f.stack_lo - std.heap.pageSize(), std.os.linux.MADV.DONTNEED);
+        _ = std.os.linux.madvise(@ptrCast(@alignCast(f.vstack)), @as(usize, memcap.sizes.fiber_value_slots) * 8, std.os.linux.MADV.DONTNEED);
         f.status = .free;
     }
 }

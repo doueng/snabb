@@ -6,7 +6,9 @@
 //! The child is a fork that makes only system calls until it execs, as
 //! lib_proc's is; an errno it hits travels back on a close-on-exec pipe.
 const std = @import("std");
+const builtin = @import("builtin");
 const linux = std.os.linux;
+const sys = @import("sys");
 
 // musl's src/process/fdop.h, and two commands of ours past its five.
 const fdop_close = 1;
@@ -63,10 +65,114 @@ comptime {
     std.debug.assert(@sizeOf(Attr) == 336);
 }
 
+fn allocFdop(extra_bytes: usize) ?*Fdop {
+    const total = @sizeOf(Fdop) + extra_bytes;
+    if (builtin.link_libc) {
+        return @ptrCast(@alignCast(std.c.malloc(total) orelse return null));
+    }
+    const alloc = std.heap.smp_allocator;
+    const raw = alloc.alignedAlloc(u8, .fromByteUnits(@alignOf(usize)), @sizeOf(usize) + total) catch return null;
+    @as(*usize, @ptrCast(raw.ptr)).* = total;
+    return @ptrCast(@alignCast(raw.ptr + @sizeOf(usize)));
+}
+
+fn freeFdop(op: *Fdop) void {
+    if (builtin.link_libc) {
+        std.c.free(op);
+        return;
+    }
+    const base: [*]align(@alignOf(usize)) u8 = @alignCast(@as([*]u8, @ptrCast(op)) - @sizeOf(usize));
+    const total = @as(*const usize, @ptrCast(base)).*;
+    std.heap.smp_allocator.free(base[0 .. @sizeOf(usize) + total]);
+}
+
 fn add(fa: *Actions, cmd: c_int, fd: c_int) c_int {
     if (fd < 0) return @backingInt(linux.E.BADF);
-    const op: *Fdop = @ptrCast(@alignCast(std.c.malloc(@sizeOf(Fdop)) orelse return @backingInt(linux.E.NOMEM)));
+    const op = allocFdop(0) orelse return @backingInt(linux.E.NOMEM);
     op.* = .{ .next = fa.actions, .prev = null, .cmd = cmd, .fd = fd, .srcfd = 0, .oflag = 0, .mode = 0, .path = .{} };
+    if (op.next) |n| n.prev = op;
+    fa.actions = op;
+    return 0;
+}
+
+pub fn attrInit(attr: *Attr) callconv(.c) c_int {
+    attr.* = std.mem.zeroes(Attr);
+    return 0;
+}
+
+pub fn attrDestroy(_: *Attr) callconv(.c) c_int {
+    return 0;
+}
+
+pub fn attrSetFlags(attr: *Attr, flags: c_short) callconv(.c) c_int {
+    attr.flags = flags;
+    return 0;
+}
+
+pub fn attrSetPgroup(attr: *Attr, pgroup: c_int) callconv(.c) c_int {
+    attr.pgrp = pgroup;
+    return 0;
+}
+
+pub fn attrSetSigDefault(attr: *Attr, sigdefault: *const Sigset) callconv(.c) c_int {
+    attr.def = sigdefault.*;
+    return 0;
+}
+
+pub fn attrSetSigMask(attr: *Attr, sigmask: *const Sigset) callconv(.c) c_int {
+    attr.mask = sigmask.*;
+    return 0;
+}
+
+pub fn actionsInit(fa: *Actions) callconv(.c) c_int {
+    fa.* = std.mem.zeroes(Actions);
+    return 0;
+}
+
+pub fn actionsDestroy(fa: *Actions) callconv(.c) c_int {
+    var cur = fa.actions;
+    while (cur) |op| {
+        const next = op.next;
+        freeFdop(op);
+        cur = next;
+    }
+    fa.actions = null;
+    return 0;
+}
+
+pub fn actionsAddClose(fa: *Actions, fd: c_int) callconv(.c) c_int {
+    return add(fa, fdop_close, fd);
+}
+
+pub fn actionsAddDup2(fa: *Actions, srcfd: c_int, fd: c_int) callconv(.c) c_int {
+    if (srcfd < 0 or fd < 0) return @backingInt(linux.E.BADF);
+    const op = allocFdop(0) orelse return @backingInt(linux.E.NOMEM);
+    op.* = .{ .next = fa.actions, .prev = null, .cmd = fdop_dup2, .fd = fd, .srcfd = srcfd, .oflag = 0, .mode = 0, .path = .{} };
+    if (op.next) |n| n.prev = op;
+    fa.actions = op;
+    return 0;
+}
+
+pub fn actionsAddOpen(fa: *Actions, fd: c_int, path: [*:0]const u8, oflag: c_int, mode: c_uint) callconv(.c) c_int {
+    if (fd < 0) return @backingInt(linux.E.BADF);
+    const s = std.mem.span(path);
+    const op = allocFdop(s.len + 1) orelse return @backingInt(linux.E.NOMEM);
+    op.* = .{ .next = fa.actions, .prev = null, .cmd = fdop_open, .fd = fd, .srcfd = 0, .oflag = oflag, .mode = mode, .path = .{} };
+    const dst: [*]u8 = @ptrCast(&op.path);
+    @memcpy(dst[0..s.len], s);
+    dst[s.len] = 0;
+    if (op.next) |n| n.prev = op;
+    fa.actions = op;
+    return 0;
+}
+
+pub fn actionsAddChdir(fa: *Actions, path: [*:0]const u8) callconv(.c) c_int {
+    const s = std.mem.span(path);
+    const op = allocFdop(s.len + 1) orelse return @backingInt(linux.E.NOMEM);
+    op.* = .{ .next = fa.actions, .prev = null, .cmd = fdop_chdir, .fd = 0, .srcfd = 0, .oflag = 0, .mode = 0, .path = .{} };
+    const dst: [*]u8 = @ptrCast(&op.path);
+    @memcpy(dst[0..s.len], s);
+    dst[s.len] = 0;
     if (op.next) |n| n.prev = op;
     fa.actions = op;
     return 0;
@@ -103,7 +209,7 @@ fn run(pidp: ?*c_int, path: [*:0]const u8, fa: ?*const Actions, attr_: ?*const A
     const none = std.mem.zeroes(Attr);
     const attr = attr_ orelse &none;
     // posix_spawnp searches the caller's PATH, as musl's execvpe does.
-    const search_path: [:0]const u8 = if (std.c.getenv("PATH")) |p| std.mem.span(p) else "/usr/local/bin:/bin:/usr/bin";
+    const search_path: [:0]const u8 = sys.getenv("PATH") orelse "/usr/local/bin:/bin:/usr/bin";
     var all = linux.sigfillset();
     var old: linux.sigset_t = undefined;
     _ = linux.sigprocmask(linux.SIG.BLOCK, &all, &old);

@@ -378,7 +378,7 @@ fn hashBytes(h: *std.hash.Wyhash, b: []const u8) linksection(".text.nsimage") vo
 /// From the command line, before anything allocates: sets the key, the
 /// image's path, and whether this run may use images.
 pub fn init(argv: []const [:0]const u8) linksection(".text.nsimage") void {
-    if (std.c.getenv("FBB_NO_NS_IMAGE") != null or std.c.getenv("FBB_NO_IMAGE") != null) return;
+    if (sys.getenv("FBB_NO_NS_IMAGE") != null or sys.getenv("FBB_NO_IMAGE") != null) return;
     var i: usize = 1;
     if (argv.len > 1 and std.mem.eql(u8, argv[1], "--build-ns-image")) {
         building = true;
@@ -433,17 +433,17 @@ pub fn init(argv: []const [:0]const u8) linksection(".text.nsimage") void {
         };
     }
     key = h.final();
-    dir = if (std.c.getenv("FBB_NS_IMAGE_DIR")) |d|
-        std.fmt.bufPrint(&dir_buf, "{s}", .{std.mem.span(d)}) catch return
-    else if (std.c.getenv("XDG_CACHE_HOME")) |d|
-        std.fmt.bufPrint(&dir_buf, "{s}/snabb", .{std.mem.span(d)}) catch return
-    else if (std.c.getenv("HOME")) |d|
-        std.fmt.bufPrint(&dir_buf, "{s}/.cache/snabb", .{std.mem.span(d)}) catch return
+    dir = if (sys.getenv("FBB_NS_IMAGE_DIR")) |d|
+        std.fmt.bufPrint(&dir_buf, "{s}", .{d}) catch return
+    else if (sys.getenv("XDG_CACHE_HOME")) |d|
+        std.fmt.bufPrint(&dir_buf, "{s}/snabb", .{d}) catch return
+    else if (sys.getenv("HOME")) |d|
+        std.fmt.bufPrint(&dir_buf, "{s}/.cache/snabb", .{d}) catch return
     else
         return;
     img_path = std.fmt.bufPrint(&path_buf, "{s}/ns-{x:0>16}.img", .{ dir, key }) catch return;
-    sync_build = std.c.getenv("FBB_NS_IMAGE_SYNC") != null;
-    debugging = std.c.getenv("FBB_NS_IMAGE_DEBUG") != null;
+    sync_build = sys.getenv("FBB_NS_IMAGE_SYNC") != null;
+    debugging = sys.getenv("FBB_NS_IMAGE_DEBUG") != null;
     enabled = true;
 }
 
@@ -662,10 +662,10 @@ pub fn build(require: *const fn ([]const u8) void) linksection(".text.nsimage") 
     const lock_path = std.fmt.bufPrint(&lock_buf, "{s}.lock", .{img_path}) catch return;
     const lock = std.Io.Dir.createFileAbsolute(sys.io(), lock_path, .{ .truncate = false }) catch return;
     sys.flock(lock.handle, posix.LOCK.EX | posix.LOCK.NB) catch return;
-    excluded.addAll(std.mem.span(std.c.getenv("FBB_NS_EXCLUDE") orelse ""));
-    volatile_inputs.addAll(std.mem.span(std.c.getenv("FBB_NS_VOLATILE") orelse ""));
+    excluded.addAll(sys.getenv("FBB_NS_EXCLUDE") orelse "");
+    volatile_inputs.addAll(sys.getenv("FBB_NS_VOLATILE") orelse "");
     tracking = true;
-    var it = std.mem.tokenizeScalar(u8, std.mem.span(std.c.getenv("FBB_NS_BUILD") orelse ""), ' ');
+    var it = std.mem.tokenizeScalar(u8, sys.getenv("FBB_NS_BUILD") orelse "", ' ');
     while (it.next()) |n| {
         if (excluded.contains(n) or loaded_names.contains(n) or tainted.contains(n)) continue;
         require(n);
@@ -674,7 +674,7 @@ pub fn build(require: *const fn ([]const u8) void) linksection(".text.nsimage") 
     tracking = false;
     if (overflow) return;
     if (tainted.len > 0) {
-        debug("round {s}: excluding {s}", .{ std.mem.span(std.c.getenv("FBB_NS_ROUND") orelse "0"), tainted.slice() });
+        debug("round {s}: excluding {s}", .{ sys.getenv("FBB_NS_ROUND") orelse "0", tainted.slice() });
         return again(lock);
     }
     save() catch |e| return std.debug.print("snabb: namespace image not saved: {s}\n", .{@errorName(e)});
@@ -684,7 +684,7 @@ pub fn build(require: *const fn ([]const u8) void) linksection(".text.nsimage") 
 /// Run the builder again, the tainted namespaces excluded: this one's heap
 /// already holds what they did.
 fn again(lock: std.Io.File) linksection(".text.nsimage") void {
-    const round = std.fmt.parseInt(u32, std.mem.span(std.c.getenv("FBB_NS_ROUND") orelse "0"), 10) catch 0;
+    const round = std.fmt.parseInt(u32, sys.getenv("FBB_NS_ROUND") orelse "0", 10) catch 0;
     if (round >= max_rounds) return;
     excluded.addAll(tainted.slice());
     var round_buf: [16]u8 = undefined;

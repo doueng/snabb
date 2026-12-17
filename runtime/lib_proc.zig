@@ -37,8 +37,53 @@ pub fn usingUring() bool {
 
 const gpa = std.heap.page_allocator;
 
-extern "c" fn strerror(errnum: c_int) [*:0]const u8;
-extern "c" var environ: [*:null]?[*:0]u8;
+pub fn errnoString(errnum: c_int) [*:0]const u8 {
+    if (errnum < 0 or errnum > 133) return "Unknown error";
+    const e: linux.E = @fromBackingInt(@as(u16, @intCast(errnum)));
+    return switch (e) {
+        .SUCCESS => "No error information",
+        .PERM => "Operation not permitted",
+        .NOENT => "No such file or directory",
+        .SRCH => "No such process",
+        .INTR => "Interrupted system call",
+        .IO => "I/O error",
+        .NXIO => "No such device or address",
+        .@"2BIG" => "Argument list too long",
+        .NOEXEC => "Exec format error",
+        .BADF => "Bad file descriptor",
+        .CHILD => "No child process",
+        .AGAIN => "Resource temporarily unavailable",
+        .NOMEM => "Out of memory",
+        .ACCES => "Permission denied",
+        .FAULT => "Bad address",
+        .BUSY => "Resource busy",
+        .EXIST => "File exists",
+        .XDEV => "Cross-device link",
+        .NODEV => "No such device",
+        .NOTDIR => "Not a directory",
+        .ISDIR => "Is a directory",
+        .INVAL => "Invalid argument",
+        .NFILE => "Too many open files in system",
+        .MFILE => "No file descriptors available",
+        .NOTTY => "Not a tty",
+        .TXTBSY => "Text file busy",
+        .FBIG => "File too large",
+        .NOSPC => "No space left on device",
+        .SPIPE => "Invalid seek",
+        .ROFS => "Read-only file system",
+        .MLINK => "Too many links",
+        .PIPE => "Broken pipe",
+        .NAMETOOLONG => "Filename too long",
+        .NOSYS => "Function not implemented",
+        .NOTEMPTY => "Directory not empty",
+        .LOOP => "Symbolic link loop",
+        .OPNOTSUPP => "Not supported",
+        .CONNRESET => "Connection reset by peer",
+        .TIMEDOUT => "Operation timed out",
+        .CONNREFUSED => "Connection refused",
+        else => "Unknown error",
+    };
+}
 
 fn fdArg(v: Value) E!posix.fd_t {
     const n = try num.toLong(v);
@@ -1105,7 +1150,7 @@ fn fdLock(args: []Value) E!Value {
             .SUCCESS => return .true,
             .AGAIN, .ACCES => return .false,
             .INTR => continue,
-            else => |e| return err.throwf(.IOException, "{s}", .{strerror(@intCast(@backingInt(e)))}),
+            else => |e| return err.throwf(.IOException, "{s}", .{std.mem.span(errnoString(@intCast(@backingInt(e))))}),
         }
     }
 }
@@ -1161,7 +1206,7 @@ const pipe_code: i64 = -1;
 const to_stdout_code: i64 = -3;
 
 fn execFailed(prog: []const u8, dir: Value, code: i32) E {
-    const why = std.mem.span(strerror(code));
+    const why = std.mem.span(errnoString(code));
     if (dir != .nil) return err.throwf(.IOException, "Cannot run program \"{s}\" (in directory \"{s}\"): Exec failed, error: {d} ({s}) ", .{ prog, str.bytesOf(dir), code, why });
     return err.throwf(.IOException, "Cannot run program \"{s}\": Exec failed, error: {d} ({s}) ", .{ prog, code, why });
 }
@@ -1180,7 +1225,7 @@ fn procSpawn(args: []Value) E!Value {
     const argv = try cStrings(a, args[0]);
     if (argv.len == 0) return err.throwf(.IndexOutOfBoundsException, "Index 0 out of bounds for length 0", .{});
     const prog = std.mem.span(argv[0].?);
-    const envp: [*:null]const ?[*:0]const u8 = if (args[1] == .nil) @ptrCast(environ) else (try cStrings(a, args[1])).ptr;
+    const envp: [*:null]const ?[*:0]const u8 = if (args[1] == .nil) sys.environZ() else (try cStrings(a, args[1])).ptr;
     var dirz: ?[:0]const u8 = null;
     if (args[2] != .nil) dirz = a.dupeSentinel(u8, try strArg(args[2], "dir"), 0) catch return err.throwf(.OutOfMemoryError, "Java heap space", .{});
     if (dirz) |d| {
@@ -1220,7 +1265,8 @@ fn procSpawn(args: []Value) E!Value {
     const n = posix.read(report[0], std.mem.asBytes(&code)) catch 0;
     sys.close(report[0]);
     if (n == @sizeOf(i32)) {
-        _ = sys.waitpid(pid, 0);
+        var st: i32 = 0;
+        _ = linux.waitpid(pid, &st, 0);
         return execFailed(prog, args[2], code);
     }
     live_children += 1;
@@ -1387,7 +1433,7 @@ fn procExec(args: []Value) E!Value {
     lib_str.flushStdout();
     const rc = linux.execve(path, argv.ptr, envp.ptr);
     const code = @backingInt(linux.errno(rc));
-    return err.throwf(.IOException, "exec failed: {s}: {s}", .{ path, std.mem.span(strerror(code)) });
+    return err.throwf(.IOException, "exec failed: {s}: {s}", .{ path, std.mem.span(errnoString(code)) });
 }
 
 /// (proc-self*) -> [pid ppid] of this process.
@@ -1422,7 +1468,7 @@ fn ptySpawn(args: []Value) E!Value {
     const argv = try cStrings(a, args[0]);
     if (argv.len == 0) return err.throwf(.IndexOutOfBoundsException, "Index 0 out of bounds for length 0", .{});
     const prog = std.mem.span(argv[0].?);
-    const envp: [*:null]const ?[*:0]const u8 = if (args[1] == .nil) @ptrCast(environ) else (try cStrings(a, args[1])).ptr;
+    const envp: [*:null]const ?[*:0]const u8 = if (args[1] == .nil) sys.environZ() else (try cStrings(a, args[1])).ptr;
     var dirz: ?[:0]const u8 = null;
     if (args[2] != .nil) dirz = a.dupeSentinel(u8, try strArg(args[2], "dir"), 0) catch return err.throwf(.OutOfMemoryError, "Java heap space", .{});
     if (dirz) |d| {
@@ -1435,7 +1481,7 @@ fn ptySpawn(args: []Value) E!Value {
     const cols = try intArg(args[4]);
 
     const mrc = linux.open("/dev/ptmx", .{ .ACCMODE = .RDWR, .NOCTTY = true, .CLOEXEC = true }, 0);
-    if (linux.errno(mrc) != .SUCCESS) return err.throwf(.IOException, "cannot open /dev/ptmx: {s}", .{strerror(@intCast(@backingInt(linux.errno(mrc))))});
+    if (linux.errno(mrc) != .SUCCESS) return err.throwf(.IOException, "cannot open /dev/ptmx: {s}", .{std.mem.span(errnoString(@intCast(@backingInt(linux.errno(mrc)))))});
     const master: posix.fd_t = @intCast(mrc);
     errdefer sys.close(master);
     var unlock: c_int = 0;
@@ -1457,7 +1503,8 @@ fn ptySpawn(args: []Value) E!Value {
     const n = posix.read(report[0], std.mem.asBytes(&code)) catch 0;
     sys.close(report[0]);
     if (n == @sizeOf(i32)) {
-        _ = sys.waitpid(pid, 0);
+        var st: i32 = 0;
+        _ = linux.waitpid(pid, &st, 0);
         return execFailed(prog, args[2], code);
     }
     live_children += 1;

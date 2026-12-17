@@ -148,7 +148,7 @@ fn asCap() ?usize {
 /// the 0:: line of /proc/self/cgroup) to the root of the hierarchy at root,
 /// /sys/fs/cgroup or FBB_CGROUP_ROOT (a test's fake tree).
 fn memCap() ?usize {
-    const root = if (std.c.getenv("FBB_CGROUP_ROOT")) |r| std.mem.span(r) else "/sys/fs/cgroup";
+    const root: []const u8 = sys.getenv("FBB_CGROUP_ROOT") orelse "/sys/fs/cgroup";
     var buf: [1024]u8 = undefined;
     const self = readSmall("/proc/self/cgroup", &buf) orelse return null;
     var lines = std.mem.splitScalar(u8, self, '\n');
@@ -182,8 +182,8 @@ fn readSmall(path: []const u8, buf: []u8) ?[]const u8 {
 }
 
 fn heapMbEnv() ?usize {
-    const cs = std.c.getenv("FBB_HEAP_MB") orelse return null;
-    return std.fmt.parseInt(usize, std.mem.span(cs), 10) catch null;
+    const cs = sys.getenv("FBB_HEAP_MB") orelse return null;
+    return std.fmt.parseInt(usize, cs, 10) catch null;
 }
 
 /// Reads RLIMIT_AS and sets sizes, before the evaluator's thread starts:

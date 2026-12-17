@@ -204,16 +204,21 @@ fn cwdF(args: []Value) E!Value {
     return str.fromBytes(r);
 }
 
-/// musl's struct statvfs, as far as the block counts; its tail is padding.
-const Statvfs = extern struct {
-    bsize: c_ulong,
-    frsize: c_ulong,
-    blocks: u64,
-    bfree: u64,
-    bavail: u64,
-    rest: [128]u8,
+/// Linux struct statfs (aarch64/x86_64 64-bit ABI).
+const Statfs = extern struct {
+    f_type: isize,
+    f_bsize: isize,
+    f_blocks: u64,
+    f_bfree: u64,
+    f_bavail: u64,
+    f_files: u64,
+    f_ffree: u64,
+    f_fsid: [2]i32,
+    f_namelen: isize,
+    f_frsize: isize,
+    f_flags: isize,
+    f_spare: [4]isize,
 };
-extern "c" fn statvfs(path: [*:0]const u8, buf: *Statvfs) c_int;
 
 /// (file-space* path) -> [total free usable] bytes of the file system path
 /// is on, Java's File.getTotalSpace, getFreeSpace and getUsableSpace, or
@@ -222,10 +227,11 @@ fn spaceF(args: []Value) E!Value {
     try arity(args, 1, "file-space*");
     var buf: [posix.PATH_MAX + 1]u8 = undefined;
     const p = try cpath(args[0], &buf);
-    var st: Statvfs = undefined;
-    if (statvfs(p, &st) != 0) return .nil;
-    const f: u64 = st.frsize;
-    return coll.vectorFrom(&.{ try num.makeLong(@bitCast(st.blocks *% f)), try num.makeLong(@bitCast(st.bfree *% f)), try num.makeLong(@bitCast(st.bavail *% f)) });
+    var st: Statfs = undefined;
+    const rc = std.os.linux.syscall2(.statfs, @intFromPtr(p.ptr), @intFromPtr(&st));
+    if (std.os.linux.errno(rc) != .SUCCESS) return .nil;
+    const f: u64 = @intCast(if (st.f_frsize != 0) st.f_frsize else st.f_bsize);
+    return coll.vectorFrom(&.{ try num.makeLong(@bitCast(st.f_blocks *% f)), try num.makeLong(@bitCast(st.f_bfree *% f)), try num.makeLong(@bitCast(st.f_bavail *% f)) });
 }
 
 /// (file-set-mtime* path ms) -> true when set.
@@ -234,9 +240,10 @@ fn setMtimeF(args: []Value) E!Value {
     var buf: [posix.PATH_MAX + 1]u8 = undefined;
     const p = try cpath(args[0], &buf);
     const ms = try num.toLong(args[1]);
-    const t = posix.timespec{ .sec = @divFloor(ms, 1000), .nsec = @mod(ms, 1000) * 1_000_000 };
-    var times = [2]posix.timespec{ t, t };
-    if (std.c.utimensat(posix.AT.FDCWD, p, &times, 0) != 0) return .false;
+    const t = std.os.linux.timespec{ .sec = @divFloor(ms, 1000), .nsec = @mod(ms, 1000) * 1_000_000 };
+    var times = [2]std.os.linux.timespec{ t, t };
+    const rc = std.os.linux.utimensat(std.os.linux.AT.FDCWD, p, &times, 0);
+    if (std.os.linux.errno(rc) != .SUCCESS) return .false;
     return .true;
 }
 
@@ -246,7 +253,8 @@ fn chmodF(args: []Value) E!Value {
     var buf: [posix.PATH_MAX + 1]u8 = undefined;
     const p = try cpath(args[0], &buf);
     const mode: posix.mode_t = @intCast(try num.toLong(args[1]));
-    sys.fchmodat(posix.AT.FDCWD, p, mode, 0) catch return .false;
+    const rc = std.os.linux.fchmodat(std.os.linux.AT.FDCWD, p, mode);
+    if (std.os.linux.errno(rc) != .SUCCESS) return .false;
     return .true;
 }
 

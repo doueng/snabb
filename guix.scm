@@ -16,8 +16,6 @@
              (guix build-system gnu)
              (guix build-system zig)
              ((guix licenses) #:prefix license:)
-             (gnu packages compression)
-             (gnu packages pcre)
              (gnu packages sqlite))
 
 (define %source-dir (dirname (current-filename)))
@@ -90,26 +88,24 @@
              (let ((b (apply (build-system-lower zig-build-system) args)))
                (and b (bag (inherit b) (build local-zig-build))))))))
 
-;; virke (github.com/doueng/virke), the Zig modules snabb shares with Tern,
-;; segel and skal, at the commit build.zig.zon pins: its source under
-;; src/zig, where zig-build-system's unpack-dependencies finds it and points
-;; build.zig.zon at the store copy. virke's own guix.scm runs its tests.
-(define virke
-  (let ((commit "c6329026d0fa8f0aec6c1a96422534fced71a9c0"))
-    (package
-      (name "virke")
-      (version "0.3.0")
-      (source (origin
-                (method git-fetch)
-                (uri (git-reference (url "https://github.com/doueng/virke") (commit commit)))
-                (file-name (git-file-name name version))
-                (sha256 (base32 "0c1g5ijabd73pvpbvi5d94pvwwwpr2nhc1jcxs18gr805bkj1pcr"))))
-      (build-system zig-build-system)
-      (arguments (list #:zig zig-0.17 #:skip-build? #t #:tests? #f))
-      (home-page "https://github.com/doueng/virke")
-      (synopsis "Zig modules shared by snabb, Tern, segel and skal")
-      (description "virke's source, for zig-build-system.")
-      (license license:expat))))
+;; virke: deps/virke when the checkout links one, else VIRKE_DIR, else ../virke.
+(define %virke-dir
+  (canonicalize-path
+   (let ((linked (string-append %source-dir "/deps/virke")))
+     (cond ((file-exists? linked) linked)
+           ((getenv "VIRKE_DIR") => identity)
+           (else (string-append (dirname %source-dir) "/virke"))))))
+
+(define (virke-file? file _stat)
+  (or (string=? file %virke-dir)
+      (let ((rel (string-drop file (+ 1 (string-length %virke-dir)))))
+        (not (or (string-prefix? ".git" rel)
+                 (string-prefix? ".jj" rel)
+                 (string-prefix? ".zig-cache" rel)
+                 (string-prefix? "zig-out" rel))))))
+
+(define virke-src
+  (local-file %virke-dir "virke-checkout" #:recursive? #t #:select? virke-file?))
 
 ;; What the build reads, and nothing else, so a commit to the docs, tests,
 ;; corpus or bench leaves the package (and Tern and segel, which embed
@@ -121,9 +117,9 @@
                      '("build.zig" "build.zig.zon" "runtime" "LICENSE"))
              (not (member (basename file) '(".zig-cache" "zig-out")))))))
 
-;; PCRE2, SQLite and zlib, compiled once for snabb's CPU (cdeps.scm).
+;; SQLite, compiled once for snabb's CPU (cdeps.scm).
 (define snabb-cdeps
-  ((primitive-load (string-append %source-dir "/cdeps.scm")) virke '("-Dcpu=neoverse_n1")))
+  ((primitive-load (string-append %source-dir "/cdeps.scm")) virke-src '("-Dcpu=neoverse_n1")))
 
 (define-public snabb
   (package
@@ -140,22 +136,19 @@
       #:zig-release-type "safe"
       #:install-source? #f
       #:zig-build-flags
-      #~(list "-Dcpu=neoverse_n1" "-Dstrip=true" "-Dpcre2=/tmp/pcre2-src/pcre2-10.47"
-              "-Dsqlite=/tmp/sqlite-src" "-Dzlib=/tmp/zlib-src"
+      #~(list "-Dcpu=neoverse_n1" "-Dstrip=true"
+              "-Dsqlite=/tmp/sqlite-src"
               (string-append "-Dcdeps=" #$(file-append snabb-cdeps "/lib/libsnabbc.a")))
       ;; check.sh runs zig build test, and more, before a commit lands.
       #:tests? #f
       #:phases
       #~(modify-phases %standard-phases
-          (add-after 'unpack 'unpack-pcre2
+          (add-after 'unpack-dependencies 'add-local-virke
             (lambda _
-              (mkdir-p "/tmp/pcre2-src")
-              (invoke "tar" "xf" #$(package-source pcre2) "-C" "/tmp/pcre2-src")))
-          (add-after 'unpack 'unpack-zlib
-            (lambda _
-              (mkdir-p "/tmp/zlib-src")
-              (invoke "tar" "xf" #$(package-source zlib) "-C" "/tmp/zlib-src"
-                      "--strip-components=1")))
+              (unless (file-exists? "deps/virke")
+                (mkdir-p "deps")
+                (copy-recursively #$virke-src "deps/virke"
+                                  #:log (%make-void-port "w")))))
           (add-after 'unpack 'unpack-sqlite
             (lambda _
               (mkdir-p "/tmp/sqlite-src")
@@ -179,7 +172,6 @@
               (mkdir-p (string-append #$output "/bin"))
               (rename-file (string-append #$output "/snabb")
                            (string-append #$output "/bin/snabb")))))))
-    (native-inputs (list virke))
     (supported-systems '("aarch64-linux"))
     (home-page "https://github.com/doueng/snabb")
     (synopsis "Babashka-compatible Clojure scripting runtime that starts in a millisecond")

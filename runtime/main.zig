@@ -407,7 +407,7 @@ fn usage() noreturn {
 
 /// FBB_STATS=1: heap and code use on stderr, after boot and at exit.
 fn stats(when: []const u8) void {
-    if (std.c.getenv("FBB_STATS") == null) return;
+    if (sys.getenv("FBB_STATS") == null) return;
     const ps = gc.pauses();
     std.debug.print("snabb {s}: heap {d} KB, code {d} KB, {d} collections in {d} ms (pauses p50 {d} us, p99 {d} us, max {d} us), {d} KB released, {d} mark rescans\n", .{ when, heap.used() >> 10, heap.codeUsed() >> 10, gc.collections, gc.collect_ns / std.time.ns_per_ms, ps.p50_ns / 1000, ps.p99_ns / 1000, ps.max_ns / 1000, gc.released_bytes >> 10, gc.mark_rescans });
     if (std.mem.eql(u8, when, "boot")) {
@@ -450,7 +450,7 @@ fn runChecked() !void {
         // A builder's heap is saved whole: no collection may reuse it.
         if (!nsi.building) {
             @import("lib_proc.zig").initRing();
-            if (std.c.getenv("FBB_ARENA") != null) heap.enterArena() else gc.enable();
+            if (sys.getenv("FBB_ARENA") != null) heap.enterArena() else gc.enable();
         }
     }
     stats("boot");

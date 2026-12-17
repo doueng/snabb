@@ -95,7 +95,7 @@ pub fn save(path: []const u8) !void {
     // State that must not outlive this process: compiled regexes and the
     // match context live in C memory, and stacks must be empty.
     regex.releaseForImage();
-    std.debug.assert(regex.compiled_count == 0 and regex.mcontext == null);
+    std.debug.assert(regex.compiled_count == 0);
     std.debug.assert(eval.bindings_len == 0 and eval.stack_top == 0);
     const g = globalsLen();
     const heap_bytes = heap.heapSlice();
@@ -124,8 +124,8 @@ pub fn save(path: []const u8) !void {
 /// heap.init and before anything allocates.
 pub fn load() bool {
     std.debug.assert(heap.used() == 0 and heap.codeUsed() == 0);
-    if (std.c.getenv("FBB_NO_IMAGE") != null) return false;
-    const path: []const u8 = if (std.c.getenv("FBB_IMAGE")) |p| std.mem.span(p) else "/proc/self/exe";
+    if (sys.getenv("FBB_NO_IMAGE") != null) return false;
+    const path: []const u8 = sys.getenv("FBB_IMAGE") orelse "/proc/self/exe";
     const f = std.Io.Dir.openFileAbsolute(sys.io(), path, .{}) catch return false;
     defer f.close(sys.io());
     const size = f.length(sys.io()) catch return false;

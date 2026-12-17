@@ -1,9 +1,7 @@
-//! Regex: java.util.regex semantics on PCRE2 with its JIT (docs/index.html).
-//! A translator rewrites the Java syntax PCRE2 lacks (\p{Alpha} and the other
-//! POSIX classes, \p{javaLowerCase}, \uXXXX, nested class unions, Pattern
-//! flags), and find, split and replace follow Matcher's rules for empty
-//! matches. Offsets inside are UTF-8 bytes; Java's UTF-16 indexes appear only
-//! where a script reads them (.start, .end).
+//! Regex: java.util.regex semantics on our pure-Zig regex engine
+//! (runtime/regex_engine.zig). Find, split and replace follow Matcher's rules
+//! for empty matches. Offsets inside are UTF-8 bytes; Java's UTF-16 indexes
+//! appear only where a script reads them (.start, .end).
 const std = @import("std");
 const value = @import("value.zig");
 const heap = @import("heap.zig");
@@ -17,6 +15,7 @@ const eval = @import("eval.zig");
 const printer = @import("printer.zig");
 const limits = @import("limits.zig");
 const builtins = @import("builtins.zig");
+const engine = @import("regex_engine");
 const Entry = builtins.Entry;
 const arity = builtins.arity;
 const Value = value.Value;
@@ -24,9 +23,9 @@ const Regex = value.Regex;
 const E = err.Error;
 const B = str.Builder;
 
-const c = @import("pcre2_c");
+const reg_alloc = std.heap.smp_allocator;
 
-const unset: usize = std.math.maxInt(usize);
+const unset: usize = engine.unset;
 
 /// java.util.regex.Pattern flags.
 pub const flag = struct {
@@ -37,46 +36,34 @@ pub const flag = struct {
     pub const literal: u32 = 16;
     pub const dotall: u32 = 32;
     pub const unicode_case: u32 = 64;
-    pub const canon_eq: u32 = 128; // accepted, not applied: PCRE2 has no canonical equivalence
+    pub const canon_eq: u32 = 128; // accepted, not applied
     pub const unicode_character_class: u32 = 256;
 };
 
-/// Patterns compiled to C memory; the core image needs none at save.
+/// Patterns compiled into native memory; the core image needs none at save.
 pub var compiled_count: u32 = 0;
 
-/// snabb has no finalizers, so a compiled pattern's C memory is never given
-/// back: freeing those the collector found unmarked crashed a long test suite
-/// about one run in two (a pattern still in use, freed). What a
-/// long-running process compiles is kept small instead:
-///  - every pattern shares one match data (shared_md), sized for the most
-///    groups a pattern may have. Its ovector is read before the next match,
-///    and no Clojure code runs in between (natives do not yield), so one is
-///    enough. A match data of its own was most of a pattern's cost: 20 KB of
-///    backtracking frames from its first match;
-///  - patterns are compiled once per source and flags (interned): the same
-///    #"..." read again by load-string, the same re-pattern or fs/glob
-///    reuse the first compile's code, up to regex_interned_max sources.
-var shared_md: ?*c.pcre2_match_data_8 = null;
+/// Shared ovector for the active match: read before any Clojure code runs.
+var shared_ov: [2 * (limits.regex_groups_max + 1)]usize = undefined;
 
 const Interned = struct { prog: *anyopaque, groups: u32 };
 var interned: std.StringHashMapUnmanaged(Interned) = .empty;
 
 fn release(rx: *Regex) void {
-    if (rx.prog) |p| c.pcre2_code_free_8(@ptrCast(p));
+    if (rx.prog) |p| {
+        const cp: *engine.Compiled = @ptrCast(@alignCast(p));
+        cp.deinit(reg_alloc);
+        reg_alloc.destroy(cp);
+    }
     rx.md = null;
     rx.prog = null;
     rx.groups = 0;
     compiled_count -= 1;
 }
 
-pub var mcontext: ?*c.pcre2_match_context_8 = null;
-var jit_stack: ?*c.pcre2_jit_stack_8 = null;
-
 /// While the core image is dumped (main.zig sets it): the patterns compiled
-/// meanwhile, as a library the image preloads may match at load (pprint's
-/// formatters do), so releaseForImage can give back their C memory and the
-/// image holds them uncompiled, to compile again on first use. Past the
-/// table's size, save's check fails, as it did before.
+/// meanwhile, so releaseForImage can give back their memory and the image
+/// holds them uncompiled, to compile again on first use.
 pub var tracking = false;
 var tracked: [1024]*Regex = undefined;
 var tracked_len: usize = 0;
@@ -84,249 +71,54 @@ var tracked_len: usize = 0;
 pub fn releaseForImage() void {
     for (tracked[0..tracked_len]) |rx| release(rx);
     tracked_len = 0;
-    if (shared_md) |md| c.pcre2_match_data_free_8(md);
-    shared_md = null;
-    if (mcontext) |m| {
-        if (jit_stack) |s| c.pcre2_jit_stack_free_8(s);
-        c.pcre2_match_context_free_8(m);
-        jit_stack = null;
-        mcontext = null;
-    }
-}
-
-fn matchContext() E!*c.pcre2_match_context_8 {
-    if (mcontext) |m| return m;
-    const m = c.pcre2_match_context_create_8(null) orelse return err.outOfMemory();
-    const stack = c.pcre2_jit_stack_create_8(32 * 1024, limits.regex_jit_stack_bytes, null) orelse return err.outOfMemory();
-    jit_stack = stack;
-    c.pcre2_jit_stack_assign_8(m, null, stack);
-    _ = c.pcre2_set_match_limit_8(m, limits.regex_match_steps_max);
-    mcontext = m;
-    return m;
-}
-
-// ---------------------------------------------------------------- translation
-
-const Posix = struct { java: []const u8, pcre: []const u8 };
-const posix = [_]Posix{
-    .{ .java = "Lower", .pcre = "lower" }, .{ .java = "Upper", .pcre = "upper" },
-    .{ .java = "ASCII", .pcre = "ascii" }, .{ .java = "Alpha", .pcre = "alpha" },
-    .{ .java = "Digit", .pcre = "digit" }, .{ .java = "Alnum", .pcre = "alnum" },
-    .{ .java = "Punct", .pcre = "punct" }, .{ .java = "Graph", .pcre = "graph" },
-    .{ .java = "Print", .pcre = "print" }, .{ .java = "Blank", .pcre = "blank" },
-    .{ .java = "Cntrl", .pcre = "cntrl" }, .{ .java = "XDigit", .pcre = "xdigit" },
-    .{ .java = "Space", .pcre = "space" },
-};
-
-/// Java's java.lang.Character classes and Is-names, as PCRE2 class items.
-const javaprops = [_]Posix{
-    .{ .java = "javaLowerCase", .pcre = "\\p{Ll}" },
-    .{ .java = "javaUpperCase", .pcre = "\\p{Lu}" },
-    .{ .java = "javaWhitespace", .pcre = "\\s\\x{1C}-\\x{1F}" },
-    .{ .java = "javaLetter", .pcre = "\\p{L}" },
-    .{ .java = "javaDigit", .pcre = "\\p{Nd}" },
-    .{ .java = "javaLetterOrDigit", .pcre = "\\p{L}\\p{Nd}" },
-    .{ .java = "javaAlphabetic", .pcre = "\\p{Alphabetic}" },
-    .{ .java = "IsLetter", .pcre = "\\p{L}" },
-    .{ .java = "IsDigit", .pcre = "\\p{Nd}" },
-    .{ .java = "IsPunctuation", .pcre = "\\p{P}" },
-    .{ .java = "IsWhiteSpace", .pcre = "\\p{White_Space}" },
-};
-
-fn emitProp(b: *B, name: []const u8, negated: bool, in_class: bool) E!void {
-    for (posix) |p| if (std.mem.eql(u8, p.java, name)) {
-        if (!in_class) try b.byte('[');
-        try b.append(if (negated) "[:^" else "[:");
-        try b.append(p.pcre);
-        try b.append(":]");
-        if (!in_class) try b.byte(']');
-        return;
-    };
-    for (javaprops) |p| if (std.mem.eql(u8, p.java, name)) {
-        if (!in_class or negated) try b.append(if (negated) "[^" else "[");
-        try b.append(p.pcre);
-        if (!in_class or negated) try b.byte(']');
-        return;
-    };
-    // Unicode categories and scripts: \p{Lu}, \p{IsLatin}, \p{IsAlphabetic}.
-    const bare = if (std.mem.startsWith(u8, name, "Is") and name.len > 2) name[2..] else name;
-    try b.append(if (negated) "\\P{" else "\\p{");
-    try b.append(bare);
-    try b.byte('}');
-}
-
-fn isHex(ch: u8) bool {
-    return std.ascii.isHex(ch);
-}
-
-/// Rewrite a Java pattern with Pattern flags into PCRE2 syntax.
-pub fn translate(b: *B, src: []const u8, flags: u32) E!void {
-    // Java's line terminators for . ^ $ unless UNIX_LINES.
-    try b.append(if (flags & flag.unix_lines != 0) "(*LF)" else "(*ANY)");
-    if (flags & (flag.case_insensitive | flag.comments | flag.multiline | flag.dotall) != 0) {
-        try b.append("(?");
-        if (flags & flag.case_insensitive != 0) try b.byte('i');
-        if (flags & flag.comments != 0) try b.byte('x');
-        if (flags & flag.multiline != 0) try b.byte('m');
-        if (flags & flag.dotall != 0) try b.byte('s');
-        try b.byte(')');
-    }
-    if (flags & flag.literal != 0) {
-        try b.append("\\Q");
-        var rest = src;
-        while (std.mem.indexOf(u8, rest, "\\E")) |k| {
-            try b.append(rest[0..k]);
-            try b.append("\\E\\\\E\\Q");
-            rest = rest[k + 2 ..];
-        }
-        try b.append(rest);
-        return b.append("\\E");
-    }
-    // Class nesting: Java allows [a-c[x-z]] (a union); PCRE2 does not, so a
-    // nested non-negated class is flattened into its parent.
-    var depth: u32 = 0;
-    var dropped: [limits.reader_depth_max]bool = undefined;
-    var i: usize = 0;
-    while (i < src.len) {
-        const ch = src[i];
-        if (ch == '\\' and i + 1 < src.len) {
-            const n = src[i + 1];
-            switch (n) {
-                'Q' => {
-                    const end = std.mem.indexOfPos(u8, src, i + 2, "\\E") orelse src.len;
-                    if (depth > 0) {
-                        // Inside a class \Q..\E is a run of literals.
-                        for (src[i + 2 .. end]) |lit| {
-                            if (std.mem.indexOfScalar(u8, "\\]^-[", lit) != null) try b.byte('\\');
-                            try b.byte(lit);
-                        }
-                    } else {
-                        try b.append(src[i..@min(src.len, end + 2)]);
-                    }
-                    i = @min(src.len, end + 2);
-                    continue;
-                },
-                'p', 'P' => {
-                    if (i + 2 < src.len and src[i + 2] == '{') {
-                        const close = std.mem.indexOfScalarPos(u8, src, i + 3, '}') orelse src.len;
-                        try emitProp(b, src[i + 3 .. close], n == 'P', depth > 0);
-                        i = @min(src.len, close + 1);
-                        continue;
-                    }
-                },
-                'u' => {
-                    if (i + 5 < src.len + 0 and i + 6 <= src.len and isHex(src[i + 2]) and isHex(src[i + 3]) and isHex(src[i + 4]) and isHex(src[i + 5])) {
-                        try b.append("\\x{");
-                        try b.append(src[i + 2 .. i + 6]);
-                        try b.byte('}');
-                        i += 6;
-                        continue;
-                    }
-                },
-                '0' => {
-                    // Java octal \0n, \0nn, \0mnn.
-                    var k = i + 2;
-                    while (k < src.len and k < i + 5 and src[k] >= '0' and src[k] <= '7') k += 1;
-                    if (k > i + 2) {
-                        try b.append("\\o{");
-                        try b.append(src[i + 2 .. k]);
-                        try b.byte('}');
-                        i = k;
-                        continue;
-                    }
-                },
-                else => {},
-            }
-            try b.byte('\\');
-            try b.byte(n);
-            i += 2;
-            continue;
-        }
-        if (ch == '[') {
-            if (depth > 0 and !(i + 1 < src.len and (src[i + 1] == '^' or src[i + 1] == ':'))) {
-                if (depth >= dropped.len) return err.throwf(.PatternSyntaxException, "character classes nested too deeply", .{});
-                dropped[depth] = true;
-                depth += 1;
-                i += 1;
-                continue;
-            }
-            if (depth < dropped.len) dropped[depth] = false;
-            depth += 1;
-            try b.byte('[');
-            i += 1;
-            // A ] first in a class is a literal in both dialects.
-            if (i < src.len and src[i] == '^') {
-                try b.byte('^');
-                i += 1;
-            }
-            if (i < src.len and src[i] == ']') {
-                try b.append("\\]");
-                i += 1;
-            }
-            continue;
-        }
-        if (ch == ']' and depth > 0) {
-            depth -= 1;
-            if (!dropped[depth]) try b.byte(']');
-            i += 1;
-            continue;
-        }
-        try b.byte(ch);
-        i += 1;
-    }
 }
 
 // ---------------------------------------------------------------- compiling
 
-fn code(rx: *Regex) *c.pcre2_code_8 {
-    return @ptrCast(rx.prog.?);
+fn code(rx: *Regex) *const engine.Compiled {
+    return @ptrCast(@alignCast(rx.prog.?));
 }
 
-fn matchData(_: *Regex) *c.pcre2_match_data_8 {
-    return shared_md.?;
+fn flagsToOpts(f: u32) engine.CompileOptions {
+    return .{
+        .unix_lines = (f & flag.unix_lines) != 0,
+        .case_insensitive = (f & flag.case_insensitive) != 0,
+        .comments = (f & flag.comments) != 0,
+        .multiline = (f & flag.multiline) != 0,
+        .literal = (f & flag.literal) != 0,
+        .dotall = (f & flag.dotall) != 0,
+        .unicode_case = (f & flag.unicode_case) != 0,
+        .unicode_character_class = (f & flag.unicode_character_class) != 0,
+    };
 }
 
-/// Compile rx on first use: translate, compile with UTF, JIT.
+/// Compile rx on first use using our pure-Zig regex engine.
 pub fn compiled(rx: *Regex) E!void {
     if (rx.prog != null) return;
-    if (shared_md == null) {
-        shared_md = c.pcre2_match_data_create_8(limits.regex_groups_max + 1, null) orelse return err.outOfMemory();
-    }
-    // The key: the flags' four bytes, then the source, in C memory.
+    // The key: the flags' four bytes, then the source.
     const src = str.bytesOf(rx.src);
-    const key: ?[]u8 = if (tracking) null else std.heap.c_allocator.alloc(u8, 4 + src.len) catch null;
+    const key: ?[]u8 = if (tracking) null else reg_alloc.alloc(u8, 4 + src.len) catch null;
     if (key) |k| {
         std.mem.writeInt(u32, k[0..4], rx.flags, .little);
         @memcpy(k[4..], src);
         if (interned.get(k)) |e| {
-            std.heap.c_allocator.free(k);
+            reg_alloc.free(k);
             rx.prog = e.prog;
             rx.groups = e.groups;
             return;
         }
     }
-    errdefer if (key) |k| std.heap.c_allocator.free(k);
-    var b = B{};
-    try translate(&b, str.bytesOf(rx.src), rx.flags);
-    var ecode: c_int = 0;
-    var eoff: usize = 0;
-    const pat = b.slice();
-    const opts: u32 = c.PCRE2_UTF;
-    const p = c.pcre2_compile_8(pat.ptr, pat.len, opts, &ecode, &eoff, null) orelse {
-        var msg: [256]u8 = undefined;
-        const n = c.pcre2_get_error_message_8(ecode, &msg, msg.len);
-        const m = if (n > 0) msg[0..@intCast(n)] else "invalid pattern";
-        return err.throwf(.PatternSyntaxException, "{s} near index {d}\n{s}", .{ m, eoff, str.bytesOf(rx.src) });
+    errdefer if (key) |k| reg_alloc.free(k);
+
+    var cerr: engine.CompileError = .{ .message = "invalid pattern", .offset = 0 };
+    const cp = reg_alloc.create(engine.Compiled) catch return err.outOfMemory();
+    errdefer reg_alloc.destroy(cp);
+    cp.* = engine.Compiled.compile(reg_alloc, src, flagsToOpts(rx.flags), limits.regex_groups_max, &cerr) catch |e| switch (e) {
+        error.OutOfMemory => return err.outOfMemory(),
+        error.PatternSyntax => return err.throwf(.PatternSyntaxException, "{s} near index {d}\n{s}", .{ cerr.message, cerr.offset, src }),
     };
-    var ngroups: u32 = 0;
-    _ = c.pcre2_pattern_info_8(p, c.PCRE2_INFO_CAPTURECOUNT, &ngroups);
-    // shared_md's ovector holds regex_groups_max groups.
-    if (ngroups > limits.regex_groups_max) {
-        c.pcre2_code_free_8(p);
-        return err.throwf(.PatternSyntaxException, "too many regex groups (regex_groups_max)\n{s}", .{src});
-    }
-    _ = c.pcre2_jit_compile_8(p, c.PCRE2_JIT_COMPLETE);
-    rx.prog = p;
+    const ngroups = cp.groupCount();
+    rx.prog = cp;
     compiled_count += 1;
     rx.md = null;
     rx.groups = ngroups;
@@ -336,11 +128,9 @@ pub fn compiled(rx: *Regex) E!void {
             tracked_len += 1;
         }
     } else if (key) |k| {
-        // Past regex_interned_max sources, or out of C memory for the
-        // table: compiled for this pattern alone, and kept, as before.
         if (interned.count() < limits.regex_interned_max) {
-            interned.put(std.heap.c_allocator, k, .{ .prog = p, .groups = ngroups }) catch std.heap.c_allocator.free(k);
-        } else std.heap.c_allocator.free(k);
+            interned.put(reg_alloc, k, .{ .prog = cp, .groups = ngroups }) catch reg_alloc.free(k);
+        } else reg_alloc.free(k);
     }
 }
 
@@ -366,30 +156,23 @@ fn strArg(v: Value, who: []const u8) E![]const u8 {
 pub const Mode = enum { find, full, prefix };
 
 /// Match rx against s from byte offset from. Returns the ovector (pairs of
-/// byte offsets, unset groups as maxInt) or null. checked: s was already
-/// validated as UTF-8 by an earlier match on it.
+/// byte offsets, unset groups as maxInt) or null.
 pub fn exec(rx: *Regex, s: []const u8, from: usize, mode: Mode, checked: bool) E!?[]usize {
+    _ = checked;
     std.debug.assert(rx.prog != null);
     if (from > s.len) return null;
-    var opts: u32 = if (checked) c.PCRE2_NO_UTF_CHECK else 0;
-    switch (mode) {
-        .find => {},
-        .full => opts |= c.PCRE2_ANCHORED | c.PCRE2_ENDANCHORED,
-        .prefix => opts |= c.PCRE2_ANCHORED,
-    }
-    // An empty subject still needs a valid pointer.
-    const subject: [*]const u8 = if (s.len == 0) "" else s.ptr;
-    const rc = c.pcre2_match_8(code(rx), subject, s.len, from, opts, matchData(rx), try matchContext());
-    if (rc == c.PCRE2_ERROR_NOMATCH) return null;
-    if (rc < 0) {
-        if (rc == c.PCRE2_ERROR_MATCHLIMIT or rc == c.PCRE2_ERROR_JIT_STACKLIMIT or rc == c.PCRE2_ERROR_DEPTHLIMIT or rc == c.PCRE2_ERROR_HEAPLIMIT)
-            return err.throwf(.StackOverflowError, "regex match limit (regex_match_steps_max) exceeded", .{});
-        var msg: [256]u8 = undefined;
-        const n = c.pcre2_get_error_message_8(rc, &msg, msg.len);
-        return err.throwf(.IllegalArgumentException, "regex match failed: {s}", .{if (n > 0) msg[0..@intCast(n)] else "?"});
-    }
-    const ov = c.pcre2_get_ovector_pointer_8(matchData(rx));
-    return ov[0 .. 2 * (@as(usize, rx.groups) + 1)];
+    const emode: engine.MatchMode = switch (mode) {
+        .find => .find,
+        .full => .full,
+        .prefix => .prefix,
+    };
+    const nslots = 2 * (@as(usize, rx.groups) + 1);
+    const ok = code(rx).match(s, from, emode, shared_ov[0..nslots], limits.regex_match_steps_max) catch |e| switch (e) {
+        error.MatchLimitExceeded => return err.throwf(.StackOverflowError, "regex match limit (regex_match_steps_max) exceeded", .{}),
+        error.OutOfMemory => return err.outOfMemory(),
+    };
+    if (!ok) return null;
+    return shared_ov[0..nslots];
 }
 
 /// Where the next find starts after a match [start, end): Java moves past
@@ -481,13 +264,9 @@ pub fn matcherIndex(m: *value.Matcher, g: usize, end: bool) E!Value {
 }
 
 pub fn groupNumber(rx: *Regex, name: []const u8) E!usize {
-    var buf: [256]u8 = undefined;
-    if (name.len >= buf.len) return err.throwf(.IllegalArgumentException, "No group with name <{s}>", .{name});
-    @memcpy(buf[0..name.len], name);
-    buf[name.len] = 0;
-    const n = c.pcre2_substring_number_from_name_8(code(rx), &buf);
-    if (n < 0) return err.throwf(.IllegalArgumentException, "No group with name <{s}>", .{name});
-    return @intCast(n);
+    const n = code(rx).groupNumber(name) orelse
+        return err.throwf(.IllegalArgumentException, "No group with name <{s}>", .{name});
+    return n;
 }
 
 // ---------------------------------------------------------------- replace and split

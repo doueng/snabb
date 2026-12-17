@@ -9,6 +9,10 @@
 //! order; variadic calls pass the same way on Linux. The Clojure side turns
 //! every argument into a long or a double and narrows the return.
 const std = @import("std");
+const builtin = @import("builtin");
+const build_options = @import("build_options");
+const linux = std.os.linux;
+const sys = @import("sys");
 const value = @import("value.zig");
 const err = @import("err.zig");
 const num = @import("num.zig");
@@ -16,6 +20,7 @@ const str = @import("str.zig");
 const coll = @import("coll.zig");
 const eval = @import("eval.zig");
 const lib_str = @import("lib_str.zig");
+const lib_proc = @import("lib_proc.zig");
 const limits = @import("limits.zig");
 const fiber = @import("lib_fiber.zig");
 const spawn = @import("ffi_spawn.zig");
@@ -329,14 +334,320 @@ const own_syms = [_]Sym{
     .{ .name = "posix_spawn_file_actions_addtcsetpgrp_np", .addr = @ptrCast(&spawn.addtcsetpgrp) },
 };
 
+/// Pure-Zig aligned allocator for babashka.ffi when libc is not linked.
+const FfiAllocHdr = struct {
+    base: usize,
+    total: usize,
+};
+
+fn ffiAlloc(n: usize, al_in: usize) ?[*]u8 {
+    const al = @max(al_in, @alignOf(FfiAllocHdr));
+    const total = n + al + @sizeOf(FfiAllocHdr);
+    const raw = std.heap.smp_allocator.alloc(u8, total) catch return null;
+    const base = @intFromPtr(raw.ptr);
+    const aligned = std.mem.alignForward(usize, base + @sizeOf(FfiAllocHdr), al);
+    const hdr: *FfiAllocHdr = @ptrFromInt(aligned - @sizeOf(FfiAllocHdr));
+    hdr.* = .{ .base = base, .total = total };
+    return @ptrFromInt(aligned);
+}
+
+fn ffiFree(addr: usize) void {
+    if (addr == 0) return;
+    const hdr: *const FfiAllocHdr = @ptrFromInt(addr - @sizeOf(FfiAllocHdr));
+    const base: [*]u8 = @ptrFromInt(hdr.base);
+    std.heap.smp_allocator.free(base[0..hdr.total]);
+}
+
+/// Pure-Zig POSIX shims for babashka.ffi when link_libc == false.
+const shims = struct {
+    fn retI32(rc: usize) c_int {
+        return if (linux.errno(rc) != .SUCCESS) -1 else @intCast(@as(isize, @bitCast(rc)));
+    }
+    fn retIsize(rc: usize) isize {
+        return if (linux.errno(rc) != .SUCCESS) -1 else @bitCast(rc);
+    }
+
+    fn getpid() callconv(.c) c_int {
+        return linux.getpid();
+    }
+    fn getppid() callconv(.c) c_int {
+        return @intCast(linux.syscall0(.getppid));
+    }
+    fn getpgrp() callconv(.c) c_int {
+        return retI32(linux.syscall1(.getpgid, 0));
+    }
+    fn setpgid(pid: c_int, pgid: c_int) callconv(.c) c_int {
+        return retI32(linux.setpgid(pid, pgid));
+    }
+    fn getuid() callconv(.c) c_uint {
+        return linux.getuid();
+    }
+    fn geteuid() callconv(.c) c_uint {
+        return linux.geteuid();
+    }
+    fn isatty(fd: c_int) callconv(.c) c_int {
+        var ws: std.posix.winsize = undefined;
+        return if (linux.errno(linux.ioctl(fd, linux.T.IOCGWINSZ, @intFromPtr(&ws))) == .SUCCESS) 1 else 0;
+    }
+    fn tcgetpgrp(fd: c_int) callconv(.c) c_int {
+        var pgid: c_int = 0;
+        const rc = linux.ioctl(fd, linux.T.IOCGPGRP, @intFromPtr(&pgid));
+        return if (linux.errno(rc) != .SUCCESS) -1 else pgid;
+    }
+    fn tcsetpgrp(fd: c_int, pgrp: c_int) callconv(.c) c_int {
+        var pg: i32 = pgrp;
+        return retI32(linux.tcsetpgrp(fd, &pg));
+    }
+    fn tcgetattr(fd: c_int, tio: *linux.termios) callconv(.c) c_int {
+        return retI32(linux.tcgetattr(fd, tio));
+    }
+    fn tcsetattr(fd: c_int, opt: c_int, tio: *const linux.termios) callconv(.c) c_int {
+        const req: u32 = switch (opt) {
+            0 => linux.T.CSETS,
+            1 => linux.T.CSETSW,
+            2 => linux.T.CSETSF,
+            else => return -1,
+        };
+        return retI32(linux.ioctl(fd, req, @intFromPtr(tio)));
+    }
+    fn ioctl_(fd: c_int, req: c_ulong, arg: usize) callconv(.c) c_int {
+        return retI32(linux.ioctl(fd, @truncate(req), arg));
+    }
+    fn kill(pid: c_int, sig: c_int) callconv(.c) c_int {
+        return retI32(linux.kill(pid, @fromBackingInt(@as(u6, @intCast(sig)))));
+    }
+    fn signal_(sig: c_int, handler: usize) callconv(.c) usize {
+        const s: linux.SIG = @fromBackingInt(@as(u6, @intCast(sig)));
+        var act = linux.Sigaction{
+            .handler = .{ .handler = @ptrFromInt(handler) },
+            .mask = linux.sigemptyset(),
+            .flags = linux.SA.RESTART,
+        };
+        var old: linux.Sigaction = undefined;
+        if (linux.errno(linux.sigaction(s, &act, &old)) != .SUCCESS) return std.math.maxInt(usize);
+        return @intFromPtr(old.handler.handler);
+    }
+    fn sigemptyset_(set: *[16]c_ulong) callconv(.c) c_int {
+        @memset(set, 0);
+        return 0;
+    }
+    fn sigaddset_(set: *[16]c_ulong, sig: c_int) callconv(.c) c_int {
+        if (sig < 1 or sig >= linux.NSIG) return -1;
+        const idx: usize = @intCast(sig - 1);
+        const bits = @bitSizeOf(c_ulong);
+        set[idx / bits] |= @as(c_ulong, 1) << @intCast(idx % bits);
+        return 0;
+    }
+    fn sigprocmask_(how: c_int, set: ?*const linux.sigset_t, old: ?*linux.sigset_t) callconv(.c) c_int {
+        return retI32(linux.sigprocmask(@intCast(how), set, old));
+    }
+    fn waitpid_(pid: c_int, status: ?*c_int, flags: c_int) callconv(.c) c_int {
+        var st: i32 = 0;
+        const rc = linux.waitpid(pid, &st, @bitCast(flags));
+        if (linux.errno(rc) != .SUCCESS) return -1;
+        if (status) |s| s.* = st;
+        return @intCast(rc);
+    }
+    fn pipe_(fds: *[2]i32) callconv(.c) c_int {
+        return retI32(linux.pipe2(fds, .{}));
+    }
+    fn pipe2_(fds: *[2]i32, flags: c_int) callconv(.c) c_int {
+        return retI32(linux.pipe2(fds, @bitCast(@as(u32, @bitCast(flags)))));
+    }
+    fn close_(fd: c_int) callconv(.c) c_int {
+        return retI32(linux.close(fd));
+    }
+    fn dup_(fd: c_int) callconv(.c) c_int {
+        return retI32(linux.dup(fd));
+    }
+    fn dup2_(oldfd: c_int, newfd: c_int) callconv(.c) c_int {
+        return retI32(linux.dup2(oldfd, newfd));
+    }
+    fn read_(fd: c_int, buf: [*]u8, count: usize) callconv(.c) isize {
+        return retIsize(linux.read(fd, buf, count));
+    }
+    fn write_(fd: c_int, buf: [*]const u8, count: usize) callconv(.c) isize {
+        return retIsize(linux.write(fd, buf, count));
+    }
+    fn open_(path: [*:0]const u8, flags: c_int, mode: c_uint) callconv(.c) c_int {
+        return retI32(linux.open(path, @bitCast(@as(u32, @bitCast(flags))), mode));
+    }
+    fn chdir_(path: [*:0]const u8) callconv(.c) c_int {
+        return retI32(linux.chdir(path));
+    }
+    fn getcwd_(buf: [*]u8, size: usize) callconv(.c) ?[*]u8 {
+        const rc = linux.getcwd(buf, size);
+        return if (linux.errno(rc) != .SUCCESS) null else buf;
+    }
+    fn strerror_(errnum: c_int) callconv(.c) [*:0]const u8 {
+        return lib_proc.errnoString(errnum);
+    }
+    fn strlen_(s: [*:0]const u8) callconv(.c) usize {
+        return std.mem.len(s);
+    }
+    fn getenv_(name: [*:0]const u8) callconv(.c) ?[*:0]const u8 {
+        const v = sys.getenv(std.mem.span(name)) orelse return null;
+        return v.ptr;
+    }
+    fn setenv_(_: [*:0]const u8, _: [*:0]const u8, _: c_int) callconv(.c) c_int {
+        return -1;
+    }
+    fn unsetenv_(_: [*:0]const u8) callconv(.c) c_int {
+        return -1;
+    }
+    fn malloc_(n: usize) callconv(.c) ?*anyopaque {
+        return ffiAlloc(@max(1, n), 16);
+    }
+    fn calloc_(nmemb: usize, size: usize) callconv(.c) ?*anyopaque {
+        const total = std.math.mul(usize, nmemb, size) catch return null;
+        const p = ffiAlloc(@max(1, total), 16) orelse return null;
+        @memset(p[0..total], 0);
+        return p;
+    }
+    fn free_(p: ?*anyopaque) callconv(.c) void {
+        if (p) |q| ffiFree(@intFromPtr(q));
+    }
+    fn memcpy_(dst: [*]u8, src: [*]const u8, n: usize) callconv(.c) [*]u8 {
+        @memcpy(dst[0..n], src[0..n]);
+        return dst;
+    }
+    fn memmove_(dst: [*]u8, src: [*]const u8, n: usize) callconv(.c) [*]u8 {
+        @memmove(dst[0..n], src[0..n]);
+        return dst;
+    }
+    fn memset_(dst: [*]u8, ch: c_int, n: usize) callconv(.c) [*]u8 {
+        @memset(dst[0..n], @truncate(@as(c_uint, @bitCast(ch))));
+        return dst;
+    }
+    fn abs_(x: c_int) callconv(.c) c_int {
+        return if (x < 0) -%x else x;
+    }
+    fn atoi_(s: [*:0]const u8) callconv(.c) c_int {
+        const trimmed = std.mem.trimStart(u8, std.mem.span(s), " \t\n\r\x0b\x0c");
+        return std.fmt.parseInt(c_int, trimmed, 10) catch 0;
+    }
+    fn strtol_(s: [*:0]const u8, endptr: ?*[*:0]const u8, base_in: c_int) callconv(.c) c_long {
+        const full = std.mem.span(s);
+        var i: usize = 0;
+        while (i < full.len and (full[i] == ' ' or full[i] == '\t' or full[i] == '\n' or full[i] == '\r')) i += 1;
+        var neg = false;
+        if (i < full.len and (full[i] == '-' or full[i] == '+')) {
+            neg = full[i] == '-';
+            i += 1;
+        }
+        var base: u8 = if (base_in >= 2 and base_in <= 36) @intCast(base_in) else 0;
+        if (base == 0) {
+            if (i + 1 < full.len and full[i] == '0' and (full[i + 1] == 'x' or full[i + 1] == 'X')) {
+                base = 16;
+                i += 2;
+            } else if (i < full.len and full[i] == '0') {
+                base = 8;
+            } else base = 10;
+        } else if (base == 16 and i + 1 < full.len and full[i] == '0' and (full[i + 1] == 'x' or full[i + 1] == 'X')) {
+            i += 2;
+        }
+        var acc: i64 = 0;
+        while (i < full.len) : (i += 1) {
+            const d = std.fmt.charToDigit(full[i], base) catch break;
+            acc = acc *% base +% d;
+        }
+        if (endptr) |ep| ep.* = s + i;
+        return @intCast(if (neg) -%acc else acc);
+    }
+    fn time_(tloc: ?*i64) callconv(.c) i64 {
+        const sec: i64 = @intCast(@divFloor(sys.nanoTimestamp(), std.time.ns_per_s));
+        if (tloc) |p| p.* = sec;
+        return sec;
+    }
+    fn usleep_(usec: c_uint) callconv(.c) c_int {
+        var req = linux.timespec{ .sec = @intCast(usec / 1_000_000), .nsec = @intCast((usec % 1_000_000) * 1000) };
+        return retI32(linux.nanosleep(&req, null));
+    }
+    fn sleep_(sec: c_uint) callconv(.c) c_uint {
+        var req = linux.timespec{ .sec = @intCast(sec), .nsec = 0 };
+        var rem: linux.timespec = .{ .sec = 0, .nsec = 0 };
+        if (linux.errno(linux.nanosleep(&req, &rem)) == .INTR) return @intCast(@max(0, rem.sec));
+        return 0;
+    }
+
+    const table = [_]Sym{
+        .{ .name = "getpid", .addr = @ptrCast(&getpid) },
+        .{ .name = "getppid", .addr = @ptrCast(&getppid) },
+        .{ .name = "getpgrp", .addr = @ptrCast(&getpgrp) },
+        .{ .name = "setpgid", .addr = @ptrCast(&setpgid) },
+        .{ .name = "getuid", .addr = @ptrCast(&getuid) },
+        .{ .name = "geteuid", .addr = @ptrCast(&geteuid) },
+        .{ .name = "isatty", .addr = @ptrCast(&isatty) },
+        .{ .name = "tcgetpgrp", .addr = @ptrCast(&tcgetpgrp) },
+        .{ .name = "tcsetpgrp", .addr = @ptrCast(&tcsetpgrp) },
+        .{ .name = "tcgetattr", .addr = @ptrCast(&tcgetattr) },
+        .{ .name = "tcsetattr", .addr = @ptrCast(&tcsetattr) },
+        .{ .name = "ioctl", .addr = @ptrCast(&ioctl_) },
+        .{ .name = "kill", .addr = @ptrCast(&kill) },
+        .{ .name = "signal", .addr = @ptrCast(&signal_) },
+        .{ .name = "sigemptyset", .addr = @ptrCast(&sigemptyset_) },
+        .{ .name = "sigaddset", .addr = @ptrCast(&sigaddset_) },
+        .{ .name = "sigprocmask", .addr = @ptrCast(&sigprocmask_) },
+        .{ .name = "waitpid", .addr = @ptrCast(&waitpid_) },
+        .{ .name = "pipe", .addr = @ptrCast(&pipe_) },
+        .{ .name = "pipe2", .addr = @ptrCast(&pipe2_) },
+        .{ .name = "close", .addr = @ptrCast(&close_) },
+        .{ .name = "dup", .addr = @ptrCast(&dup_) },
+        .{ .name = "dup2", .addr = @ptrCast(&dup2_) },
+        .{ .name = "read", .addr = @ptrCast(&read_) },
+        .{ .name = "write", .addr = @ptrCast(&write_) },
+        .{ .name = "open", .addr = @ptrCast(&open_) },
+        .{ .name = "chdir", .addr = @ptrCast(&chdir_) },
+        .{ .name = "getcwd", .addr = @ptrCast(&getcwd_) },
+        .{ .name = "strerror", .addr = @ptrCast(&strerror_) },
+        .{ .name = "strlen", .addr = @ptrCast(&strlen_) },
+        .{ .name = "getenv", .addr = @ptrCast(&getenv_) },
+        .{ .name = "setenv", .addr = @ptrCast(&setenv_) },
+        .{ .name = "unsetenv", .addr = @ptrCast(&unsetenv_) },
+        .{ .name = "malloc", .addr = @ptrCast(&malloc_) },
+        .{ .name = "calloc", .addr = @ptrCast(&calloc_) },
+        .{ .name = "free", .addr = @ptrCast(&free_) },
+        .{ .name = "memcpy", .addr = @ptrCast(&memcpy_) },
+        .{ .name = "memmove", .addr = @ptrCast(&memmove_) },
+        .{ .name = "memset", .addr = @ptrCast(&memset_) },
+        .{ .name = "posix_spawnattr_init", .addr = @ptrCast(&spawn.attrInit) },
+        .{ .name = "posix_spawnattr_destroy", .addr = @ptrCast(&spawn.attrDestroy) },
+        .{ .name = "posix_spawnattr_setflags", .addr = @ptrCast(&spawn.attrSetFlags) },
+        .{ .name = "posix_spawnattr_setpgroup", .addr = @ptrCast(&spawn.attrSetPgroup) },
+        .{ .name = "posix_spawnattr_setsigdefault", .addr = @ptrCast(&spawn.attrSetSigDefault) },
+        .{ .name = "posix_spawnattr_setsigmask", .addr = @ptrCast(&spawn.attrSetSigMask) },
+        .{ .name = "posix_spawn_file_actions_init", .addr = @ptrCast(&spawn.actionsInit) },
+        .{ .name = "posix_spawn_file_actions_destroy", .addr = @ptrCast(&spawn.actionsDestroy) },
+        .{ .name = "posix_spawn_file_actions_adddup2", .addr = @ptrCast(&spawn.actionsAddDup2) },
+        .{ .name = "posix_spawn_file_actions_addclose", .addr = @ptrCast(&spawn.actionsAddClose) },
+        .{ .name = "posix_spawn_file_actions_addopen", .addr = @ptrCast(&spawn.actionsAddOpen) },
+        .{ .name = "posix_spawn_file_actions_addchdir_np", .addr = @ptrCast(&spawn.actionsAddChdir) },
+        .{ .name = "abs", .addr = @ptrCast(&abs_) },
+        .{ .name = "atoi", .addr = @ptrCast(&atoi_) },
+        .{ .name = "strtol", .addr = @ptrCast(&strtol_) },
+        .{ .name = "time", .addr = @ptrCast(&time_) },
+        .{ .name = "usleep", .addr = @ptrCast(&usleep_) },
+        .{ .name = "sleep", .addr = @ptrCast(&sleep_) },
+    };
+};
+
 const symbols = blk: {
     @setEvalBranchQuota(100_000);
-    var t: [own_syms.len + sqlite_names.len + libc_names.len]Sym = undefined;
-    for (own_syms, 0..) |s, i| t[i] = s;
-    // Typed as a function: as *const anyopaque, a name std.c also declares
-    // (close, pipe2, strerror...) bound to an unrelated rodata constant.
-    for (sqlite_names ++ libc_names, own_syms.len..) |n, i| t[i] = .{ .name = n, .addr = @ptrCast(@extern(*const fn () callconv(.c) void, .{ .name = n })) };
-    break :blk t;
+    const sql = if (build_options.sqlite) sqlite_names else [_][]const u8{};
+    if (builtin.link_libc) {
+        var t: [own_syms.len + sql.len + libc_names.len]Sym = undefined;
+        for (own_syms, 0..) |s, i| t[i] = s;
+        // Typed as a function: as *const anyopaque, a name std.c also declares
+        // (close, pipe2, strerror...) bound to an unrelated rodata constant.
+        for (sql ++ libc_names, own_syms.len..) |n, i| t[i] = .{ .name = n, .addr = @ptrCast(@extern(*const fn () callconv(.c) void, .{ .name = n })) };
+        break :blk t;
+    } else {
+        var t: [own_syms.len + sql.len + shims.table.len]Sym = undefined;
+        for (own_syms, 0..) |s, i| t[i] = s;
+        for (sql, own_syms.len..) |n, i| t[i] = .{ .name = n, .addr = @ptrCast(@extern(*const fn () callconv(.c) void, .{ .name = n })) };
+        for (shims.table, own_syms.len + sql.len..) |s, i| t[i] = s;
+        break :blk t;
+    }
 };
 
 /// (ffi-sym* name) -> the address of a linked-in C function, or nil.
@@ -466,20 +777,20 @@ const waitpid_addr = blk: {
 /// limits.ffi_waitpid_poll_ms; alone, it blocks in C as before. A pid
 /// stopping (WUNTRACED) wakes no descriptor, hence the polling.
 fn waitpidAmongFibers(x: X) E!Value {
-    const pid: std.c.pid_t = @truncate(@as(i64, @bitCast(x[0])));
+    const pid: i32 = @truncate(@as(i64, @bitCast(x[0])));
     const status: ?*c_int = @ptrFromInt(x[1]);
     const flags: c_int = @truncate(@as(i64, @bitCast(x[2])));
     const nohang: c_int = 1;
     var ms: i64 = 1;
     while (flags & nohang == 0 and fiber.others()) {
-        const rc = std.c.waitpid(pid, status, flags | nohang);
+        const rc = shims.waitpid_(pid, status, flags | nohang);
         if (rc != 0) return num.makeLong(rc);
         _ = try fiber.park(0, -1, 0, ms);
         ms = @min(ms * 2, limits.ffi_waitpid_poll_ms);
     }
     const held = fiber.holdSlice();
     defer fiber.releaseSlice(held);
-    return num.makeLong(std.c.waitpid(pid, status, flags));
+    return num.makeLong(shims.waitpid_(pid, status, flags));
 }
 
 // ---------------------------------------------------------------- memory
@@ -489,16 +800,23 @@ fn malloc(args: []Value) E!Value {
     try arity(args, 2, "ffi-malloc*");
     const n: usize = @intCast(@max(1, try num.toLong(args[0])));
     const al: usize = @intCast(std.math.clamp(try num.toLong(args[1]), 8, 4096));
-    var p: ?*anyopaque = null;
-    if (std.c.posix_memalign(&p, al, n) != 0 or p == null) return err.throwf(.OutOfMemoryError, "babashka.ffi: cannot allocate {d} bytes", .{n});
-    @memset(@as([*]u8, @ptrCast(p.?))[0..n], 0);
-    return num.makeLong(@bitCast(@intFromPtr(p.?)));
+    if (builtin.link_libc) {
+        var p: ?*anyopaque = null;
+        if (std.c.posix_memalign(&p, al, n) != 0 or p == null) return err.throwf(.OutOfMemoryError, "babashka.ffi: cannot allocate {d} bytes", .{n});
+        @memset(@as([*]u8, @ptrCast(p.?))[0..n], 0);
+        return num.makeLong(@bitCast(@intFromPtr(p.?)));
+    }
+    const q = ffiAlloc(n, al) orelse return err.throwf(.OutOfMemoryError, "babashka.ffi: cannot allocate {d} bytes", .{n});
+    @memset(q[0..n], 0);
+    return num.makeLong(@bitCast(@intFromPtr(q)));
 }
 
 fn free(args: []Value) E!Value {
     try arity(args, 1, "ffi-free*");
     const a = try addrArg(args[0]);
-    if (a != 0) std.c.free(@ptrFromInt(a));
+    if (a != 0) {
+        if (builtin.link_libc) std.c.free(@ptrFromInt(a)) else ffiFree(a);
+    }
     return .nil;
 }
 
@@ -615,8 +933,10 @@ fn width(c: Code) usize {
 fn cstr(args: []Value) E!Value {
     try arity(args, 1, "ffi-cstr*");
     const s = try strArg(args[0]);
-    const p: ?[*]u8 = @ptrCast(std.c.malloc(s.len + 1));
-    const q = p orelse return err.throwf(.OutOfMemoryError, "babashka.ffi: cannot allocate a string", .{});
+    const q: [*]u8 = if (builtin.link_libc) blk: {
+        const p: ?[*]u8 = @ptrCast(std.c.malloc(s.len + 1));
+        break :blk p orelse return err.throwf(.OutOfMemoryError, "babashka.ffi: cannot allocate a string", .{});
+    } else ffiAlloc(s.len + 1, 1) orelse return err.throwf(.OutOfMemoryError, "babashka.ffi: cannot allocate a string", .{});
     @memcpy(q[0..s.len], s);
     q[s.len] = 0;
     return num.makeLong(@bitCast(@intFromPtr(q)));

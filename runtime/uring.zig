@@ -5,6 +5,7 @@
 //! unavailable, or when FBB_NO_URING is set.
 const std = @import("std");
 const linux = std.os.linux;
+const sys = @import("sys");
 const limits = @import("limits.zig");
 
 pub const Kind = enum(u8) {
@@ -47,7 +48,7 @@ pub var ring: linux.IoUring = undefined;
 /// kernel/sandbox denies io_uring_setup or lacks IORING_FEAT_EXT_ARG.
 pub fn init() void {
     if (ready) return;
-    if (std.c.getenv("FBB_NO_URING") != null) return;
+    if (sys.getenv("FBB_NO_URING") != null) return;
     ring = initRing(limits.uring_sq_entries, limits.uring_cq_entries) catch return;
     ready = true;
 }

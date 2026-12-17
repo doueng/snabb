@@ -35,7 +35,7 @@ pub fn enabled() bool {
         process_gen = if (g == 0) 1 else g;
     }
     if (disabled == null) {
-        disabled = std.c.getenv("FBB_NO_JIT") != null;
+        disabled = sys.getenv("FBB_NO_JIT") != null;
     }
     return !disabled.?;
 }

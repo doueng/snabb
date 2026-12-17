@@ -4,45 +4,46 @@ const std = @import("std");
 // zig build -p build --release  installs it as build/snabb, in ReleaseSafe,
 // which keeps assertions on; without --release it is a Debug build, 7x slower.
 //
-// Regex is PCRE2 with its JIT (docs/index.html), compiled from source into
-// the binary so snabb stays one static file. So is SQLite, which babashka.ffi
-// finds in the binary (runtime/lib_ffi.zig), since a static snabb cannot
-// dlopen libsqlite3; -Dsqlite=DIR names the unpacked sqlite-autoconf
-// source (`guix build --source sqlite`), by default
-// ~/.cache/snabb/src/sqlite-autoconf-3530400. -Dpcre2=DIR names the unpacked
-// pcre2 source; the default is where `guix build --source pcre2` was
-// unpacked for development, ~/.cache/snabb/src/pcre2-10.47. -Dzlib=DIR names
-// the unpacked zlib source (`guix build --source zlib`), by default
-// ~/.cache/snabb/src/zlib-1.3.1; snabb deflates and inflates with it (runtime/lib_zip.zig),
-// as Java's java.util.zip does.
+// Regex (runtime/regex_engine.zig) and deflate/inflate (runtime/lib_zip.zig)
+// are pure Zig. The only optional C library is SQLite (enabled by default;
+// disable with -Dsqlite_enabled=false for a completely libc-free build),
+// which babashka.ffi finds in the binary (runtime/lib_ffi.zig), since a
+// static snabb cannot dlopen libsqlite3; -Dsqlite=DIR names the unpacked
+// sqlite-autoconf source (`guix build --source sqlite`), by default
+// ~/.cache/snabb/src/sqlite-autoconf-3530400.
 //
-// zig build cdeps  installs lib/libsnabbc.a, those three compiled for the
-// target and mode; -Dcdeps=FILE links such an archive instead of compiling
-// the C sources, whose headers still come from the source directories. Guix
-// builds the archive once per target (guix.scm), so a package build skips
-// the minute the C takes.
+// zig build cdeps  installs lib/libsnabbc.a, SQLite compiled for the target
+// and mode; -Dcdeps=FILE links such an archive instead of compiling sqlite3.c.
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{ .default_target = .{ .abi = .musl, .cpu_model = .native } });
     const optimize = b.standardOptimizeOption(.{ .preferred_optimize_mode = .safe });
     const home = b.graph.environ_map.get("HOME") orelse "/";
-    const pcre2_dir = b.option([]const u8, "pcre2", "unpacked pcre2 source directory") orelse
-        b.pathJoin(&.{ home, ".cache/snabb/src/pcre2-10.47" });
+    const enable_sqlite = b.option(bool, "sqlite_enabled", "compile SQLite into snabb (default true)") orelse true;
     const sqlite_dir = b.option([]const u8, "sqlite", "unpacked sqlite-autoconf source directory") orelse
         b.pathJoin(&.{ home, ".cache/snabb/src/sqlite-autoconf-3530400" });
-    const zlib_dir = b.option([]const u8, "zlib", "unpacked zlib source directory") orelse
-        b.pathJoin(&.{ home, ".cache/snabb/src/zlib-1.3.1" });
     // -Dprofile keeps symbols and frame pointers (perf, samply); -Dtracy
     // turns on the Tracy zones (read, macroexpand, compile, gc) of virke's
     // trace module. docs/zig-perf-tooling.html in ~/guix.
     const prof = @import("virke").profileOption(b);
     const tracy = b.option(bool, "tracy", "Tracy zones (virke's trace module)") orelse false;
-    const cdeps = b.option([]const u8, "cdeps", "prebuilt libsnabbc.a (zig build cdeps) to link instead of compiling PCRE2, SQLite and zlib");
+    const cdeps = b.option([]const u8, "cdeps", "prebuilt libsnabbc.a (zig build cdeps) to link instead of compiling SQLite");
+    const link_libc = enable_sqlite;
+
+    const build_opts = b.addOptions();
+    build_opts.addOption(bool, "sqlite", enable_sqlite);
+
+    // Public pure-Zig regex engine module for embedders (Tern's search).
+    const regex_engine_mod = b.addModule("regex_engine", .{
+        .root_source_file = b.path("runtime/regex_engine.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
 
     const mod = b.createModule(.{
         .root_source_file = b.path("runtime/main.zig"),
         .target = target,
         .optimize = optimize,
-        .link_libc = true,
+        .link_libc = link_libc,
         // The canary check costs every call of the evaluator about 5%; the
         // runtime's own bounds checks (ReleaseSafe) stay on.
         .stack_protector = false,
@@ -57,7 +58,9 @@ pub fn build(b: *std.Build) void {
     const virke = b.dependency("virke", .{ .target = target, .optimize = optimize, .tracy = tracy });
     mod.addImport("sys", virke.module("sys"));
     mod.addImport("trace", virke.module("trace"));
-    addCDeps(b, mod, pcre2_dir, sqlite_dir, zlib_dir, null, cdeps);
+    mod.addImport("regex_engine", regex_engine_mod);
+    mod.addOptions("build_options", build_opts);
+    if (enable_sqlite) addCDeps(b, mod, sqlite_dir, cdeps);
     const exe = b.addExecutable(.{ .name = "snabb", .root_module = mod, .linkage = .static });
     // build/snabb is the runtime with its core image appended (runtime/image.zig):
     // the raw binary boots from core.clj and saves the image, which then
@@ -84,28 +87,30 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("runtime/main.zig"),
         .target = target,
         .optimize = optimize,
-        .link_libc = true,
+        .link_libc = link_libc,
         .stack_protector = false,
     });
-    // pcre2_c, the translated pcre2.h, is public too: an embedder that
-    // matches with the same PCRE2 imports it (Tern's search).
     embed_mod.addImport("sys", virke.module("sys"));
     embed_mod.addImport("trace", virke.module("trace"));
-    addCDeps(b, embed_mod, pcre2_dir, sqlite_dir, zlib_dir, "pcre2_c", cdeps);
+    embed_mod.addImport("regex_engine", regex_engine_mod);
+    embed_mod.addOptions("build_options", build_opts);
+    if (enable_sqlite) addCDeps(b, embed_mod, sqlite_dir, cdeps);
 
-    // The C alone, as an archive for -Dcdeps.
-    // An empty Zig root: Zig 0.17 compiles a library from one.
+    // SQLite alone, as an archive for -Dcdeps.
     const croot = b.addWriteFiles().add("cdeps.zig", "");
     const cmod = b.createModule(.{ .root_source_file = croot, .target = target, .optimize = optimize, .link_libc = true, .stack_protector = false });
-    addCDeps(b, cmod, pcre2_dir, sqlite_dir, zlib_dir, null, null);
+    addCDeps(b, cmod, sqlite_dir, null);
     const clib = b.addLibrary(.{ .name = "snabbc", .root_module = cmod, .linkage = .static });
-    b.step("cdeps", "install lib/libsnabbc.a: PCRE2, SQLite and zlib compiled, for -Dcdeps").dependOn(&b.addInstallArtifact(clib, .{}).step);
+    b.step("cdeps", "install lib/libsnabbc.a: SQLite compiled, for -Dcdeps").dependOn(&b.addInstallArtifact(clib, .{}).step);
 
     const tests = b.addTest(.{ .root_module = mod });
     const run_tests = b.addRunArtifact(tests);
+    const regex_tests = b.addTest(.{ .root_module = regex_engine_mod });
+    const run_regex_tests = b.addRunArtifact(regex_tests);
     const test_step = b.step("test", "structure invariants of the runtime, and that it reaches into no other project");
     test_step.dependOn(&run_tests.step);
-    test_step.dependOn(@import("virke").guard(b, virke, &.{}));
+    test_step.dependOn(&run_regex_tests.step);
+    test_step.dependOn(@import("virke").guard(b, virke, &.{"deps/virke"}));
 
     // The benchmarks (bench/main.zig) on the runtime as snabb ships it,
     // ReleaseSafe, with symbols and frame pointers: zig build bench, perf,
@@ -115,43 +120,34 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("runtime/main.zig"),
         .target = target,
         .optimize = .ReleaseSafe,
-        .link_libc = true,
+        .link_libc = link_libc,
         .stack_protector = false,
         .strip = false,
         .omit_frame_pointer = false,
     });
     bench_mod.addImport("sys", virke.module("sys"));
     bench_mod.addImport("trace", virke.module("trace"));
-    addCDeps(b, bench_mod, pcre2_dir, sqlite_dir, zlib_dir, null, cdeps);
+    bench_mod.addImport("regex_engine", regex_engine_mod);
+    bench_mod.addOptions("build_options", build_opts);
+    if (enable_sqlite) addCDeps(b, bench_mod, sqlite_dir, cdeps);
     @import("virke").benchSteps(b, virke, .{
         .project = "snabb",
         .root_source_file = b.path("bench/main.zig"),
         .target = target,
         .optimize = .ReleaseSafe,
-        .link_libc = true,
+        .link_libc = link_libc,
         .imports = &.{.{ .name = "snabb", .module = bench_mod }},
         .sizes = &.{.{ .name = "snabb", .artifact = exe }},
     });
 }
 
-/// PCRE2, SQLite and zlib: their headers, and their code compiled here or,
-/// with LIB, linked from a prebuilt archive.
-fn addCDeps(b: *std.Build, mod: *std.Build.Module, pcre2_dir: []const u8, sqlite_dir: []const u8, zlib_dir: []const u8, pcre2_public: ?[]const u8, lib: ?[]const u8) void {
+/// SQLite: its headers, and its code compiled here or, with LIB, linked from
+/// a prebuilt archive.
+fn addCDeps(b: *std.Build, mod: *std.Build.Module, sqlite_dir: []const u8, lib: ?[]const u8) void {
     const compile = lib == null;
-    addPcre2(b, mod, pcre2_dir, pcre2_public, compile);
     addSqlite(b, mod, sqlite_dir, compile);
-    addZlib(b, mod, zlib_dir, compile);
     if (lib) |path| mod.addObjectFile(.{ .cwd_relative = path });
 }
-
-const pcre2_sources = [_][]const u8{
-    "pcre2_auto_possess.c",  "pcre2_chkdint.c",      "pcre2_compile.c",    "pcre2_compile_cgroup.c",
-    "pcre2_compile_class.c", "pcre2_context.c",      "pcre2_extuni.c",     "pcre2_find_bracket.c",
-    "pcre2_jit_compile.c",   "pcre2_match.c",        "pcre2_match_data.c", "pcre2_newline.c",
-    "pcre2_ord2utf.c",       "pcre2_pattern_info.c", "pcre2_script_run.c", "pcre2_string_utils.c",
-    "pcre2_study.c",         "pcre2_substring.c",    "pcre2_tables.c",     "pcre2_ucd.c",
-    "pcre2_valid_utf.c",     "pcre2_xclass.c",       "pcre2_error.c",
-};
 
 /// SQLite's amalgamation, with the options Guix's libsqlite3 has that change
 /// what SQL does (DQS=0, SECURE_DELETE, FTS, R-Tree, math functions), single
@@ -171,50 +167,4 @@ fn addSqlite(b: *std.Build, mod: *std.Build.Module, dir: []const u8, compile: bo
         "-fno-sanitize=undefined",
     };
     if (compile) mod.addCSourceFile(.{ .file = .{ .cwd_relative = b.pathJoin(&.{ dir, "sqlite3.c" }) }, .flags = &flags });
-}
-
-/// zlib's compressor and decompressor (runtime/lib_zip.zig), as Java's.
-const zlib_sources = [_][]const u8{ "adler32.c", "crc32.c", "deflate.c", "trees.c", "zutil.c", "inflate.c", "inftrees.c", "inffast.c" };
-
-/// Zig 0.17 has no @cImport: the C headers snabb calls are translated by the
-/// build (b.addTranslateC) and imported as modules, zlib_c and pcre2_c.
-fn translateC(b: *std.Build, mod: *std.Build.Module, header: std.Build.LazyPath, include: []const std.Build.LazyPath, macros: []const [2][]const u8) *std.Build.Step.TranslateC {
-    const tc = b.addTranslateC(.{
-        .root_source_file = header,
-        .target = mod.resolved_target.?,
-        .optimize = mod.optimize.?,
-    });
-    for (include) |dir| tc.addIncludePath(dir);
-    for (macros) |m| tc.defineCMacro(m[0], m[1]);
-    return tc;
-}
-
-fn addZlib(b: *std.Build, mod: *std.Build.Module, dir: []const u8, compile: bool) void {
-    mod.addIncludePath(.{ .cwd_relative = dir });
-    const tc = translateC(b, mod, .{ .cwd_relative = b.pathJoin(&.{ dir, "zlib.h" }) }, &.{.{ .cwd_relative = dir }}, &.{});
-    mod.addImport("zlib_c", tc.createModule());
-    const flags = [_][]const u8{ "-DHAVE_UNISTD_H", "-fno-sanitize=undefined" };
-    if (compile) mod.addCSourceFiles(.{ .root = .{ .cwd_relative = dir }, .files = &zlib_sources, .flags = &flags });
-}
-
-fn addPcre2(b: *std.Build, mod: *std.Build.Module, dir: []const u8, public_name: ?[]const u8, compile: bool) void {
-    const src = b.pathJoin(&.{ dir, "src" });
-    // The generic config and header, and the default character tables, as
-    // the pcre2 build would generate them.
-    const gen = b.addWriteFiles();
-    _ = gen.addCopyFile(.{ .cwd_relative = b.pathJoin(&.{ src, "config.h.generic" }) }, "config.h");
-    _ = gen.addCopyFile(.{ .cwd_relative = b.pathJoin(&.{ src, "pcre2.h.generic" }) }, "pcre2.h");
-    const tables = gen.addCopyFile(.{ .cwd_relative = b.pathJoin(&.{ src, "pcre2_chartables.c.dist" }) }, "pcre2_chartables.c");
-    mod.addIncludePath(gen.getDirectory());
-    mod.addIncludePath(.{ .cwd_relative = src });
-    const tc = translateC(b, mod, gen.getDirectory().path(b, "pcre2.h"), &.{gen.getDirectory()}, &.{ .{ "PCRE2_CODE_UNIT_WIDTH", "8" }, .{ "PCRE2_STATIC", "1" } });
-    mod.addImport("pcre2_c", if (public_name) |name| tc.addModule(name) else tc.createModule());
-    const flags = [_][]const u8{
-        "-DHAVE_CONFIG_H",         "-DPCRE2_CODE_UNIT_WIDTH=8", "-DSUPPORT_UNICODE",
-        "-DSUPPORT_JIT",           "-DPCRE2_STATIC",            "-DHAVE_MEMMOVE",
-        "-fno-sanitize=undefined",
-    };
-    if (!compile) return;
-    mod.addCSourceFiles(.{ .root = .{ .cwd_relative = src }, .files = &pcre2_sources, .flags = &flags });
-    mod.addCSourceFile(.{ .file = tables, .flags = &flags });
 }

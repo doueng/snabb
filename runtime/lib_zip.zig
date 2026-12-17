@@ -1,10 +1,6 @@
-//! java.util.zip's streams (clj/jdk.clj) on whole byte arrays, with zlib
-//! (build.zig, addZlib) as Java's own Inflater and Deflater are: inflate
-//! gives Java's results and messages, deflate at Java's default level gives
-//! the bytes Java's Deflater and GZIPOutputStream write. Not Zig 0.15's
-//! flate decompressor: a fixed-Huffman block whose match crosses its
-//! window's end panics there (reached unreachable code), which some web
-//! servers' gzip responses do (T316: Ashby's job boards).
+//! java.util.zip's streams (clj/jdk.clj) on whole byte arrays, using Zig's
+//! pure-Zig std.compress.flate (raw deflate + manual gzip/zlib headers &
+//! trailers) with Java's semantics and messages.
 const std = @import("std");
 const value = @import("value.zig");
 const err = @import("err.zig");
@@ -16,7 +12,7 @@ const Entry = builtins.Entry;
 const arity = builtins.implArity;
 const Value = value.Value;
 const E = err.Error;
-const z = @import("zlib_c");
+const flate = std.compress.flate;
 
 const gpa = std.heap.page_allocator;
 
@@ -33,7 +29,7 @@ fn container(v: Value) E!Container {
 }
 
 /// Why an inflate failed, as Java reports it: an EOFException with or
-/// without a message, or a ZipException with zlib's.
+/// without a message, or a ZipException with a diagnostic.
 pub const Fail = union(enum) {
     eof: ?[]const u8,
     zip: []const u8,
@@ -43,60 +39,120 @@ pub const Fail = union(enum) {
 
 const unexpected_end = "Unexpected end of ZLIB input stream";
 
-/// Inflates the one zlib (bits 15) or raw (bits -15) stream at input[pos..]
-/// onto out, as Java's Inflater does, and moves pos past it; bytes after
-/// the stream's end are left, as InflaterInputStream leaves them.
-fn zinflate(input: []const u8, pos: *usize, bits: c_int, out: *std.ArrayList(u8), fail: *Fail) error{Failed}!void {
-    var s = std.mem.zeroes(z.z_stream);
-    if (z.inflateInit2(&s, bits) != z.Z_OK) {
+fn adler32(data: []const u8) u32 {
+    var h: std.hash.Adler32 = .{};
+    h.update(data);
+    return h.adler;
+}
+
+/// Inflates one raw deflate stream at input[pos..] onto out and advances pos
+/// past the end of the stream (byte-aligned).
+fn inflateRaw(input: []const u8, pos: *usize, out: *std.ArrayList(u8), fail: *Fail) error{Failed}!void {
+    const rest = input[pos.*..];
+    var in_reader = std.Io.Reader.fixed(rest);
+    const window = gpa.alloc(u8, flate.max_window_len) catch {
         fail.* = .oom;
         return error.Failed;
-    }
-    defer _ = z.inflateEnd(&s);
-    const rest = input[pos.*..];
-    var fed: usize = 0;
-    defer pos.* += fed - s.avail_in;
+    };
+    defer gpa.free(window);
+
+    var dec = flate.Decompress.init(&in_reader, .raw, window);
+    defer pos.* += in_reader.seek;
+
     while (true) {
-        if (s.avail_in == 0 and fed < rest.len) {
-            const n = @min(rest.len - fed, std.math.maxInt(u32));
-            s.next_in = @constCast(rest[fed..].ptr);
-            s.avail_in = @intCast(n);
-            fed += n;
-        }
         out.ensureUnusedCapacity(gpa, 64 << 10) catch {
             fail.* = .oom;
             return error.Failed;
         };
         const room = out.unusedCapacitySlice();
-        const avail: c_uint = @intCast(@min(room.len, std.math.maxInt(u32)));
-        s.next_out = room.ptr;
-        s.avail_out = avail;
-        const rc = z.inflate(&s, z.Z_NO_FLUSH);
-        out.items.len += avail - s.avail_out;
+        const chunk_len = @min(room.len, 64 << 10);
+        const n = dec.reader.readSliceShort(room[0..chunk_len]) catch {
+            if (dec.err) |e| {
+                if (e == error.EndOfStream) {
+                    fail.* = .{ .eof = unexpected_end };
+                } else {
+                    fail.* = .{ .zip = switch (e) {
+                        error.InvalidCode => "invalid code",
+                        error.InvalidMatch => "invalid distance too far back",
+                        error.WrongStoredBlockNlen => "invalid stored block lengths",
+                        error.InvalidBlockType => "invalid block type",
+                        error.InvalidDynamicBlockHeader => "invalid dynamic block header",
+                        error.OversubscribedHuffmanTree => "oversubscribed huffman tree",
+                        error.IncompleteHuffmanTree => "incomplete huffman tree",
+                        error.MissingEndOfBlockCode => "missing end of block code",
+                        else => "Invalid ZLIB data format",
+                    } };
+                }
+            } else {
+                fail.* = .{ .zip = "Invalid ZLIB data format" };
+            }
+            return error.Failed;
+        };
+        out.items.len += n;
         if (out.items.len > limits.http_body_max) {
             fail.* = .too_long;
             return error.Failed;
         }
-        switch (rc) {
-            z.Z_STREAM_END => return,
-            z.Z_OK => {},
-            // No progress: output has room, so the input ran out.
-            z.Z_BUF_ERROR => if (s.avail_in == 0 and fed == rest.len) {
-                fail.* = .{ .eof = unexpected_end };
-                return error.Failed;
-            },
-            // Java's InflaterInputStream ends where a dictionary is wanted.
-            z.Z_NEED_DICT => return,
-            z.Z_MEM_ERROR => {
-                fail.* = .oom;
-                return error.Failed;
-            },
-            else => {
-                fail.* = .{ .zip = if (s.msg != null) std.mem.span(s.msg) else "Invalid ZLIB data format" };
-                return error.Failed;
-            },
+        if (n < chunk_len) {
+            if (dec.state == .end) return;
+            // EndOfStream reached before final block completed.
+            fail.* = .{ .eof = unexpected_end };
+            return error.Failed;
         }
     }
+}
+
+/// Inflates a zlib-framed stream (RFC 1950) at input[pos..].
+fn inflateZlib(input: []const u8, pos: *usize, out: *std.ArrayList(u8), fail: *Fail) error{Failed}!void {
+    const rest = input[pos.*..];
+    if (rest.len == 0) {
+        fail.* = .{ .eof = unexpected_end };
+        return error.Failed;
+    }
+    if (rest.len < 2) {
+        if ((rest[0] & 0x0f) != 8) {
+            fail.* = .{ .zip = "unknown compression method" };
+            return error.Failed;
+        }
+        fail.* = .{ .eof = unexpected_end };
+        return error.Failed;
+    }
+    const cmf = rest[0];
+    const flg = rest[1];
+    if ((@as(u16, cmf) * 256 + flg) % 31 != 0) {
+        fail.* = .{ .zip = "incorrect header check" };
+        return error.Failed;
+    }
+    if ((cmf & 0x0f) != 8) {
+        fail.* = .{ .zip = "unknown compression method" };
+        return error.Failed;
+    }
+    if ((cmf >> 4) > 7) {
+        fail.* = .{ .zip = "invalid window size" };
+        return error.Failed;
+    }
+    pos.* += 2;
+    if ((flg & 0x20) != 0) {
+        // FDICT: Java's InflaterInputStream ends where a preset dictionary is wanted.
+        if (input.len - pos.* < 4) {
+            fail.* = .{ .eof = unexpected_end };
+            return error.Failed;
+        }
+        pos.* += 4;
+        return;
+    }
+    const start = out.items.len;
+    try inflateRaw(input, pos, out, fail);
+    if (input.len - pos.* < 4) {
+        fail.* = .{ .eof = unexpected_end };
+        return error.Failed;
+    }
+    const want = std.mem.readInt(u32, input[pos.*..][0..4], .big);
+    if (want != adler32(out.items[start..])) {
+        fail.* = .{ .zip = "incorrect data check" };
+        return error.Failed;
+    }
+    pos.* += 4;
 }
 
 /// Moves pos past the gzip member header at input[pos..], checked as
@@ -166,14 +222,14 @@ fn gzipHeader(input: []const u8, pos: *usize, fail: *Fail) error{Failed}!void {
 pub fn inflateInto(input: []const u8, c: Container, out: *std.ArrayList(u8), fail: *Fail) error{Failed}!void {
     var pos: usize = 0;
     switch (c) {
-        .zlib => return zinflate(input, &pos, 15, out, fail),
-        .raw => return zinflate(input, &pos, -15, out, fail),
+        .zlib => return inflateZlib(input, &pos, out, fail),
+        .raw => return inflateRaw(input, &pos, out, fail),
         .gzip => {},
     }
     try gzipHeader(input, &pos, fail);
     while (true) {
         const start = out.items.len;
-        try zinflate(input, &pos, -15, out, fail);
+        try inflateRaw(input, &pos, out, fail);
         if (input.len - pos < 8) {
             fail.* = .{ .eof = null };
             return error.Failed;
@@ -213,23 +269,23 @@ fn inflate(args: []Value) E!Value {
     return lib_str.byteArray(out.items);
 }
 
-/// Raw deflate of input (zlib framing too when zlib_frame), as Java's
-/// Deflater at DEFAULT_COMPRESSION.
-fn zdeflate(input: []const u8, zlib_frame: bool, out: *std.ArrayList(u8)) E!void {
-    var s = std.mem.zeroes(z.z_stream);
-    const bits: c_int = if (zlib_frame) 15 else -15;
-    if (z.deflateInit2(&s, z.Z_DEFAULT_COMPRESSION, z.Z_DEFLATED, bits, 8, z.Z_DEFAULT_STRATEGY) != z.Z_OK)
+/// Raw deflate of input via std.compress.flate.Compress at default level.
+fn deflateRaw(input: []const u8, out: *std.ArrayList(u8)) E!void {
+    const window = gpa.alloc(u8, flate.max_window_len) catch return err.throwf(.OutOfMemoryError, "deflate", .{});
+    defer gpa.free(window);
+    const comp = gpa.create(flate.Compress) catch return err.throwf(.OutOfMemoryError, "deflate", .{});
+    defer gpa.destroy(comp);
+
+    var aw = std.Io.Writer.Allocating.initCapacity(gpa, @max(input.len + 64, 128)) catch
         return err.throwf(.OutOfMemoryError, "deflate", .{});
-    defer _ = z.deflateEnd(&s);
-    const bound = z.deflateBound(&s, @intCast(input.len));
-    const start = out.items.len;
-    out.ensureUnusedCapacity(gpa, bound) catch return err.throwf(.OutOfMemoryError, "deflate", .{});
-    s.next_in = @constCast(input.ptr);
-    s.avail_in = @intCast(input.len);
-    s.next_out = out.unusedCapacitySlice().ptr;
-    s.avail_out = @intCast(bound);
-    if (z.deflate(&s, z.Z_FINISH) != z.Z_STREAM_END) return err.throwf(.ZipException, "deflate did not finish", .{});
-    out.items.len = start + s.total_out;
+    defer aw.deinit();
+
+    comp.* = flate.Compress.init(&aw.writer, window, .raw, .default) catch
+        return err.throwf(.OutOfMemoryError, "deflate", .{});
+    comp.writer.writeAll(input) catch return err.throwf(.OutOfMemoryError, "deflate", .{});
+    comp.finish() catch return err.throwf(.OutOfMemoryError, "deflate", .{});
+
+    out.appendSlice(gpa, aw.written()) catch return err.throwf(.OutOfMemoryError, "deflate", .{});
 }
 
 /// (zip-deflate* bytes container) -> the bytes deflated, framed as gzip,
@@ -249,9 +305,10 @@ fn deflate(args: []Value) E!Value {
     switch (c) {
         // GZIPOutputStream's header: no name, no mtime, OS 255 (unknown).
         .gzip => try put(a, &.{ 0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff }),
-        .zlib, .raw => {},
+        .zlib => try put(a, &.{ 0x78, 0x9c }),
+        .raw => {},
     }
-    try zdeflate(input, c == .zlib, a);
+    try deflateRaw(input, a);
     switch (c) {
         .gzip => {
             var t: [8]u8 = undefined;
@@ -259,7 +316,12 @@ fn deflate(args: []Value) E!Value {
             std.mem.writeInt(u32, t[4..8], @truncate(input.len), .little);
             try put(a, &t);
         },
-        .zlib, .raw => {},
+        .zlib => {
+            var t: [4]u8 = undefined;
+            std.mem.writeInt(u32, &t, adler32(input), .big);
+            try put(a, &t);
+        },
+        .raw => {},
     }
     return lib_str.byteArray(out.items);
 }
