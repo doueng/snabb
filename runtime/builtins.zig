@@ -49,7 +49,7 @@ pub fn makeNative(name: []const u8, f: *const value.NativeFn) E!Value {
     return Value.fromObj(n);
 }
 
-const all_tables = .{ &entries, &lib_seq.entries, &lib_str.entries, &lib_ref.entries, &@import("regex.zig").entries, &@import("lib_arr.zig").entries, &@import("lib_fiber.zig").entries, &@import("lib_ffi.zig").entries, &@import("lib_host.zig").entries, &@import("lib_io.zig").entries, &@import("lib_fs.zig").entries, &@import("lib_net.zig").entries, &@import("lib_proc.zig").entries, &@import("lib_zip.zig").entries, &@import("lib_time.zig").entries, &@import("lib_json.zig").entries, &@import("interop.zig").entries, &@import("lib_crypto.zig").entries, &@import("lib_flat.zig").entries, &@import("pool.zig").entries };
+const all_tables = .{ &entries, &lib_seq.entries, &lib_str.entries, &lib_ref.entries, &@import("regex.zig").entries, &@import("lib_arr.zig").entries, &@import("lib_fiber.zig").entries, &@import("lib_ffi.zig").entries, &@import("lib_host.zig").entries, &@import("lib_io.zig").entries, &@import("lib_fs.zig").entries, &@import("lib_net.zig").entries, &@import("lib_proc.zig").entries, &@import("lib_zip.zig").entries, &@import("lib_time.zig").entries, &@import("lib_json.zig").entries, &@import("interop.zig").entries, &@import("lib_crypto.zig").entries, &@import("lib_flat.zig").entries, &@import("lib_facts.zig").entries, &@import("pool.zig").entries };
 
 fn findEntry(name: []const u8) ?*const Entry {
     inline for (all_tables) |t| {
@@ -61,7 +61,7 @@ fn findEntry(name: []const u8) ?*const Entry {
 pub var impl_ns: *value.Namespace = undefined;
 
 /// Each table's effects (ns_image.zig): in all_tables' order.
-const policies = [_]@import("ns_image.zig").Policy{ .pure, .pure, .pure, .listed, .pure, .pure, .all, .all, .listed, .pure, .all, .all, .all, .pure, .all, .pure, .pure, .pure, .all, .all };
+const policies = [_]@import("ns_image.zig").Policy{ .pure, .pure, .pure, .listed, .pure, .pure, .all, .all, .listed, .pure, .all, .all, .all, .pure, .all, .pure, .pure, .pure, .all, .all, .all };
 
 pub fn init() !void {
     impl_ns = try ns.findOrCreateNs(try ns.intern(null, "snabb.impl"));

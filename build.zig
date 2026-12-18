@@ -58,6 +58,7 @@ pub fn build(b: *std.Build) void {
     const virke = b.dependency("virke", .{ .target = target, .optimize = optimize, .tracy = tracy });
     mod.addImport("sys", virke.module("sys"));
     mod.addImport("trace", virke.module("trace"));
+    mod.addImport("facts", virke.module("facts"));
     mod.addImport("regex_engine", regex_engine_mod);
     mod.addOptions("build_options", build_opts);
     if (enable_sqlite) addCDeps(b, mod, sqlite_dir, cdeps);
@@ -92,6 +93,7 @@ pub fn build(b: *std.Build) void {
     });
     embed_mod.addImport("sys", virke.module("sys"));
     embed_mod.addImport("trace", virke.module("trace"));
+    embed_mod.addImport("facts", virke.module("facts"));
     embed_mod.addImport("regex_engine", regex_engine_mod);
     embed_mod.addOptions("build_options", build_opts);
     if (enable_sqlite) addCDeps(b, embed_mod, sqlite_dir, cdeps);
@@ -127,6 +129,7 @@ pub fn build(b: *std.Build) void {
     });
     bench_mod.addImport("sys", virke.module("sys"));
     bench_mod.addImport("trace", virke.module("trace"));
+    bench_mod.addImport("facts", virke.module("facts"));
     bench_mod.addImport("regex_engine", regex_engine_mod);
     bench_mod.addOptions("build_options", build_opts);
     if (enable_sqlite) addCDeps(b, bench_mod, sqlite_dir, cdeps);

@@ -500,6 +500,134 @@ fn bad(p: []const u8) E {
     return err.throwf(.IOException, "{s}: not a snabb.flat file", .{p});
 }
 
+/// Encodes plain EDN value `v` into an owned FBBFLAT1 byte slice (for virke.facts flat_blob).
+pub fn encodeToAlloc(alloc: std.mem.Allocator, v: Value) E![]u8 {
+    var w: Writer = .{};
+    defer w.deinit();
+    try w.encode(v);
+    const h = Header{
+        .magic = magic,
+        .data_len = w.data.items.len,
+        .relocs_n = w.relocs.items.len,
+        .syms_len = w.syms.items.len,
+        .syms_n = w.syms_n,
+    };
+    const reloc_bytes = std.mem.sliceAsBytes(w.relocs.items);
+    const total = header_bytes + w.data.items.len + reloc_bytes.len + w.syms.items.len;
+    const out = alloc.alloc(u8, total) catch return oom();
+    @memset(out[0..header_bytes], 0);
+    @memcpy(out[0..@sizeOf(Header)], std.mem.asBytes(&h));
+    var p: usize = header_bytes;
+    @memcpy(out[p .. p + w.data.items.len], w.data.items);
+    p += w.data.items.len;
+    @memcpy(out[p .. p + reloc_bytes.len], reloc_bytes);
+    p += reloc_bytes.len;
+    @memcpy(out[p .. p + w.syms.items.len], w.syms.items);
+    return out;
+}
+
+/// Decodes a self-contained FBBFLAT1 frame from a read-only segment slice into an
+/// 8-byte-aligned buffer allocated from `arena_alloc` (creating 0 kernel VMAs!).
+pub fn decodeFromSlice(arena_alloc: std.mem.Allocator, blob: []const u8) E!Value {
+    if (blob.len < header_bytes + 8) return bad("facts-blob");
+    const h = std.mem.bytesToValue(Header, blob[0..@sizeOf(Header)]);
+    if (!std.mem.eql(u8, &h.magic, &magic)) return bad("facts-blob");
+    const relocs_at = header_bytes + h.data_len;
+    const syms_at = relocs_at + 8 * h.relocs_n;
+    if (h.data_len % 8 != 0 or syms_at + h.syms_len != blob.len) return bad("facts-blob");
+
+    const data = arena_alloc.alignedAlloc(u8, .@"8", @intCast(h.data_len)) catch return oom();
+    @memcpy(data, blob[header_bytes..][0..@intCast(h.data_len)]);
+    const words: [*]u64 = @ptrCast(@alignCast(data.ptr));
+
+    const names = gpa.alloc(*value.Symbol, @intCast(h.syms_n)) catch return oom();
+    defer gpa.free(names);
+    var s = blob[@intCast(syms_at)..][0..@intCast(h.syms_len)];
+    for (names) |*n| {
+        if (s.len < 8) return bad("facts-blob");
+        const nl = std.mem.readInt(u32, s[0..4], .little);
+        const ml = std.mem.readInt(u32, s[4..8], .little);
+        s = s[8..];
+        const nsl: usize = if (nl == std.math.maxInt(u32)) 0 else nl;
+        if (s.len < nsl + ml) return bad("facts-blob");
+        n.* = try ns.intern(if (nl == std.math.maxInt(u32)) null else s[0..nsl], s[nsl..][0..ml]);
+        s = s[nsl + ml ..];
+    }
+
+    const relocs: [*]align(1) const u64 = @ptrCast(blob[@intCast(relocs_at)..].ptr);
+    const base = @intFromPtr(data.ptr);
+    for (relocs[0..@intCast(h.relocs_n)]) |r| {
+        const wi: usize = @intCast(r >> 2);
+        if (wi >= h.data_len / 8) return bad("facts-blob");
+        const x = words[wi];
+        words[wi] = switch (r & 3) {
+            kind_obj => if (x < h.data_len) base + x else return bad("facts-blob"),
+            kind_kw => if (x < names.len) (try ns.keywordSym(names[@intCast(x)])).bits() else return bad("facts-blob"),
+            kind_sym => if (x < names.len) Value.fromObj(names[@intCast(x)]).bits() else return bad("facts-blob"),
+            else => return bad("facts-blob"),
+        };
+    }
+    return Value.from(words[0]);
+}
+
+/// Deep-clones a plain EDN value onto snabb's GC-managed Immix heap so it
+/// outlives any temporary flat buffer or closed virke.facts segment mapping.
+pub fn cloneToHeap(v: Value) E!Value {
+    if (!v.isObj()) return v;
+    const coll = @import("coll.zig");
+    const seq = @import("seq.zig");
+    switch (v.obj().tag) {
+        .keyword, .symbol => return v, // interned in permanent heap
+        .long => return num.makeLong(v.as(value.Long).v),
+        .double => return num.makeDouble(v.as(value.Double).v),
+        .string => return str.fromBytes(v.as(value.Str).bytes()),
+        .vector => {
+            const n = coll.vecCount(v);
+            const items = gpa.alloc(Value, n) catch return oom();
+            defer gpa.free(items);
+            for (0..n) |i| items[i] = try cloneToHeap(coll.vecNth(v, @intCast(i)));
+            return coll.vectorFrom(items);
+        },
+        .array_map, .shape_map, .hash_map, .sorted_map => {
+            const kvs_in = try coll.mapKvs(v);
+            const kvs_out = gpa.alloc(Value, kvs_in.len) catch return oom();
+            defer gpa.free(kvs_out);
+            for (kvs_in, 0..) |x, i| kvs_out[i] = try cloneToHeap(x);
+            return coll.mapFromKvs(kvs_out, false);
+        },
+        .hash_set, .sorted_set => {
+            const sm = if (v.is(.hash_set)) v.as(value.HashSet).map else v.as(value.SortedSet).map;
+            const kvs_in = try coll.mapKvs(sm);
+            var s = coll.empty_set;
+            var i: usize = 0;
+            while (i < kvs_in.len) : (i += 2) {
+                s = try coll.setConj(s, try cloneToHeap(kvs_in[i]));
+            }
+            return s;
+        },
+        .list, .cons => {
+            var tmp: std.ArrayListUnmanaged(Value) = .empty;
+            defer tmp.deinit(gpa);
+            var cur = try seq.seq(v);
+            while (cur != .nil) {
+                tmp.append(gpa, try cloneToHeap(try seq.first(cur))) catch return oom();
+                cur = try seq.next(cur);
+            }
+            return coll.listFrom(tmp.items);
+        },
+        else => return v,
+    }
+}
+
+/// Decodes a self-contained FBBFLAT1 frame directly onto snabb's Immix heap
+/// (0 kernel VMAs, 100% GC-managed, survives facts/close!).
+pub fn decodeToHeap(blob: []const u8) E!Value {
+    var tmp_arena = std.heap.ArenaAllocator.init(gpa);
+    defer tmp_arena.deinit();
+    const raw = try decodeFromSlice(tmp_arena.allocator(), blob);
+    return cloneToHeap(raw);
+}
+
 pub const entries = [_]Entry{
     .{ .name = "snabb.flat/write", .f = writeF },
     .{ .name = "snabb.flat/read", .f = readF },
