@@ -26,11 +26,13 @@ pub fn build(b: *std.Build) void {
     // trace module. docs/zig-perf-tooling.html in ~/guix.
     const prof = @import("virke").profileOption(b);
     const tracy = b.option(bool, "tracy", "Tracy zones (virke's trace module)") orelse false;
+    const sim_mode = b.option(bool, "sim", "Build snabb-sim linked with virke.sim and snabb.sim namespace (default false)") orelse false;
     const cdeps = b.option([]const u8, "cdeps", "prebuilt libsnabbc.a (zig build cdeps) to link instead of compiling SQLite");
     const link_libc = enable_sqlite;
 
     const build_opts = b.addOptions();
     build_opts.addOption(bool, "sqlite", enable_sqlite);
+    build_opts.addOption(bool, "sim", sim_mode);
 
     // Public pure-Zig regex engine module for embedders (Tern's search).
     const regex_engine_mod = b.addModule("regex_engine", .{
@@ -55,14 +57,16 @@ pub fn build(b: *std.Build) void {
     // sys, the posix wrappers, is virke's (github.com/doueng/virke), shared
     // with Tern, segel and skal; build.zig.zon pins it. trace is its Tracy
     // toggle, empty without -Dtracy.
-    const virke = b.dependency("virke", .{ .target = target, .optimize = optimize, .tracy = tracy });
+    const virke = b.dependency("virke", .{ .target = target, .optimize = optimize, .tracy = tracy, .sim = sim_mode });
     mod.addImport("sys", virke.module("sys"));
+    mod.addImport("sim", virke.module("sim"));
     mod.addImport("trace", virke.module("trace"));
     mod.addImport("facts", virke.module("facts"));
     mod.addImport("regex_engine", regex_engine_mod);
     mod.addOptions("build_options", build_opts);
     if (enable_sqlite) addCDeps(b, mod, sqlite_dir, cdeps);
-    const exe = b.addExecutable(.{ .name = "snabb", .root_module = mod, .linkage = .static });
+    const bin_name: []const u8 = if (sim_mode) "snabb-sim" else "snabb";
+    const exe = b.addExecutable(.{ .name = bin_name, .root_module = mod, .linkage = .static });
     // build/snabb is the runtime with its core image appended (runtime/image.zig):
     // the raw binary boots from core.clj and saves the image, which then
     // goes on the end of a copy, padded so it starts on a 64K boundary.
@@ -74,8 +78,8 @@ pub fn build(b: *std.Build) void {
         const join = b.addSystemCommand(&.{ "sh", "-c", "cp \"$1\" \"$3\" && chmod u+w \"$3\" && truncate -s %65536 \"$3\" && cat \"$2\" >> \"$3\"", "_" });
         join.addArtifactArg(exe);
         join.addFileArg(img);
-        const out = join.addOutputFileArg("snabb");
-        const install = b.addInstallFileWithDir(out, .prefix, "snabb");
+        const out = join.addOutputFileArg(bin_name);
+        const install = b.addInstallFileWithDir(out, .prefix, bin_name);
         b.getInstallStep().dependOn(&install.step);
     } else {
         const install = b.addInstallArtifact(exe, .{ .dest_dir = .{ .override = .prefix } });
@@ -92,6 +96,7 @@ pub fn build(b: *std.Build) void {
         .stack_protector = false,
     });
     embed_mod.addImport("sys", virke.module("sys"));
+    embed_mod.addImport("sim", virke.module("sim"));
     embed_mod.addImport("trace", virke.module("trace"));
     embed_mod.addImport("facts", virke.module("facts"));
     embed_mod.addImport("regex_engine", regex_engine_mod);
@@ -128,6 +133,7 @@ pub fn build(b: *std.Build) void {
         .omit_frame_pointer = false,
     });
     bench_mod.addImport("sys", virke.module("sys"));
+    bench_mod.addImport("sim", virke.module("sim"));
     bench_mod.addImport("trace", virke.module("trace"));
     bench_mod.addImport("facts", virke.module("facts"));
     bench_mod.addImport("regex_engine", regex_engine_mod);

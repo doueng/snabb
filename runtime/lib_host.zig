@@ -4,6 +4,7 @@
 //! equality and hashing come from the record machinery.
 const std = @import("std");
 const sys = @import("sys");
+const lib_sim = @import("lib_sim.zig");
 const value = @import("value.zig");
 const heap = @import("heap.zig");
 const err = @import("err.zig");
@@ -86,7 +87,11 @@ pub fn parseUuid(s: []const u8) E!?Value {
 
 pub fn randomUuid() E!Value {
     var bytes: [16]u8 = undefined;
-    sys.io().random(&bytes);
+    if (lib_sim.isActive()) {
+        lib_sim.randUuidBytes(&bytes);
+    } else {
+        sys.io().random(&bytes);
+    }
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     return uuidOfBytes(bytes);
@@ -412,7 +417,11 @@ fn randomBytes(args: []Value) E!Value {
     const a = try heap.alloc(value.Array, @as(usize, @intCast(n)));
     a.kind = 2;
     a.len = @intCast(n);
-    sys.io().random(a.bytes());
+    if (lib_sim.isActive()) {
+        lib_sim.randCryptoBytes(a.bytes());
+    } else {
+        sys.io().random(a.bytes());
+    }
     return Value.fromObj(a);
 }
 

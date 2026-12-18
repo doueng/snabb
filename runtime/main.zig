@@ -101,6 +101,7 @@ pub const embedded_libs = [_]Lib{
     .{ .name = "babashka.wait", .src = lib("clj/babashka_wait.clj") },
     .{ .name = "babashka.tasks", .src = lib("clj/tasks.clj") },
     .{ .name = "babashka.ffi", .src = lib("clj/ffi.clj") },
+    .{ .name = "snabb.sim", .src = lib("clj/sim.clj") },
     .{ .name = "clojure.test.check.random", .src = lib("clj/test_check_random.clj") },
     .{ .name = "clojure.test.check.rose-tree", .src = lib("clj/test_check_rose_tree.clj") },
     .{ .name = "clojure.test.check.generators", .src = lib("clj/test_check_generators.clj") },

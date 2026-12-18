@@ -226,6 +226,7 @@ fn oom() E {
 /// redirects are followed and nothing is decompressed, as HttpClient does.
 fn httpSend(args: []Value) E!Value {
     try arity(args, 4, "http-send*");
+    try @import("lib_sim.zig").guardSyscall("http-send*");
     const method_name = try strArg(args[0], "method");
     const method = std.meta.stringToEnum(std.http.Method, method_name) orelse
         return err.throwf(.IllegalArgumentException, "invalid method: {s}", .{method_name});
@@ -475,6 +476,7 @@ fn waitFd(fd: posix.fd_t, events: i16, ms: i32) E!bool {
 /// timeout (0 waits as long as the system does).
 fn sockConnect(args: []Value) E!Value {
     try arity(args, 3, "sock-connect*");
+    try @import("lib_sim.zig").guardSyscall("sock-connect*");
     const host = try strArg(args[0], "host");
     const port_l = try num.toLong(args[1]);
     if (port_l < 0 or port_l > 65535) return err.throwf(.IllegalArgumentException, "port out of range:{d}", .{port_l});
@@ -588,6 +590,7 @@ fn sockClose(args: []Value) E!Value {
 /// socket at path, blocking; SocketException when nothing listens there.
 fn sockConnectUnix(args: []Value) E!Value {
     try arity(args, 1, "sock-connect-unix*");
+    try @import("lib_sim.zig").guardSyscall("sock-connect-unix*");
     const path = try strArg(args[0], "path");
     const addr = Address.initUnix(path) catch return err.throwf(.SocketException, "Unix domain path too long", .{});
     const fd = sys.socket(posix.AF.UNIX, posix.SOCK.STREAM | posix.SOCK.CLOEXEC, 0) catch
@@ -606,6 +609,7 @@ fn sockConnectUnix(args: []Value) E!Value {
 /// domain socket made at path; BindException when path exists, as Java's.
 fn sockListenUnix(args: []Value) E!Value {
     try arity(args, 2, "sock-listen-unix*");
+    try @import("lib_sim.zig").guardSyscall("sock-listen-unix*");
     const path = try strArg(args[0], "path");
     const addr = Address.initUnix(path) catch return err.throwf(.SocketException, "Unix domain path too long", .{});
     const fd = sys.socket(posix.AF.UNIX, posix.SOCK.STREAM | posix.SOCK.CLOEXEC, 0) catch
@@ -624,6 +628,7 @@ fn sockListenUnix(args: []Value) E!Value {
 /// SO_REUSEADDR as Java's ServerSocket sets it.
 fn sockListen(args: []Value) E!Value {
     try arity(args, 3, "sock-listen*");
+    try @import("lib_sim.zig").guardSyscall("sock-listen*");
     const host = try strArg(args[0], "host");
     const port_l = try num.toLong(args[1]);
     if (port_l < 0 or port_l > 65535) return err.throwf(.IllegalArgumentException, "Port value out of range: {d}", .{port_l});

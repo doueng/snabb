@@ -838,6 +838,7 @@ fn objKey(v: Value) usize {
 /// (fiber-spawn* f daemon? convey?) -> the new fiber's id; f runs in it.
 fn spawnF(args: []Value) E!Value {
     try arity(args, 3, "fiber-spawn*");
+    try @import("lib_sim.zig").guardThread();
     return num.makeLong(try spawn(.thunk, args[0], args[1].truthy(), args[2].truthy()));
 }
 
@@ -847,6 +848,11 @@ fn spawnF(args: []Value) E!Value {
 fn parkF(args: []Value) E!Value {
     if (args.len != 2 and args.len != 3) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: fiber-park*", .{args.len});
     const ms = try num.toLong(args[1]);
+    const lib_sim = @import("lib_sim.zig");
+    if (lib_sim.isActive() and ms >= 0) {
+        lib_sim.advanceMs(@intCast(ms));
+        return @import("ns.zig").kw("timeout");
+    }
     const w = if (args.len == 3 and args[2].truthy()) try parkInterruptibly(objKey(args[0]), ms, "") else try park(objKey(args[0]), -1, 0, ms);
     return @import("ns.zig").kw(if (w == .timeout) "timeout" else "unparked");
 }
