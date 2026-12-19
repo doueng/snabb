@@ -618,6 +618,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
 test {
     _ = @import("memcap.zig");
     _ = @import("uring.zig");
+    _ = @import("lib_crypto.zig");
     _ = @import("lib_facts.zig");
     _ = @import("lib_time.zig");
 }

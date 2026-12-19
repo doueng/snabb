@@ -371,6 +371,11 @@
  :core-vars-redef-identity {:value "[true 2]", :out "", :exit 0},
  :core-vars-unmap-redef {:value "[1 2]", :out "", :exit 0},
  :core-volatile {:value "[2 9]", :out "", :exit 0},
+ :crypto-streaming-digest-and-mac
+ {:value
+  "[\"cf76cca4e0f874d508f7e40fb84abc5789ca5f96c1e54e064f3be302766a59fc15a2efb7ffcc9692d13b906b2fe5a0215520d5e232ac69c754f2addb069580de\" \"2d408a0717ec188158278a796c689044361dc6fdde28d6f04973b80896e1823975cdbf12eb63f9e0591328ee235d80e9b5bf1aa6a44f4617ff3caf6400eb172d\" \"54841f7b8f803207e054db09d19322613c9b0d68c1ab01d3f3f2053c5f4c009000635cc00a8f4ba6e96930f9131c3f775551946ffa283da01becfa495dc08436\" \"java.lang.IllegalArgumentException\" \"java.lang.ArrayIndexOutOfBoundsException\" \"java.lang.IllegalStateException\" \"1f5169d4e0ca45908876d23d48786ca5d106e6df01d0f489c5b2e282cfcc0043\" \"78da91511e675587f5b9df78bedebaf5560da2abb88162ee875dcdf744951d9e\" \"2fb39898cf6b5cadbde2377d14dbc7331caaf0825d59106d090deeb785aaa389\" \"java.lang.IllegalArgumentException\"]",
+  :out "",
+  :exit 0},
  :effects-arrays-fill-copy
  {:value
   "[[3 3 -1 -1 -1 3 3 3 3 3] [7 7 7 7 7] [:k :k :k :k] [\"a\" \"z\"] [3 3 0 0 0] [7 7] [1.5 0.0 0.0] [true false] [\\a \\b \\ ] [\"z\" nil] byte/1 [\"java.lang.IllegalArgumentException\" \"fromIndex(5) > toIndex(2)\"] [\"java.lang.ArrayIndexOutOfBoundsException\" \"Array index out of range: -1\"] [\"java.lang.ArrayIndexOutOfBoundsException\" \"Array index out of range: 11\"] \"java.lang.ArrayIndexOutOfBoundsException\" [\"java.lang.IllegalArgumentException\" \"3 > 2\"] [0 9 9 0 499998]]",

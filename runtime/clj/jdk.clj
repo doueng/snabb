@@ -2034,30 +2034,30 @@
 (intern 'snabb.impl 'system-in (new* BufferedInputStream (new* StdinStream (volatile! 0))))
 
 ;; ---------------------------------------------------------------- security
-;; MessageDigest, Mac, SecretKeyFactory (PBKDF2) on lib_crypto.zig. A
-;; digest gathers its input and hashes it whole at digest.
+;; MessageDigest, Mac, SecretKeyFactory (PBKDF2) on lib_crypto.zig. Both
+;; MessageDigest and Mac stream directly into std.crypto state stored in a
+;; fixed-size byte[] so hashing large inputs uses O(1) memory.
 
 (defn- bytes-of [x] (if (string? x) (.getBytes x) x))
 
 (defn- bytes-range [bs off len] (java.util.Arrays/copyOfRange bs off (+ off len)))
 
-(defn- gathered [chunks] (byte-array (mapcat seq chunks)))
-
-(defhost MessageDigest "java.security.MessageDigest" [alg chunks]
+(defhost MessageDigest "java.security.MessageDigest" [alg state]
   {}
-  (update [_ x] (vswap! chunks conj (if (int? x) (byte-array [x]) (bytes-of x))) nil)
-  (update [_ bs off len] (vswap! chunks conj (bytes-range bs off len)) nil)
-  (digest [_] (let [d (snabb.impl/digest* alg (gathered @chunks))] (vreset! chunks []) d))
+  (update [_ x] (snabb.impl/digest-update* state x) nil)
+  (update [_ bs off len] (snabb.impl/digest-update* state bs off len) nil)
+  (digest [_] (snabb.impl/digest-final* state))
   (digest [this bs] (.update this bs) (.digest this))
-  (reset [_] (vreset! chunks []) nil)
+  (reset [_] (snabb.impl/digest-reset* state) nil)
+  (clone [_] (new* MessageDigest alg (aclone state)))
   (getAlgorithm [_] alg)
   (getDigestLength [_] (snabb.impl/digest-length* alg))
   (toString [_] (str alg " Message Digest from SUN")))
 
 (snabb.impl/host-statics!*
  MessageDigest
- {"getInstance" (fn ([alg] (snabb.impl/digest-length* alg) (new* MessageDigest alg (volatile! [])))
-                    ([alg _provider] (snabb.impl/digest-length* alg) (new* MessageDigest alg (volatile! []))))
+ {"getInstance" (fn ([alg] (new* MessageDigest alg (snabb.impl/digest-init* alg)))
+                    ([alg _provider] (new* MessageDigest alg (snabb.impl/digest-init* alg))))
   "isEqual" (fn [a b] (java.util.Arrays/equals a b))})
 
 (defhost DigestOutputStream "java.security.DigestOutputStream" [out md]
@@ -2085,24 +2085,39 @@
   (getAlgorithm [_] alg)
   (getFormat [_] "RAW"))
 
+(defn- mac-cur [st]
+  (or (:cur @st) (throw (IllegalStateException. "MAC not initialized"))))
+
+(defn- mac-reset! [st]
+  (when-let [{:keys [init cur]} @st]
+    (System/arraycopy init 0 cur 0 (alength init)))
+  nil)
+
 (defhost Mac "javax.crypto.Mac" [alg st]
   {}
-  ;; st: {:key bytes :chunks [...]}
-  (init [_ key] (vreset! st {:key (.getEncoded key) :chunks []}) nil)
-  (init [_ key _params] (vreset! st {:key (.getEncoded key) :chunks []}) nil)
-  (update [_ x] (vswap! st update :chunks conj (if (int? x) (byte-array [x]) (bytes-of x))) nil)
-  (update [_ bs off len] (vswap! st update :chunks conj (bytes-range bs off len)) nil)
+  ;; st: nil or {:init bytes :cur bytes}
+  (init [_ key]
+    (let [s (snabb.impl/hmac-init* alg (.getEncoded key))]
+      (vreset! st {:init s :cur (aclone s)})
+      nil))
+  (init [this key _params] (.init this key))
+  (update [_ x] (snabb.impl/hmac-update* (mac-cur st) x) nil)
+  (update [_ bs off len] (snabb.impl/hmac-update* (mac-cur st) bs off len) nil)
   (doFinal [_]
-    (when-not (:key @st) (throw (IllegalStateException. "MAC not initialized")))
-    (let [r (snabb.impl/hmac* alg (:key @st) (gathered (:chunks @st)))] (vswap! st assoc :chunks []) r))
+    (let [r (snabb.impl/hmac-final* (mac-cur st))]
+      (mac-reset! st)
+      r))
   (doFinal [this bs] (.update this bs) (.doFinal this))
-  (reset [_] (vswap! st assoc :chunks []) nil)
+  (reset [_] (mac-reset! st))
+  (clone [_]
+    (new* Mac alg (volatile! (when-let [{:keys [init cur]} @st]
+                               {:init (aclone init) :cur (aclone cur)}))))
   (getAlgorithm [_] alg)
-  (getMacLength [_] (alength (snabb.impl/hmac* alg (byte-array 0) (byte-array 0)))))
+  (getMacLength [_] (snabb.impl/hmac-length* alg)))
 
 (snabb.impl/host-statics!*
  Mac
- {"getInstance" (fn [alg] (snabb.impl/hmac* alg (byte-array 0) (byte-array 0)) (new* Mac alg (volatile! {})))})
+ {"getInstance" (fn [alg] (snabb.impl/hmac-length* alg) (new* Mac alg (volatile! nil)))})
 
 (defhost PBEKeySpec "javax.crypto.spec.PBEKeySpec" [pw salt iterations bits]
   {:new (fn ([pw] (new* PBEKeySpec pw nil 0 0))
@@ -2126,7 +2141,7 @@
 (snabb.impl/host-statics!*
  SecretKeyFactory
  {"getInstance" (fn [alg]
-                    (when-not (and (.startsWith (str alg) "PBKDF2With") (snabb.impl/hmac* (subs alg 10) (byte-array 0) (byte-array 0)))
+                    (when-not (and (.startsWith (str alg) "PBKDF2With") (snabb.impl/hmac-length* (subs alg 10)))
                       (throw (java.security.NoSuchAlgorithmException. (str alg " SecretKeyFactory not available"))))
                     (new* SecretKeyFactory alg))})
 

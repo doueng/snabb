@@ -784,4 +784,9 @@
   :layer :core,
   :program
   "(let [rows (repeat 47 [\"ab\" \"cde\" \"f\"])] [(apply map (fn [& cells] (apply max (map count cells))) rows) (apply map vector (repeat 18 [1 2])) (apply mapv + (range 20) (repeat 19 (range 3))) (apply mapcat list (repeat 20 [:x])) (apply map list (conj (vec (repeat 17 [1 2 3])) [9]))])",
-  :tags #{:seqs}}]
+  :tags #{:seqs}}
+ {:id :crypto-streaming-digest-and-mac,
+  :layer :builtins,
+  :program
+  "(let [hex #(apply str (map (fn [b] (format \"%02x\" (bit-and b 0xff))) %)) md (java.security.MessageDigest/getInstance \"SHA-512\") buf (byte-array 65536) _ (dotimes [_ 128] (.update md buf 0 65536)) big-sha (hex (.digest md)) _ (do (.update md (.getBytes \"hello\") 1 3) (.reset md) (.update md (byte 97))) c (.clone md) _ (do (.update md (.getBytes \"b\")) (.update c (.getBytes \"c\"))) ab (hex (.digest md)) ac (hex (.digest c)) oob (try (.update md (byte-array 3) 2 5) :ok (catch Throwable e (.getName (class e)))) neg (try (.update md (byte-array 3) -1 1) :ok (catch Throwable e (.getName (class e)))) m (javax.crypto.Mac/getInstance \"HmacSHA256\") uninit (try (.update m (byte 1)) :ok (catch Throwable e (.getName (class e)))) _ (.init m (javax.crypto.spec.SecretKeySpec. (.getBytes \"k\") \"HmacSHA256\")) _ (dotimes [_ 128] (.update m buf 0 65536)) big-mac (hex (.doFinal m)) mc (.clone m) _ (do (.update m (.getBytes \"ab\") 0 1) (.update mc (.getBytes \"ab\") 1 1)) m1 (hex (.doFinal m)) m2 (hex (.doFinal mc)) m-bad (try (.update m (byte-array 3) 2 5) :ok (catch Throwable e (.getName (class e))))] [big-sha ab ac oob neg uninit big-mac m1 m2 m-bad])",
+  :tags #{:interop}}]
