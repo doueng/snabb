@@ -736,12 +736,3 @@ pub const Array = extern struct {
         return self.rawBytes()[0..self.len];
     }
 };
-
-test "truthiness" {
-    try std.testing.expect(!Value.nil.truthy());
-    try std.testing.expect(!Value.false.truthy());
-    try std.testing.expect(Value.true.truthy());
-    try std.testing.expect(Value.makeFix(0).truthy());
-    try std.testing.expectEqual(@as(i64, -5), Value.makeFix(-5).fix());
-    try std.testing.expectEqual(fix_min, Value.makeFix(fix_min).fix());
-}

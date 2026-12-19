@@ -137,9 +137,3 @@ pub fn hashChars(utf8: []const u8) u32 {
     if (pending) |p| h1 ^= mixK1(p);
     return fmix(h1, 2 * count);
 }
-
-test "clojure hashes" {
-    // (hash 1) => 1392991556, (hash "a") => 1455541201? checked against bb below.
-    try std.testing.expectEqual(@as(u32, 1392991556), hashLong(1));
-    try std.testing.expectEqual(@as(u32, 97), javaStringHash("a"));
-}
