@@ -631,6 +631,12 @@ fn inNs(args: []Value) E!Value {
     return Value.fromObj(n);
 }
 
+/// clojure.core's public var named s, if any.
+fn coreVar(s: *value.Symbol) ?Value {
+    const v = ns.data(ns.core).mappings.get(s) orelse return null;
+    return if (v.is(.var_) and !v.as(value.Var).private) v else null;
+}
+
 /// Mappings of ns as a map; which: 0 publics, 1 interns, 2 all, 3 refers.
 fn nsTable(n: *value.Namespace, which: u8) E!Value {
     var m = coll.empty_map;
@@ -681,8 +687,8 @@ fn nsTable(n: *value.Namespace, which: u8) E!Value {
         for (c.mappings.keys, c.mappings.vals) |k, v| {
             const s = k orelse continue;
             if (!v.is(.var_) or v.as(value.Var).private) continue;
-            // SCI lists clojure.core's publics even when :exclude hides them.
-            if (d.mappings.get(s) != null) continue;
+            // Names :exclude or ns-unmap hid are not listed (bb 1.13.230).
+            if (d.mappings.get(s) != null or d.excludes.get(s) != null) continue;
             m = try coll.mapAssoc(m, Value.fromObj(s), v);
         }
     }
@@ -767,12 +773,17 @@ fn nsUnmap(args: []Value) E!Value {
     const n = try theNs(args[0]);
     const s = args[1].as(value.Symbol);
     const d = ns.data(n);
-    // Like SCI: only the namespace's own mapping goes; clojure.core's
-    // implicit refers stay, and a default class import is hidden.
+    // Like SCI (bb 1.13.230): the namespace's own mapping goes and so
+    // does clojure.core's implicit refer of the name; a default class
+    // import is hidden.
     const had = d.mappings.get(s.base) != null;
     try d.mappings.remove(s.base);
-    if (!had and n != ns.core and ns.data(ns.core).mappings.get(s.base) == null and classes.byName(ns.symName(args[1])) != null) {
-        try d.excludes.put(s.base, .true);
+    if (n != ns.core) {
+        if (coreVar(s.base) != null) {
+            try d.excludes.put(s.base, .true);
+        } else if (!had and ns.data(ns.core).mappings.get(s.base) == null and classes.byName(ns.symName(args[1])) != null) {
+            try d.excludes.put(s.base, .true);
+        }
     }
     return .nil;
 }
@@ -804,7 +815,15 @@ fn referStar(args: []Value) E!Value {
     const exclude = try rt.get(opts, try ns.kw("exclude"), .nil);
     const rename = try rt.get(opts, try ns.kw("rename"), .nil);
     if (from == ns.core and only == .nil) {
-        // (:refer-clojure :exclude [...]) keeps the implicit refer.
+        // (:refer-clojure :exclude [...]) keeps the implicit refer, its
+        // filters replacing earlier ones: what an earlier :exclude or
+        // ns-unmap hid comes back unless excluded again.
+        var kept: ns.SymTable = .{};
+        for (cur.excludes.keys, cur.excludes.vals) |k, v| {
+            const s = k orelse continue;
+            if (coreVar(s) == null) try kept.put(s, v);
+        }
+        cur.excludes = kept;
         if (exclude != .nil) for (try seq.toSlice(exclude)) |s| try cur.excludes.put(s.as(value.Symbol).base, .true);
         if (rename != .nil) {
             const kvs = try coll.mapKvs(rename);
@@ -817,8 +836,12 @@ fn referStar(args: []Value) E!Value {
         }
         return .nil;
     }
-    // SCI ignores :only for clojure.core: its implicit refer stays.
-    if (from == ns.core and only != .nil) return .nil;
+    // SCI ignores :only for clojure.core: its implicit refer stays, and
+    // the names :only lists come back if ns-unmap hid them.
+    if (from == ns.core and only != .nil) {
+        for (try seq.toSlice(only)) |s| try cur.excludes.remove(s.as(value.Symbol).base);
+        return .nil;
+    }
     const pubs = try nsTable(from, 0);
     const kvs = try coll.mapKvs(pubs);
     var i: usize = 0;
