@@ -1203,9 +1203,12 @@ fn watchF(args: []Value) E!Value {
         if (note.magic != wire_mod.WIRE_MAGIC) break;
         h.rd.refresh() catch {};
 
-        // Emit all datoms with tx_seq > last_tx_seq.
+        // Emit all datoms with tx_seq > the floor seen before this note.
+        // Sealed T-logs are in time order, not tx_seq order, so the floor is
+        // fixed for the whole scan and the new maximum is kept aside.
         const EmitCtx = struct {
             h: *ReaderHandle,
+            floor_seq: u64,
             last_seq: *u64,
             attrs_v: Value,
             cb_fn: Value,
@@ -1214,8 +1217,8 @@ fn watchF(args: []Value) E!Value {
             failed: ?E = null,
             fn onDatom(c: *@This(), rd: reader_mod.ResolvedDatom) bool {
                 if (c.delivered.* >= c.max_events) return false;
-                if (rd.datom.tx_seq <= c.last_seq.*) return true;
-                c.last_seq.* = rd.datom.tx_seq;
+                if (rd.datom.tx_seq <= c.floor_seq) return true;
+                if (rd.datom.tx_seq > c.last_seq.*) c.last_seq.* = rd.datom.tx_seq;
                 const m = resolvedToMap(c.h, rd) catch |e| {
                     c.failed = e;
                     return false;
@@ -1237,6 +1240,7 @@ fn watchF(args: []Value) E!Value {
         };
         var ec = EmitCtx{
             .h = h,
+            .floor_seq = last_tx_seq,
             .last_seq = &last_tx_seq,
             .attrs_v = attrs_v,
             .cb_fn = cb_fn,
