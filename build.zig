@@ -132,8 +132,25 @@ pub fn build(b: *std.Build) void {
         .strip = false,
         .omit_frame_pointer = false,
     });
+    // sim imports alloc, and so does the harness: a file belongs to one
+    // module, so both get this one, in the bench's mode.
+    const bench_opts: std.Build.Module.CreateOptions = .{
+        .target = target,
+        .optimize = .ReleaseSafe,
+        .link_libc = link_libc,
+        .strip = false,
+        .omit_frame_pointer = false,
+    };
+    var alloc_opts = bench_opts;
+    alloc_opts.root_source_file = virke.path("src/alloc.zig");
+    const bench_alloc = b.createModule(alloc_opts);
+    var sim_opts = bench_opts;
+    sim_opts.root_source_file = virke.path("src/sim.zig");
+    const bench_sim = b.createModule(sim_opts);
+    bench_sim.addImport("sys", virke.module("sys"));
+    bench_sim.addImport("alloc", bench_alloc);
     bench_mod.addImport("sys", virke.module("sys"));
-    bench_mod.addImport("sim", virke.module("sim"));
+    bench_mod.addImport("sim", bench_sim);
     bench_mod.addImport("trace", virke.module("trace"));
     bench_mod.addImport("facts", virke.module("facts"));
     bench_mod.addImport("regex_engine", regex_engine_mod);
@@ -147,6 +164,7 @@ pub fn build(b: *std.Build) void {
         .link_libc = link_libc,
         .imports = &.{.{ .name = "snabb", .module = bench_mod }},
         .sizes = &.{.{ .name = "snabb", .artifact = exe }},
+        .alloc = bench_alloc,
     });
 }
 
