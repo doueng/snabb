@@ -1,6 +1,6 @@
-//! java.util.zip's streams (clj/jdk.clj) on whole byte arrays, using Zig's
-//! pure-Zig std.compress.flate (raw deflate + manual gzip/zlib headers &
-//! trailers) with Java's semantics and messages.
+//! java.util.zip's streams (clj/jdk.clj) on whole byte arrays: inflate with
+//! Zig's std.compress.flate, deflate with zlib's algorithm (deflate.zig),
+//! gzip/zlib headers and trailers by hand, with Java's semantics and messages.
 const std = @import("std");
 const value = @import("value.zig");
 const err = @import("err.zig");
@@ -269,23 +269,10 @@ fn inflate(args: []Value) E!Value {
     return lib_str.byteArray(out.items);
 }
 
-/// Raw deflate of input via std.compress.flate.Compress at default level.
+/// Raw deflate of input with zlib's default-level algorithm (deflate.zig),
+/// so the bytes are the ones Java's Deflater writes.
 fn deflateRaw(input: []const u8, out: *std.ArrayList(u8)) E!void {
-    const window = gpa.alloc(u8, flate.max_window_len) catch return err.throwf(.OutOfMemoryError, "deflate", .{});
-    defer gpa.free(window);
-    const comp = gpa.create(flate.Compress) catch return err.throwf(.OutOfMemoryError, "deflate", .{});
-    defer gpa.destroy(comp);
-
-    var aw = std.Io.Writer.Allocating.initCapacity(gpa, @max(input.len + 64, 128)) catch
-        return err.throwf(.OutOfMemoryError, "deflate", .{});
-    defer aw.deinit();
-
-    comp.* = flate.Compress.init(&aw.writer, window, .raw, .default) catch
-        return err.throwf(.OutOfMemoryError, "deflate", .{});
-    comp.writer.writeAll(input) catch return err.throwf(.OutOfMemoryError, "deflate", .{});
-    comp.finish() catch return err.throwf(.OutOfMemoryError, "deflate", .{});
-
-    out.appendSlice(gpa, aw.written()) catch return err.throwf(.OutOfMemoryError, "deflate", .{});
+    @import("deflate.zig").deflateRaw(gpa, input, out) catch return err.throwf(.OutOfMemoryError, "deflate", .{});
 }
 
 /// (zip-deflate* bytes container) -> the bytes deflated, framed as gzip,
