@@ -9,6 +9,7 @@ const coll = @import("coll.zig");
 const seq = @import("seq.zig");
 const ns = @import("ns.zig");
 const rt = @import("rt.zig");
+const num = @import("num.zig");
 const eval = @import("eval.zig");
 const limits = @import("limits.zig");
 const Value = value.Value;
@@ -75,8 +76,10 @@ const Ctx = struct {
     length: ?i64,
     level: ?i64,
     depth: u32 = 0,
-    /// *print-namespace-maps*: pr lifts a shared key namespace (#:a{:b 1});
-    /// print-method's default never does.
+    /// The depth *print-level* counts from: a print-method call made from
+    /// a method starts where the method's value sat.
+    base: u32 = 0,
+    /// *print-namespace-maps*: pr lifts a shared key namespace (#:a{:b 1}).
     ns_maps: bool = false,
     /// *print-meta* (with *print-readably*): ^meta before a symbol or a
     /// collection that has some, as Clojure's print-meta.
@@ -90,15 +93,22 @@ pub fn prStr(b: *B, v: Value, readably: bool) E!void {
     return pr(b, v, &ctx);
 }
 
-/// print-method's default: pr of v inside the active pr, else unlimited.
+/// print-method's default. Like bb 1.13.230 it reads the print vars when
+/// called, so a method that binds *print-length* or *print-level* is
+/// heard; inside a pr under way it keeps that pr's readability and depth.
 pub fn prMethod(b: *B, v: Value) E!void {
+    const r = (try eval.deref(rt.print_readably_var)).truthy();
+    var ctx = Ctx{ .readably = r, .length = try rt.printLimit(.length), .level = try rt.printLimit(.level), .ns_maps = (try eval.deref(rt.print_ns_maps_var)).truthy(), .meta = r and (try eval.deref(rt.print_meta_var)).truthy() };
     if (active) |a| {
+        ctx.readably = a.readably;
+        ctx.meta = a.readably and ctx.meta;
+        ctx.depth = a.depth;
+        ctx.base = a.depth;
         const saved = active;
         active = null;
         defer active = saved;
-        return pr(b, v, a);
+        return pr(b, v, &ctx);
     }
-    var ctx = Ctx{ .readably = true, .length = null, .level = null };
     return pr(b, v, &ctx);
 }
 
@@ -235,15 +245,21 @@ fn wantsHook(v: Value) bool {
 }
 
 /// The pr under way, if any: print-method calls made from a method go on
-/// at its depth with the limits it read when it began (SCI's printer);
-/// print-method called on its own applies no limits.
+/// at its depth.
 var active: ?*Ctx = null;
 
 fn hooked(b: *B, v: Value, ctx: *Ctx) E!bool {
     const saved = active;
     active = ctx;
     defer active = saved;
-    const r = try eval.call(print_hook, &.{v});
+    // As Clojure's printer binds it: the method sees *print-level* less
+    // the collections it sits in.
+    const r = if (ctx.level) |l| blk: {
+        const lvl = try num.makeLong(l - @as(i64, ctx.depth - ctx.base));
+        try eval.pushBindings(try coll.mapFromKvs(&.{ Value.fromObj(rt.print_level_var), lvl }, false));
+        defer eval.popBindings();
+        break :blk try eval.call(print_hook, &.{v});
+    } else try eval.call(print_hook, &.{v});
     if (r == .nil) return false;
     try b.append(str.bytesOf(r));
     return true;
@@ -463,7 +479,7 @@ fn sciName(n: []const u8) []const u8 {
 
 fn levelExceeded(b: *B, ctx: *Ctx) E!bool {
     if (ctx.level) |lvl| {
-        if (@as(i64, ctx.depth) > lvl) {
+        if (@as(i64, ctx.depth - ctx.base) > lvl) {
             try b.byte('#');
             return true;
         }

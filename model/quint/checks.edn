@@ -9,9 +9,11 @@
                "setNeedsBinding" "emptyStackSeesRoots"]
   :properties ["unwindingOnlyPops"]}
  {:file "lazy.qnt" :main "unchunked" :states 14
-  :invariants ["memoOnce" "nothingPastEnd" "inOrder" "onDemand" "someStopsAtMatch"]}
+  :invariants ["memoOnce" "nothingPastEnd" "inOrder" "onDemand" "someStopsAtMatch" "retryKeepsEnd"]}
+ {:file "lazy.qnt" :main "body" :states 26
+  :invariants ["memoOnce" "nothingPastEnd" "inOrder" "onDemand" "someStopsAtMatch" "retryKeepsEnd"]}
  {:file "lazy.qnt" :main "chunked" :states 13
-  :invariants ["memoOnce" "nothingPastEnd" "inOrder" "wholeChunks"]}
+  :invariants ["memoOnce" "nothingPastEnd" "inOrder" "wholeChunks" "retryKeepsEnd"]}
  {:file "refs.qnt" :main "contention" :states 575
   :invariants ["noLostUpdate" "validatorHolds" "watchedOnce" "fRunsEnough" "allAccounted"]}
  {:file "refs.qnt" :main "conveyance" :states 295

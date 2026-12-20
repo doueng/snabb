@@ -250,6 +250,9 @@ fn analyzeColl(form: Value, ctx: *FnCtx, kind: CollKind) E!*Node {
             break :blk out[0 .. kvs.len / 2];
         },
     };
+    const saved_recur = ctx.recur_slots;
+    ctx.recur_slots = null;
+    defer ctx.recur_slots = saved_recur;
     const nodes = try heap.code(*Node, items.len);
     var all_const = true;
     for (items, 0..) |x, i| {
@@ -473,6 +476,11 @@ fn analyzeList(form: Value, ctx: *FnCtx) E!*Node {
             if (g == .unbound and s.ns == .nil) {
                 const name = ns.symName(head);
                 // (.method target args) and (Class. args)
+                // A call is never a tail: recur in it is refused, as in
+                // Clojure and bb 1.13.230 (corpus core-recur-not-tail).
+                const saved_recur = ctx.recur_slots;
+                ctx.recur_slots = null;
+                defer ctx.recur_slots = saved_recur;
                 if (name.len > 1 and name[0] == '.' and name[1] != '.') {
                     if (items.len < 2) return err.exInfo("Malformed member expression, expecting (.member target ...)", .{}, .nil);
                     return hostCall(name[1..], items[1], items[2..], ctx);
@@ -483,6 +491,9 @@ fn analyzeList(form: Value, ctx: *FnCtx) E!*Node {
             }
         }
     }
+    const saved_recur = ctx.recur_slots;
+    ctx.recur_slots = null;
+    defer ctx.recur_slots = saved_recur;
     const f = try analyze(head, ctx);
     if (f.* == .var_ref) {
         if (try primNode(f.var_ref, items[1..], ctx)) |p| return p;
@@ -649,7 +660,7 @@ fn body(forms: []Value, ctx: *FnCtx) E!*Node {
     if (forms.len == 0) return constant(.nil);
     if (forms.len == 1) return analyze(forms[0], ctx);
     const ns_ = try heap.code(*Node, forms.len);
-    for (forms, 0..) |f, i| ns_[i] = try analyze(f, ctx);
+    for (forms, 0..) |f, i| ns_[i] = if (i + 1 < forms.len) try analyzeNoRecur(f, ctx) else try analyze(f, ctx);
     return node(.{ .do_ = ns_ });
 }
 

@@ -66,9 +66,11 @@ pub fn rangeOf(start: i64, step: i64, count: i64) E!Value {
     return Value.fromObj(r);
 }
 
-/// Realise a lazy seq once: the thunk is dropped before it runs, so a body
-/// that throws leaves an empty seq behind, as bb does (corpus case
-/// core-lazy-throw-twice; corpus/divergences.edn).
+/// Realise a lazy seq once. A lazy-seq body that throws stays unrealised
+/// and runs again on the next access, as in bb 1.13.230 and Clojure (corpus
+/// core-lazy-throw-ends); a native step that throws is dropped, leaving an
+/// empty seq, as Clojure's compiled map does once locals clearing took its
+/// source (core-lazy-throw-chunk; model/quint/lazy.qnt).
 pub fn realize(ls: *value.LazySeq) E!Value {
     if (ls.realized) {
         if (ls.realizing) return awaitRealized(ls);
@@ -86,9 +88,11 @@ fn realizeBody(ls: *value.LazySeq) E!Value {
         const f: *const fn (*value.LazySeq) E!Value = @ptrCast(@alignCast(p));
         r = try f(ls);
     } else {
-        const f = ls.fn_;
+        r = eval.call(ls.fn_, &.{}) catch |e| {
+            ls.realized = false;
+            return e;
+        };
         ls.fn_ = .nil;
-        r = try eval.call(f, &.{});
     }
     // A thunk returning another lazy seq: unwrap without recursion.
     var depth: u32 = 0;
@@ -129,6 +133,8 @@ fn awaitRealized(ls: *value.LazySeq) E!Value {
         ls.waited = true;
         _ = try fiber.park(@intFromPtr(ls), -1, 0, -1);
     }
+    // Its body threw: run it again here.
+    if (!ls.realized) return realize(ls);
     return ls.sv;
 }
 

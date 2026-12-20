@@ -1,11 +1,12 @@
 // -*- mode: quint; -*-
 // Layer (a): the lazy sequence realisation protocol, for (map f src) read by
 // one consumer with first, rest, next and some. A LazySeq runs its thunk once
-// and caches the result. In bb a thunk that throws is cached too, as the end
-// of the seq: the next access sees nil, and for a chunked seq the whole chunk
-// is gone (measured, corpus core-lazy-throw-ends and core-lazy-throw-chunk).
-// JVM Clojure 1.12 differs: it runs the thunk again, with its locals already
-// cleared. The model follows bb. A chunked source (range, vector)
+// and caches the result. A thunk that throws is not cached: it runs again on
+// the next access. For map's step, compiled Clojure in bb, that rerun finds
+// its source cleared (locals clearing), so the seq ends where the throw was,
+// and for a chunked seq the whole chunk is gone (corpus core-lazy-throw-chunk);
+// a lazy-seq body runs again and can throw again (Retry; bb 1.13.230,
+// core-lazy-throw-ends). A chunked source (range, vector)
 // realises C cells at a time (ChunkedCons, 32 in Clojure); an unchunked one
 // (lazy-seq, iterate) one cell per access. rest does not realise the next
 // cell; next does, since it calls seq on it. Another Clojure runtime read one cell
@@ -17,6 +18,7 @@ module lazy {
   const Throws: Set[int] // cells whose f throws
   const Match: int       // the cell some's predicate accepts
   const Calls: int       // calls of f per run: retries of a throwing cell are bounded
+  const Retry: bool      // a throwing cell runs again (a lazy-seq body), else the seq ends there
 
   var realized: Set[int] // cells whose value is cached
   var calls: List[int]   // every call of f, in order
@@ -32,8 +34,8 @@ module lazy {
   pure def sorted(l: List[int]): bool = l.indices().forall(i => i == 0 or l[i - 1] <= l[i])
 
   // Realise cell i: nothing at the end or when cached; else run f over
-  // i's chunk in order. A throwing cell stops the chunk; the seq then ends
-  // where the chunk began.
+  // i's chunk in order. A throwing cell stops the chunk; unless Retry, the
+  // seq then ends where the chunk began.
   pure def force(r: Set[int], cs: List[int], e: int, i: int): { r: Set[int], cs: List[int], threw: bool, e: int } =
     if (i >= N or i >= e or r.contains(i)) { r: r, cs: cs, threw: false, e: e }
     else
@@ -43,7 +45,7 @@ module lazy {
       val bad = todo.filter(j => Throws.contains(j)).fold(N, (m, j) => if (j < m) j else m)
       val upto = if (bad < N) bad else hi
       { r: if (bad < N) r else r.union(todo), cs: cs.concat(range(lo, upto + 1)), threw: bad < N,
-        e: if (bad < N) (bad / C) * C else e }
+        e: if (bad < N and not(Retry)) (bad / C) * C else e }
 
   action init = all { realized' = Set(), calls' = [], pos' = 0, someDone' = false, threw' = false, endAt' = N }
 
@@ -80,8 +82,11 @@ module lazy {
 
   // Rules
 
-  // f runs at most once per cell, even one that threw: realisation is cached.
-  val memoOnce = 0.to(N - 1).forall(i => count(calls, i) <= 1)
+  // f runs at most once per cell: realisation is cached. Only a throwing
+  // lazy-seq body runs again.
+  val memoOnce = 0.to(N - 1).forall(i => count(calls, i) <= 1 or (Retry and Throws.contains(i)))
+  // A lazy-seq body that threw leaves the seq's end where it was.
+  val retryKeepsEnd = Retry implies endAt == N
   // Nothing past the end of the seq is cached.
   val nothingPastEnd = realized.forall(i => i < endAt)
   // f runs in source order.
@@ -96,22 +101,34 @@ module lazy {
 
 // An unchunked source, like (map f (iterate inc 0)), with one throwing cell.
 module unchunked {
-  import lazy(N = 5, C = 1, Throws = Set(3), Match = 1, Calls = 8).*
+  import lazy(N = 5, C = 1, Throws = Set(3), Match = 1, Calls = 8, Retry = false).*
 
   // (rest s) realises one cell, (next s) two: core-lazy-rest-vs-next in the corpus.
   run restVsNextTest = init.then(rest).expect(realized == Set(0))
   run nextTest = init.then(nxt).expect(realized == Set(0, 1))
   // some stops at its match: core-lazy-some-stops.
   run someTest = init.then(someStep).then(someStep).expect(someDone and realized == Set(0, 1))
-  // A throwing cell ends the seq; reading on runs f no more: core-lazy-throw-ends.
+  // A throwing cell ends map's seq; reading on runs f no more.
   run throwEndsTest =
     init.then(nxt).then(nxt).then(nxt).then(nxt).then(first)
         .expect(count(calls, 3) == 1 and endAt == 3 and realized == Set(0, 1, 2))
 }
 
+// Hand-written lazy-seq bodies, ((fn g [i] (lazy-seq ... (cons i (g (inc i))))) 0),
+// one of which throws.
+module body {
+  import lazy(N = 5, C = 1, Throws = Set(3), Match = 1, Calls = 8, Retry = true).*
+
+  // The throwing body runs again on each access and throws again; the
+  // cells before it stay cached: core-lazy-throw-ends.
+  run throwRetriesTest =
+    init.then(nxt).then(nxt).then(nxt).then(nxt)
+        .expect(calls == [0, 1, 2, 3, 3] and threw and endAt == 5 and realized == Set(0, 1, 2))
+}
+
 // A chunked source, like (map f (range 6)), chunks of three.
 module chunked {
-  import lazy(N = 6, C = 3, Throws = Set(4), Match = 1, Calls = 8).*
+  import lazy(N = 6, C = 3, Throws = Set(4), Match = 1, Calls = 8, Retry = false).*
 
   // (first s) on a chunked map runs f on the whole chunk: core-lazy-chunked-map.
   run firstChunkTest = init.then(first).expect(calls == [0, 1, 2])

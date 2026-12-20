@@ -7,10 +7,10 @@
 [{:case :core-lazy-throw-ends,
   :follow :bb,
   :bb
-  "a lazy-seq thunk that throws is cached as the end of the seq; f never runs again",
+  "a lazy-seq body that throws stays unrealised: it runs again on the next access and throws again (since bb 1.13.230)",
   :clojure
-  "the thunk runs again, with its locals already cleared (NullPointerException)",
-  :model "model/quint/lazy.qnt, rules memoOnce and nothingPastEnd"}
+  "the body runs again, with its locals already cleared (NullPointerException)",
+  :model "model/quint/lazy.qnt, module body, rules memoOnce and retryKeepsEnd"}
  {:case :core-lazy-throw-chunk,
   :follow :bb,
   :bb
@@ -23,14 +23,6 @@
   :clojure
   "keeps the namespace's own var and prints REJECTED: attempt to replace interned var",
   :model "model/quint/vars.qnt, referClashTest"}
- {:case :core-recur-not-tail,
-  :follow :bb,
-  :bb
-  "recur outside tail position is not refused when analysed; it fails at run time with ClassCastException",
-  :clojure
-  "refused at compile time: Can only recur from tail position",
-  :model
-  "model/quint/eval.qnt keeps recur in tail position (noRecurAcrossTry); the generator never makes the other"}
  {:case :mined-080e38a3,
   :follow :clojure,
   :bb
@@ -47,6 +39,10 @@
   :follow :clojure,
   :bb
   "sci internals: defmethod on clojure.lang/deref, sci's multimethod"}
+ {:case :mined-32a18ac9,
+  :follow :clojure,
+  :bb
+  "sci internals: since 1.13.230 print-method is a sci proxy of MultiFn, printed with its generated class name"}
  {:case :mined-3f81034e,
   :follow :clojure,
   :bb

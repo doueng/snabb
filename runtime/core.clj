@@ -1135,7 +1135,7 @@
 (defmulti print-method (fn [x writer] (let [t (get (meta x) :type)] (if (keyword? t) t (class x)))))
 (defmethod print-method :default [x w] (snabb.impl/print-default* x w))
 (defmulti print-dup (fn [x writer] (class x)))
-(defmethod print-dup :default [x w] (binding [*print-length* nil *print-level* nil *print-meta* false] (print-method x w)))
+(defmethod print-dup :default [x w] (print-method x w))
 (defn- print-hook* [x]
   (let [state (multifn-state* print-method)
         s @state
@@ -1316,13 +1316,6 @@
                                        ~(method-body* this fields body))))
                                  arities))])
                   (group-by first ms)))))
-(defn- check-impls* [specs]
-  ;; SCI implements these as protocols it does not have. bb compiles
-  ;; babashka.process, whose Process record has it (clj/babashka_process.clj).
-  (doseq [p (keys (parse-impls* specs))
-          :when (and (#{'clojure.lang.IBlockingDeref 'IBlockingDeref} p)
-                     (not= 'babashka.process (ns-name *ns*)))]
-    (throw (ex-info (str "Protocol not found: clojure.lang.IBlockingDeref") {:type :sci/error}))))
 (def ^:private map-inherent-ifaces*
   ;; APersistentMap's interfaces and IObj's: bb's deftype allows these with
   ;; IPersistentMap (babashka.impl.deftype).
@@ -1347,7 +1340,6 @@
 (defn- iface-classes* [specs]
   (vec (keep (fn [p] (let [r (resolve p)] (when (class? r) r))) (keys (parse-impls* specs)))))
 (defmacro defrecord [rname fields & specs]
-  (check-impls* specs)
   (let [cname (symbol (str (munge-ns* (ns-name *ns*)) "." rname))
         fields (vec (map #(with-meta % nil) fields))]
     `(do
@@ -1359,7 +1351,6 @@
        (defn ~(symbol (str "map->" rname)) [m#] (snabb.impl/record-from-map* ~rname m#))
        ~rname)))
 (defmacro deftype [tname fields & specs]
-  (check-impls* specs)
   (check-map-type* specs)
   (let [cname (symbol (str (munge-ns* (ns-name *ns*)) "." tname))
         mfields fields
