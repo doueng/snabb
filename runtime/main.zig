@@ -398,7 +398,7 @@ fn run() void {
 /// bb --version: the bb version snabb follows (babashka.version).
 fn version() void {
     lib_str.flushStdout();
-    _ = sys.write(1, "babashka v1.13.229\n") catch {};
+    _ = sys.write(1, "babashka v1.13.232\n") catch {};
 }
 
 fn usage() noreturn {

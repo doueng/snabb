@@ -1060,7 +1060,7 @@ fn sysProperty(args: []Value) E!Value {
     }
     if (std.mem.eql(u8, k, "java.io.tmpdir")) return str.fromBytes("/tmp");
     if (std.mem.eql(u8, k, "user.name")) return userName();
-    if (std.mem.eql(u8, k, "babashka.version")) return str.fromBytes("1.13.229");
+    if (std.mem.eql(u8, k, "babashka.version")) return str.fromBytes("1.13.232");
     if (std.mem.eql(u8, k, "babashka.file")) if (script_file) |f| return str.fromBytes(f);
     if (std.mem.eql(u8, k, "babashka.config")) if (config_file) |f| return str.fromBytes(f);
     return if (args.len == 2) args[1] else .nil;

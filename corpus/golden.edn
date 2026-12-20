@@ -100,16 +100,16 @@
  :core-destructure-vec
  {:value "[1 2 (3 4) [1 2 3 4]]", :out "", :exit 0},
  :core-dynamic-out {:value "[\"a\\n1\" \"line\"]", :out "", :exit 0},
- :core-eval-eval {:value "[3 3 10]", :out "", :exit 0},
- :core-eval-order-args {:value "[[:a :b] [1 2]]", :out "", :exit 0},
- :core-eval-order-map-literal {:value "[1]", :out "", :exit 0},
- :core-exc-catch-order {:value "\"Divide by zero\"", :out "", :exit 0},
- :core-exc-cause {:value "\"inner\"", :out "", :exit 0},
  :core-edn-rejects-code
  {:value
   "([java.lang.RuntimeException \"No dispatch macro for: (\"] [java.lang.RuntimeException \"No dispatch macro for: '\"] [java.lang.RuntimeException \"No dispatch macro for: \\\"\"] [java.lang.RuntimeException \"No dispatch macro for: ?\"] [java.lang.RuntimeException \"No dispatch macro for: =\"] #{1} 2 ##Inf)",
   :out "",
   :exit 0},
+ :core-eval-eval {:value "[3 3 10]", :out "", :exit 0},
+ :core-eval-order-args {:value "[[:a :b] [1 2]]", :out "", :exit 0},
+ :core-eval-order-map-literal {:value "[1]", :out "", :exit 0},
+ :core-exc-catch-order {:value "\"Divide by zero\"", :out "", :exit 0},
+ :core-exc-cause {:value "\"inner\"", :out "", :exit 0},
  :core-exc-class-cast
  {:err-class "java.lang.ClassCastException",
   :err-msg "java.lang.String cannot be cast to java.lang.Number",
@@ -153,7 +153,7 @@
  :core-fn-wrong-arity
  {:err-class "clojure.lang.ArityException",
   :err-msg
-  "Wrong number of args (0) passed to: sci.impl.fns/fun/arity-1--1522",
+  "Wrong number of args (0) passed to: sci.impl.fns/fun/arity-1--1685",
   :out "",
   :exit 0},
  :core-future-basic {:value "[3 true true]", :out "", :exit 0},
@@ -203,7 +203,10 @@
  :core-lazy-take-iterate {:value "(1 2 4 8 16)", :out "", :exit 0},
  :core-lazy-throw-chunk {:value "[:threw () 3]", :out "", :exit 0},
  :core-lazy-throw-ends
- {:value "[:threw (0 1) 3 [0 1]]", :out "", :exit 0},
+ {:err-class "clojure.lang.ExceptionInfo",
+  :err-msg "x",
+  :out "",
+  :exit 0},
  :core-lazy-unchunked {:value "1", :out "", :exit 0},
  :core-loop-recur {:value "[0 1 4 9 16]", :out "", :exit 0},
  :core-macro-cond-condp {:value "[2 :b :no false]", :out "", :exit 0},
@@ -265,7 +268,7 @@
  :core-promise-across-threads {:value ":done", :out "", :exit 0},
  :core-promise-deliver
  {:value
-  "[false #object[clojure.core$promise$reify__8621 0xb171761 {:status :ready, :val 1}] nil 1 true]",
+  "[false #object[clojure.core$promise$reify__8623 0x152bcc51 {:status :ready, :val 1}] nil 1 true]",
   :out "",
   :exit 0},
  :core-protocol-extend {:value "[3 2 0 false]", :out "", :exit 0},
@@ -299,8 +302,8 @@
  :core-reader-syntax-quote
  {:value "(user/a 1 2 3 b/c)", :out "", :exit 0},
  :core-recur-not-tail
- {:err-class "java.lang.ClassCastException",
-  :err-msg "java.lang.Object cannot be cast to java.lang.Number",
+ {:err-class "clojure.lang.ExceptionInfo",
+  :err-msg "Can only recur from tail position",
   :out "",
   :exit 0},
  :core-recur-varargs {:value "(1 2 3 :z)", :out "", :exit 0},
@@ -422,14 +425,12 @@
   :out "",
   :exit 0},
  :effects-classpath-add
- {:value "[42 \"/tmp/snabb-case15411810734733913912/lib\"]",
-  :out "",
-  :exit 0},
+ {:value "[42 \"/tmp/snabb-case1495327238/lib\"]", :out "", :exit 0},
  :effects-cli-system-property
  {:value "\"[\\\"yes=1\\\" \\\"/tmp\\\"]\\n\"", :out "", :exit 0},
  :effects-cli-tasks
  {:value
-  "[[\"The following tasks are available:\\n\\na  task a\\ne\\nc\\nh\\nb  b\\nd\\n\" 0] [\"a 42\\nb got :a-val b (x y)\\n\" 0] [\"\" 3] [\"a 42\\nD\\n\" 0] [\"\" 0] [\"a 42\\n\" 0] [\"a 42\\nb got :a-val b nil\\n:h\\n\" 0] [\"\" 1] [\"\" 1] [\"babashka v1.13.229\\n\" 0] [\"3\\n\" 0] [\"\" 4] [\"\" 0]]",
+  "[[\"The following tasks are available:\\n\\na  task a\\ne\\nc\\nh\\nb  b\\nd\\n\" 0] [\"a 42\\nb got :a-val b (x y)\\n\" 0] [\"\" 3] [\"a 42\\nD\\n\" 0] [\"\" 0] [\"a 42\\n\" 0] [\"a 42\\nb got :a-val b nil\\n:h\\n\" 0] [\"\" 1] [\"\" 1] [\"babashka v1.13.232\\n\" 0] [\"3\\n\" 0] [\"\" 4] [\"\" 0]]",
   :out "",
   :exit 0},
  :effects-cli-tasks-exec
@@ -496,8 +497,7 @@
   :out "",
   :exit 0},
  :effects-fs-absolute
- {:value
-  "[true false true \"/tmp/snabb-case10021053210630799146/x/y\" false]",
+ {:value "[true false true \"/tmp/snabb-case1354949093/x/y\" false]",
   :out "",
   :exit 0},
  :effects-fs-attrs
@@ -539,7 +539,7 @@
   :exit 0},
  :effects-fs-delete-on-exit {:value "\"doe\"", :out "", :exit 0},
  :effects-fs-delete-tree
- {:value "[#object[sun.nio.fs.UnixPath 0xf069215 \"t\"] false nil]",
+ {:value "[#object[sun.nio.fs.UnixPath 0x2b75582f \"t\"] false nil]",
   :out "",
   :exit 0},
  :effects-fs-executable
@@ -877,7 +877,7 @@
  {:value "\"filed\\nmore\\n\"", :out "", :exit 0},
  :effects-proc-shell-result
  {:value
-  "[0 \"hi\\n\" [\"echo\" \"hi\"] #object[java.lang.ProcessBuilder$NullInputStream 0x2a75699 \"java.lang.ProcessBuilder$NullInputStream@2a75699\"]]",
+  "[0 \"hi\\n\" [\"echo\" \"hi\"] #object[java.lang.ProcessBuilder$NullInputStream 0x6deee51f \"java.lang.ProcessBuilder$NullInputStream@6deee51f\"]]",
   :out "",
   :exit 0},
  :effects-proc-shell-tokenize
@@ -1029,7 +1029,7 @@
  :gen-0028 {:value "-5", :out "", :exit 0},
  :gen-0029
  {:value
-  "#object[clojure.core$juxt$fn__5910 0x2aa4a4c8 \"clojure.core$juxt$fn__5910@2aa4a4c8\"]",
+  "#object[clojure.core$juxt$fn__5912 0x7ec78121 \"clojure.core$juxt$fn__5912@7ec78121\"]",
   :out "",
   :exit 0},
  :gen-0030 {:value "(-10 -8 2)", :out "", :exit 0},
@@ -1476,12 +1476,7 @@
   :out "",
   :exit 0},
  :mined-079a065b {:value "\"variadic\"", :out "", :exit 0},
- :mined-080e38a3
- {:err-class "clojure.lang.ArityException",
-  :err-msg
-  "Wrong number of args (6) passed to: sci.impl.fns/fun/arity-5--1548",
-  :out "",
-  :exit 0},
+ :mined-080e38a3 {:value "[10 [10 16]]", :out "", :exit 0},
  :mined-08bba2ea
  {:value "[[0 1] [1 2] [2 5] [5 11] [11 21]]", :out "", :exit 0},
  :mined-0927a741 {:value ":timed-out", :out "", :exit 0},
@@ -1511,15 +1506,8 @@
  :mined-0d027fe7 {:value "true", :out "", :exit 0},
  :mined-0d09266f {:value "200", :out "", :exit 0},
  :mined-0d2c3d05
- {:err-class "clojure.lang.ExceptionInfo",
-  :err-msg "Protocol not found: clojure.lang.IBlockingDeref",
-  :out "",
-  :exit 0},
- :mined-0d401fe0
- {:value
-  "#object[clojure.lang.MultiFn 0x8fc130f \"clojure.lang.MultiFn@8fc130f\"]",
-  :out "",
-  :exit 0},
+ {:value "[:value [10 :timeout] true]", :out "", :exit 0},
+ :mined-0d401fe0 {:value "nil", :out "", :exit 0},
  :mined-0d8e8a55 {:value "2", :out "", :exit 0},
  :mined-0d99ff16 {:value "[:user/foo \"::foo\"]", :out "", :exit 0},
  :mined-0da1910b {:value "6", :out "", :exit 0},
@@ -1551,7 +1539,7 @@
  :mined-121e6582 {:value "true", :out "", :exit 0},
  :mined-128c13df
  {:value
-  "{:default #object[sci.impl.core_protocols$fn__1071 0x52cdc47 \"sci.impl.core_protocols$fn__1071@52cdc47\"], :sci.impl.protocols/reified #object[sci.impl.core_protocols$fn__1069 0x100302ac \"sci.impl.core_protocols$fn__1069@100302ac\"]}",
+  "{:default #object[sci.impl.core_protocols$fn__1152 0x31c38a3f \"sci.impl.core_protocols$fn__1152@31c38a3f\"], :sci.impl/type-method #object[sci.impl.multimethods$type_method_fn$fn__3999 0x36b3a7b7 \"sci.impl.multimethods$type_method_fn$fn__3999@36b3a7b7\"], :sci.impl.protocols/reified #object[sci.impl.core_protocols$fn__1150 0x79f39a74 \"sci.impl.core_protocols$fn__1150@79f39a74\"]}",
   :out "",
   :exit 0},
  :mined-1298a3c9 {:value ":timeout", :out "", :exit 0},
@@ -1641,7 +1629,7 @@
  :mined-1f260942 {:value "true", :out "", :exit 0},
  :mined-1f27fcac {:value "false", :out "", :exit 0},
  :mined-200021d6 {:value "{:m true}", :out "", :exit 0},
- :mined-20a3bc11 {:value "(3 3 3)", :out "", :exit 0},
+ :mined-20a3bc11 {:value "(0 1 2)", :out "", :exit 0},
  :mined-20b97f3d {:value "{:get 1, :count 1}", :out "", :exit 0},
  :mined-20bbab70 {:value "[0 1 2 3 4 5 [6 (7 8)]]", :out "", :exit 0},
  :mined-20bf9466 {:value "(\"1\" \"22\" \"333\")", :out "", :exit 0},
@@ -1716,7 +1704,7 @@
  :mined-315f38a6 {:value "nil", :out "", :exit 0},
  :mined-31615776
  {:value
-  "#object[clojure.lang.MultiFn 0xec1437c \"clojure.lang.MultiFn@ec1437c\"]",
+  "#object[clojure.lang.MultiFn 0x27030a9e \"clojure.lang.MultiFn@27030a9e\"]",
   :out "",
   :exit 0},
  :mined-31658d1c {:value "5", :out "", :exit 0},
@@ -1730,7 +1718,7 @@
  :mined-322d7325 {:value "true", :out "", :exit 0},
  :mined-32a18ac9
  {:value
-  "#object[clojure.lang.MultiFn 0x426a01df \"clojure.lang.MultiFn@426a01df\"]",
+  "#object[sci.impl.io.proxy$clojure.lang.MultiFn$ff19274a 0x25f5d81b \"sci.impl.io.proxy$clojure.lang.MultiFn$ff19274a@25f5d81b\"]",
   :out "",
   :exit 0},
  :mined-3337d3da {:value "6", :out "", :exit 0},
@@ -1797,21 +1785,14 @@
  :mined-3aae0ee7 {:value "\"form\"", :out "", :exit 0},
  :mined-3ae69afb {:value "[2 1]", :out "", :exit 0},
  :mined-3b06c872
- {:err-class "java.lang.IllegalArgumentException",
-  :err-msg "No matching method pushThreadBindings found taking 1 args",
-  :out "",
-  :exit 0},
+ {:value "[42 {\"*test-var*\" 42} 1]", :out "", :exit 0},
  :mined-3b710db8 {:value "#{1 2}", :out "", :exit 0},
  :mined-3b9d07bc {:value "true", :out "", :exit 0},
  :mined-3bc809de {:value "1", :out "", :exit 0},
  :mined-3bce4f31
  {:value "\"Method not implemented: close\"", :out "", :exit 0},
  :mined-3c15bc57 {:value "true", :out "", :exit 0},
- :mined-3c5dc3c5
- {:err-class "java.lang.IllegalArgumentException",
-  :err-msg "Don't know how to create ISeq from: java.lang.Object",
-  :out "",
-  :exit 0},
+ :mined-3c5dc3c5 {:value "(3)", :out "", :exit 0},
  :mined-3c62134b {:value "2", :out "", :exit 0},
  :mined-3c77ad77 {:value "true", :out "", :exit 0},
  :mined-3cfc722e {:value "\"1-2-3\"", :out "", :exit 0},
@@ -1831,14 +1812,14 @@
  :mined-40ae26e5 {:value "{:m 1}", :out "", :exit 0},
  :mined-40b3f0f5 {:value "[:fixed-arg-0 :varargs]", :out "", :exit 0},
  :mined-40b7a3ab {:value "true", :out "", :exit 0},
- :mined-40fecf7d
- {:err-class "clojure.lang.ExceptionInfo",
-  :err-msg "Protocol not found: clojure.lang.IBlockingDeref",
-  :out "",
-  :exit 0},
+ :mined-40fecf7d {:value "[:value [10 :timeout]]", :out "", :exit 0},
  :mined-4119eff7 {:value "\"hi\"", :out "", :exit 0},
  :mined-419d80e1 {:value "#{:c :b :a}", :out "", :exit 0},
- :mined-42128754 {:value "1", :out "", :exit 0},
+ :mined-42128754
+ {:err-class "clojure.lang.ExceptionInfo",
+  :err-msg "Unable to resolve symbol: fn",
+  :out "",
+  :exit 0},
  :mined-42ec9ac0 {:value "my.new.ns", :out "", :exit 0},
  :mined-4305526a {:value "true", :out "", :exit 0},
  :mined-432bc078 {:value "\\f", :out "", :exit 0},
@@ -1846,7 +1827,7 @@
  :mined-433e5532 {:value "\"<my-map>\"", :out "", :exit 0},
  :mined-43894b27
  {:value
-  "#object[clojure.lang.MultiFn 0x8fc130f \"clojure.lang.MultiFn@8fc130f\"]",
+  "#object[clojure.lang.MultiFn 0x76d7be16 \"clojure.lang.MultiFn@76d7be16\"]",
   :out "",
   :exit 0},
  :mined-438f7f5d {:value "true", :out "", :exit 0},
@@ -1888,7 +1869,7 @@
  :mined-47adb510 {:value ":clojure.string/foo", :out "", :exit 0},
  :mined-47fa6dec {:value "([1 4] [1 6])", :out "", :exit 0},
  :mined-4874b0fe {:value "1", :out "", :exit 0},
- :mined-489607f3 {:value "#'clojure.core/assoc", :out "", :exit 0},
+ :mined-489607f3 {:value "nil", :out "", :exit 0},
  :mined-49716ce6 {:value "byte/1", :out "", :exit 0},
  :mined-4972a475 {:value "[2 6 9]", :out "", :exit 0},
  :mined-49c47de4 {:value "hello", :out "", :exit 0},
@@ -1955,12 +1936,7 @@
  :mined-52091ca1 {:value ":foo", :out "", :exit 0},
  :mined-524c2bb8 {:value "nil", :out "", :exit 0},
  :mined-52c50d32 {:value "java.lang.String/1", :out "", :exit 0},
- :mined-52df0d42
- {:err-class "clojure.lang.ExceptionInfo",
-  :err-msg "Unable to resolve symbol: invoke",
-  :out "",
-  :exit 0,
-  :skip :needs-suite-bindings},
+ :mined-52df0d42 {:value "[1 2 3]", :out "", :exit 0},
  :mined-52ed4c10 {:value "32", :out "", :exit 0},
  :mined-536ac30a
  {:value "(try user/x (finally user/x))", :out "", :exit 0},
@@ -2022,9 +1998,7 @@
  :mined-61245418
  {:value "\"<p>\\n  <span>x</span>\\n</p>\"", :out "", :exit 0},
  :mined-614c7234
- {:value "[\"[(0 1 2 3 4 5 6 7 8 9) [1]]\" \"(0 1 2 3 4 5 6 7 8 9)\"]",
-  :out "",
-  :exit 0},
+ {:value "[\"[# #]\" \"(0 1 2 ...)\"]", :out "", :exit 0},
  :mined-61593d3d {:value "java.lang.String/1", :out "", :exit 0},
  :mined-617022e1 {:value "true", :out "", :exit 0},
  :mined-6203f60d {:value "1", :out "", :exit 0},
@@ -2039,10 +2013,7 @@
  {:value "{:n {:aa 1, :bb 2}, :c 3}", :out "", :exit 0},
  :mined-637a128b {:value "42", :out "", :exit 0},
  :mined-6392c9cd {:value "123", :out "", :exit 0},
- :mined-63eeb494
- {:value "[#'clojure.core/zero? #'clojure.core/zero? nil true]",
-  :out "",
-  :exit 0},
+ :mined-63eeb494 {:value "[nil nil nil true]", :out "", :exit 0},
  :mined-641860f9 {:value "{}", :out "", :exit 0},
  :mined-642e9958
  {:value "[[a] [a] [a] [a] [a] [_]]", :out "", :exit 0},
@@ -2075,7 +2046,7 @@
  :mined-67d910ab {:value ":meta", :out "", :exit 0},
  :mined-680859aa {:value "true", :out "", :exit 0},
  :mined-680b0314 {:value "[1 2 3]", :out "", :exit 0},
- :mined-684beb77 {:value "\"[1]\"", :out "", :exit 0},
+ :mined-684beb77 {:value "\"^{:a 1} [1]\"", :out "", :exit 0},
  :mined-68a4580b {:value "(2 3 4)", :out "", :exit 0},
  :mined-68d6c514
  {:err-class "clojure.lang.ExceptionInfo",
@@ -2090,16 +2061,12 @@
  :mined-6b1a8669 {:value "\"18-12-2019 16:01:41\"", :out "", :exit 0},
  :mined-6b3d6da6 {:value "true", :out "", :exit 0},
  :mined-6b613103 {:value "true", :out "", :exit 0},
- :mined-6b7ebb5e
- {:err-class "java.lang.IllegalArgumentException",
-  :err-msg "Don't know how to create ISeq from: java.lang.Object",
-  :out "",
-  :exit 0},
+ :mined-6b7ebb5e {:value "(1 2 3)", :out "", :exit 0},
  :mined-6bd197e4 {:value "true", :out "", :exit 0},
  :mined-6bddbeff {:value "\"foo\"", :out "", :exit 0},
  :mined-6c0e456c {:value "[0 1 2 0]", :out "", :exit 0},
  :mined-6c5b0c0f
- {:value "[\"<long (0 1 2 3 4)>\" false]", :out "", :exit 0},
+ {:value "[\"<long (0 1 ...)>\" false]", :out "", :exit 0},
  :mined-6cbc400c {:value "true", :out "", :exit 0},
  :mined-6ccd6f74 {:value "2", :out "", :exit 0},
  :mined-6cf0b050 {:value "false", :out "", :exit 0},
@@ -2139,7 +2106,7 @@
  :mined-7196c9e0 {:value "true", :out "", :exit 0},
  :mined-71c19410 {:value "true", :out "", :exit 0},
  :mined-7200c92c {:value "nil", :out "", :exit 0},
- :mined-728060b7 {:value "(3 3 3)", :out "", :exit 0},
+ :mined-728060b7 {:value "(0 1 2)", :out "", :exit 0},
  :mined-728491e8 {:value "0", :out "", :exit 0},
  :mined-72994648 {:value "true", :out "", :exit 0},
  :mined-72b9f17f {:value "true", :out "", :exit 0},
@@ -2162,14 +2129,10 @@
  :mined-76197dd2
  {:value "([] [x] [x y] [x y & maps])", :out "", :exit 0},
  :mined-76870f43 {:value "1", :out "", :exit 0},
- :mined-7748d433
- {:err-class "java.lang.IllegalArgumentException",
-  :err-msg "Don't know how to create ISeq from: java.lang.Long",
-  :out "",
-  :exit 0},
+ :mined-7748d433 {:value "[1 2 5 11 21]", :out "", :exit 0},
  :mined-774e10a9 {:value "#{1 4 6 3 2 5}", :out "", :exit 0},
  :mined-7809e94b {:value ":value", :out "", :exit 0},
- :mined-78e764c4 {:value "\"[#lvl 3]\"", :out "", :exit 0},
+ :mined-78e764c4 {:value "\"[#lvl 2]\"", :out "", :exit 0},
  :mined-795e7330 {:value "\"おはようございます！\"", :out "", :exit 0},
  :mined-7967960e {:value "2", :out "", :exit 0},
  :mined-79691ba8 {:value "[1.5 2.5]", :out "", :exit 0},
@@ -2204,14 +2167,14 @@
  :mined-7d3366c7 {:value "true", :out "", :exit 0},
  :mined-7d39fa40
  {:value
-  "#object[clojure.lang.MultiFn 0xec1437c \"clojure.lang.MultiFn@ec1437c\"]",
+  "#object[clojure.lang.MultiFn 0x27030a9e \"clojure.lang.MultiFn@27030a9e\"]",
   :out "",
   :exit 0},
  :mined-7d463983 {:value "true", :out "", :exit 0},
  :mined-7d977ed4
  {:value "[\"{:a/b 1}\" \"#:a{:b 1}\"]", :out "", :exit 0},
  :mined-7dadcef0 {:value "\"1\"", :out "", :exit 0},
- :mined-7dde96b6 {:value "#'clojure.core/assoc", :out "", :exit 0},
+ :mined-7dde96b6 {:value "nil", :out "", :exit 0},
  :mined-7e956242 {:value "{:n nil}", :out "", :exit 0},
  :mined-7ec5aed5
  {:value ":clojure.tools.reader/foo", :out "", :exit 0},
@@ -2232,12 +2195,7 @@
  :mined-80389ca3 {:value "1", :out "", :exit 0},
  :mined-80536959 {:value "[[1 nil] [1 (2 3)]]", :out "", :exit 0},
  :mined-80a2ab38 {:value ":value", :out "", :exit 0},
- :mined-80e4faec
- {:err-class "clojure.lang.ExceptionInfo",
-  :err-msg "Unable to resolve symbol: clojure.lang.IBlockingDeref",
-  :out "",
-  :exit 0,
-  :skip :needs-suite-bindings},
+ :mined-80e4faec {:value "[:value [10 :timeout]]", :out "", :exit 0},
  :mined-81639acb
  {:err-class "clojure.lang.ExceptionInfo",
   :err-msg
@@ -2358,12 +2316,7 @@
  :mined-98323abe {:value "(user/bar 1)", :out "", :exit 0},
  :mined-9872cec3 {:value "[2 2]", :out "", :exit 0},
  :mined-98e16454 {:value "[1 2]", :out "", :exit 0},
- :mined-995196f2
- {:err-class "clojure.lang.ArityException",
-  :err-msg
-  "Wrong number of args (6) passed to: sci.impl.fns/fun/arity-5--1548",
-  :out "",
-  :exit 0},
+ :mined-995196f2 {:value "[[1 2 (3 4)] [1 2 (3)]]", :out "", :exit 0},
  :mined-995659f4 {:value "true", :out "", :exit 0},
  :mined-996836d3
  {:value "\"(0\\n 1\\n 2\\n 3\\n 4\\n 5\\n 6\\n 7\\n 8\\n 9)\\n\"",
@@ -2405,9 +2358,8 @@
  :mined-9fbe700a {:value "#{1}", :out "", :exit 0},
  :mined-9fd7b344 {:value "1", :out "", :exit 0},
  :mined-9fd86cad
- {:err-class "java.lang.ClassCastException",
-  :err-msg
-  "clojure.lang.MultiFn cannot be cast to java.util.concurrent.Future",
+ {:err-class "java.lang.IllegalArgumentException",
+  :err-msg "interface clojure.lang.IDeref is not a protocol",
   :out "",
   :exit 0},
  :mined-a049cb3c {:value "3", :out "", :exit 0},
@@ -2569,7 +2521,7 @@
  :mined-b73df1a4
  {:value "[[nil 1] [nil 2] [1 nil 2]]", :out "", :exit 0},
  :mined-b8552baa {:value "[42 {:a 42} {:a 42} 1]", :out "", :exit 0},
- :mined-b87bf8bb {:value "\"[1 2 3]\"", :out "", :exit 0},
+ :mined-b87bf8bb {:value "\"[1 ...]\"", :out "", :exit 0},
  :mined-b96d9c28 {:value "true", :out "", :exit 0},
  :mined-b9a010b4 {:value "nil", :out "", :exit 0},
  :mined-b9a03c2c {:value "[1.5 1.5]", :out "", :exit 0},
@@ -2651,8 +2603,8 @@
   :out "",
   :exit 0},
  :mined-c4dc97c7
- {:err-class "java.lang.IllegalArgumentException",
-  :err-msg "No matching clause: fn",
+ {:err-class "clojure.lang.ExceptionInfo",
+  :err-msg "Unable to resolve symbol: fn",
   :out "",
   :exit 0},
  :mined-c512567e {:value "foo", :out "", :exit 0},
@@ -2666,8 +2618,9 @@
  :mined-c59c8959 {:value "true", :out "", :exit 0},
  :mined-c5ac5231 {:value "1", :out "", :exit 0},
  :mined-c5c7bcf5
- {:value
-  "#object[sci.impl.fns$fun$arity_1__1522 0x2e7d6859 \"sci.impl.fns$fun$arity_1__1522@2e7d6859\"]",
+ {:err-class "clojure.lang.ExceptionInfo",
+  :err-msg
+  "Mismatched argument count to recur, expected: 0 args, got: 1",
   :out "",
   :exit 0},
  :mined-c61f4456
@@ -2694,7 +2647,7 @@
   :exit 0},
  :mined-c9df05e6
  {:value
-  "#object[clojure.lang.MultiFn 0x58a0a149 \"clojure.lang.MultiFn@58a0a149\"]",
+  "#object[clojure.lang.MultiFn 0x4339c199 \"clojure.lang.MultiFn@4339c199\"]",
   :out "",
   :exit 0},
  :mined-c9f0c0c5 {:value "\"foo\"", :out "", :exit 0},
@@ -2722,7 +2675,7 @@
  :mined-ccfe8b1b {:value "true", :out "", :exit 0},
  :mined-cd00f4ce
  {:value
-  "#object[sci.impl.analyzer$analyze_interop$reify__5510$fn__5511 0x20145e1a \"sci.impl.analyzer$analyze_interop$reify__5510$fn__5511@20145e1a\"]",
+  "#object[sci.impl.analyzer$analyze_interop$reify__6905$fn__6906 0x1b50a016 \"sci.impl.analyzer$analyze_interop$reify__6905$fn__6906@1b50a016\"]",
   :out "",
   :exit 0},
  :mined-cd5b7f74 {:value "{:a 1}", :out "", :exit 0},
@@ -2772,12 +2725,7 @@
   :exit 0},
  :mined-d64ca8a8 {:value "0", :out "", :exit 0},
  :mined-d6b4b8c6 {:value "true", :out "", :exit 0},
- :mined-d6bb2de7
- {:err-class "clojure.lang.ExceptionInfo",
-  :err-msg
-  "Mismatched argument count to recur, expected: 1 args, got: 0",
-  :out "",
-  :exit 0},
+ :mined-d6bb2de7 {:value "true", :out "", :exit 0},
  :mined-d6c12490 {:value "true", :out "", :exit 0},
  :mined-d6f632b6 {:value "{:get 1, :count 1}", :out "", :exit 0},
  :mined-d78743cb {:value "true", :out "", :exit 0},
@@ -2809,15 +2757,14 @@
   :out "",
   :exit 0},
  :mined-dd4541dd {:value "\"#'bar/x\"", :out "", :exit 0},
- :mined-dd46f6a5
- {:value "[#'clojure.core/zero? true]", :out "", :exit 0},
+ :mined-dd46f6a5 {:value "[nil true]", :out "", :exit 0},
  :mined-dda00839 {:value "true", :out "", :exit 0},
  :mined-ddbf9b4e {:value "{:a 1}", :out "", :exit 0},
  :mined-ddd72b97 {:value "6", :out "", :exit 0},
  :mined-de0ab02b {:value "\"loop\"", :out "", :exit 0},
  :mined-de15f6cf {:value "[:a [:a :b]]", :out "", :exit 0},
  :mined-de484478 {:value "true", :out "", :exit 0},
- :mined-de7687ed {:value "\"[1 2 3 4]\"", :out "", :exit 0},
+ :mined-de7687ed {:value "\"[1 2 ...]\"", :out "", :exit 0},
  :mined-dead213c {:value "{:a 1, :b 2}", :out "", :exit 0},
  :mined-df062ea8
  {:err-class "clojure.lang.ExceptionInfo",
@@ -2969,7 +2916,7 @@
   "{:seq [[:a 1] [:b 2] [:c 3]], :rseq [[:c 3] [:b 2] [:a 1]], :reversible true}",
   :out "",
   :exit 0},
- :mined-fb154458 {:value "\"{:a/b 1}\"", :out "", :exit 0},
+ :mined-fb154458 {:value "\"#:a{:b 1}\"", :out "", :exit 0},
  :mined-fb29a97c {:value "false", :out "", :exit 0},
  :mined-fb6354d7 {:value "1", :out "", :exit 0},
  :mined-fb6a3847 {:value "true", :out "", :exit 0},
@@ -3005,10 +2952,7 @@
  :mined-ff4b365b {:value "user/String", :out "", :exit 0},
  :mined-ffd7c4d3 {:value "true", :out "", :exit 0},
  :mined-ffedacc4
- {:value
-  "[#'clojure.core/assoc #'clojure.core/assoc #'clojure.core/assoc clojure.core/assoc]",
-  :out "",
-  :exit 0},
+ {:value "[nil nil nil other.ns/assoc]", :out "", :exit 0},
  :model-000 {:value "33", :out "", :exit 0},
  :model-001 {:value "\"m\"", :out "", :exit 0},
  :model-002 {:value "5", :out "", :exit 0},
