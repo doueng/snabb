@@ -255,6 +255,34 @@ fn withMetaVec(v: Value, meta: Value) E!Value {
     return newVector(vec.count, vec.shift, vec.root, vec.tail, meta);
 }
 
+/// A growable list of values for a native that gathers them while it
+/// allocates. It lives in the collected heap, where the conservative
+/// collector scans it: a page_allocator list is no root, so a collection
+/// in mid-gather freed what it already held (f117: snabb.facts/range of
+/// 490k datoms past the 128 MB budget).
+pub const ValueList = struct {
+    p: [*]Value = undefined,
+    len: usize = 0,
+    cap: usize = 0,
+
+    pub fn append(self: *ValueList, v: Value) E!void {
+        if (self.len == self.cap) {
+            const ncap = @max(16, self.cap * 2);
+            const np: [*]Value = @ptrCast(@alignCast(try heap.bytes(ncap * 8)));
+            if (self.len > 0) @memcpy(np[0..self.len], self.p[0..self.len]);
+            self.p = np;
+            self.cap = ncap;
+        }
+        self.p[self.len] = v;
+        @import("gc.zig").writeBarrier(@intFromPtr(self.p));
+        self.len += 1;
+    }
+
+    pub fn items(self: *const ValueList) []const Value {
+        return if (self.len == 0) &.{} else self.p[0..self.len];
+    }
+};
+
 /// A vector of items, built leaf by leaf without intermediate vectors.
 pub fn vectorFrom(items: []const Value) E!Value {
     if (items.len == 0) return empty_vector;

@@ -502,7 +502,17 @@ const EvalCtx = struct {
     until_ns: i64,
     as_of_ns: ?i64,
     alloc: std.mem.Allocator,
+    /// The rows live in `alloc`, which the collector does not scan, so
+    /// each row's bound values are also kept here, in the collected heap,
+    /// for the query's lifetime (f117: decoded EDN values freed mid-query).
+    keep: coll.ValueList = .{},
 };
+
+fn keepRow(ectx: *EvalCtx, row: *const BindingRow) E!void {
+    for (row.vals, 0..) |v, i| {
+        if (row.isBound(i) and v.isObj()) try ectx.keep.append(v);
+    }
+}
 
 fn evalClauses(
     ectx: *EvalCtx,
@@ -639,6 +649,7 @@ fn evalClauses(
                                 var r2 = row;
                                 const vv = try resolvedValToSnabb(ectx.h, res);
                                 if (try unifyTerm(&r2, pat.v, vv) and try unifyTerm(&r2, pat.t, try num.makeLong(res.datom.tx_ns))) {
+                                    try keepRow(ectx, &r2);
                                     next_rows.append(ectx.alloc, r2) catch return oom();
                                 }
                             }
@@ -698,6 +709,10 @@ fn evalClauses(
                                 return false;
                             })) return true;
 
+                            keepRow(self.ectx, &r2) catch |e| {
+                                self.failed = e;
+                                return false;
+                            };
                             self.out.append(self.ectx.alloc, r2) catch {
                                 self.failed = oom();
                                 return false;
@@ -817,19 +832,18 @@ fn entityF(args: []Value) E!Value {
         if (aov != .nil) as_of = try num.toLong(aov);
     }
 
-    var out: std.ArrayListUnmanaged(Value) = .empty;
-    defer out.deinit(gpa);
+    var out: coll.ValueList = .{};
     const Ctx = struct {
         h: *ReaderHandle,
-        out: *std.ArrayListUnmanaged(Value),
+        out: *coll.ValueList,
         failed: ?E = null,
         fn cb(c: *@This(), rd: reader_mod.ResolvedDatom) bool {
             const m = resolvedToMap(c.h, rd) catch |e| {
                 c.failed = e;
                 return false;
             };
-            c.out.append(gpa, m) catch {
-                c.failed = oom();
+            c.out.append(m) catch |e| {
+                c.failed = e;
                 return false;
             };
             return true;
@@ -838,7 +852,7 @@ fn entityF(args: []Value) E!Value {
     var ctx = Ctx{ .h = h, .out = &out };
     h.rd.scanEntity(eid, attr_ns, attr_name, as_of, &ctx, Ctx.cb);
     if (ctx.failed) |fe| return fe;
-    return coll.vectorFrom(out.items);
+    return coll.vectorFrom(out.items());
 }
 
 fn asOfF(args: []Value) E!Value {
@@ -879,21 +893,20 @@ fn rangeF(args: []Value) E!Value {
         attr_name = kp.name;
     }
 
-    var out: std.ArrayListUnmanaged(Value) = .empty;
-    defer out.deinit(gpa);
+    var out: coll.ValueList = .{};
     const Ctx = struct {
         h: *ReaderHandle,
-        out: *std.ArrayListUnmanaged(Value),
+        out: *coll.ValueList,
         limit: usize,
         failed: ?E = null,
         fn cb(c: *@This(), rd: reader_mod.ResolvedDatom) bool {
-            if (c.out.items.len >= c.limit) return false;
+            if (c.out.len >= c.limit) return false;
             const m = resolvedToMap(c.h, rd) catch |e| {
                 c.failed = e;
                 return false;
             };
-            c.out.append(gpa, m) catch {
-                c.failed = oom();
+            c.out.append(m) catch |e| {
+                c.failed = e;
                 return false;
             };
             return true;
@@ -902,7 +915,7 @@ fn rangeF(args: []Value) E!Value {
     var ctx = Ctx{ .h = h, .out = &out, .limit = limit };
     h.rd.scanTimeRange(since_ns, until_ns, attr_ns, attr_name, &ctx, Ctx.cb);
     if (ctx.failed) |fe| return fe;
-    return coll.vectorFrom(out.items);
+    return coll.vectorFrom(out.items());
 }
 
 fn avetRangeF(args: []Value) E!Value {
@@ -923,21 +936,20 @@ fn avetRangeF(args: []Value) E!Value {
         if (lv != .nil) limit = @intCast(try num.toLong(lv));
     }
 
-    var out: std.ArrayListUnmanaged(Value) = .empty;
-    defer out.deinit(gpa);
+    var out: coll.ValueList = .{};
     const Ctx = struct {
         h: *ReaderHandle,
-        out: *std.ArrayListUnmanaged(Value),
+        out: *coll.ValueList,
         limit: usize,
         failed: ?E = null,
         fn cb(c: *@This(), rd: reader_mod.ResolvedDatom) bool {
-            if (c.out.items.len >= c.limit) return false;
+            if (c.out.len >= c.limit) return false;
             const m = resolvedToMap(c.h, rd) catch |e| {
                 c.failed = e;
                 return false;
             };
-            c.out.append(gpa, m) catch {
-                c.failed = oom();
+            c.out.append(m) catch |e| {
+                c.failed = e;
                 return false;
             };
             return true;
@@ -946,7 +958,7 @@ fn avetRangeF(args: []Value) E!Value {
     var ctx = Ctx{ .h = h, .out = &out, .limit = limit };
     h.rd.scanAvet(kp.ns, kp.name, min_vk, max_vk, since_ns, until_ns, &ctx, Ctx.cb);
     if (ctx.failed) |fe| return fe;
-    return coll.vectorFrom(out.items);
+    return coll.vectorFrom(out.items());
 }
 
 /// (snabb.facts/q query-map) or (snabb.facts/q handle query-map)
@@ -1009,8 +1021,7 @@ fn qF(args: []Value) E!Value {
         find_kws[i] = try makeKw("", name[1..]); // strip leading '?'
     }
 
-    var results: std.ArrayListUnmanaged(Value) = .empty;
-    defer results.deinit(gpa);
+    var results: coll.ValueList = .{};
     var kvs_buf: [MAX_VARS * 2]Value = undefined;
 
     for (rows.items) |row| {
@@ -1019,9 +1030,9 @@ fn qF(args: []Value) E!Value {
             kvs_buf[i * 2 + 1] = row.get(find_idxs[i]) orelse .nil;
         }
         const m = try coll.mapFromKvs(kvs_buf[0 .. fn_count * 2], false);
-        results.append(gpa, m) catch return oom();
+        try results.append(m);
     }
-    return coll.vectorFrom(results.items);
+    return coll.vectorFrom(results.items());
 }
 
 /// Converts a Clojure map {:e :a :v :t :op :producer} into a store.InputDatom,

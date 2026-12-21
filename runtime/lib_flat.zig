@@ -606,14 +606,13 @@ pub fn cloneToHeap(v: Value) E!Value {
             return s;
         },
         .list, .cons => {
-            var tmp: std.ArrayListUnmanaged(Value) = .empty;
-            defer tmp.deinit(gpa);
+            var tmp: coll.ValueList = .{};
             var cur = try seq.seq(v);
             while (cur != .nil) {
-                tmp.append(gpa, try cloneToHeap(try seq.first(cur))) catch return oom();
+                try tmp.append(try cloneToHeap(try seq.first(cur)));
                 cur = try seq.next(cur);
             }
-            return coll.listFrom(tmp.items);
+            return coll.listFrom(tmp.items());
         },
         else => return v,
     }

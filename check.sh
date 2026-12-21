@@ -140,6 +140,13 @@ if [ -x build/snabb ]; then
   # Flat values (lib_flat.zig) round-trip, and survive collections.
   build/snabb test/runtime/flat.clj
   FBB_GC_BUDGET_KB=256 build/snabb test/runtime/flat.clj
+  # snabb.facts reads hold their results across collections (f117), from a
+  # scratch factd; a FAIL line names the seed to replay.
+  if command -v factd >/dev/null; then
+    build/snabb test/runtime/facts_gc.clj build/snabb factd
+  else
+    echo 'skip facts_gc: no factd on PATH'
+  fi
   # Property tests for VM/JIT parity, minor-GC write barriers, HostIC, flat and parallel.
   build/snabb test/runtime/vm_jit_gc_props.clj build/snabb
   FBB_GC_VERIFY=1 FBB_GC_BUDGET_KB=64 build/snabb test/runtime/vm_jit_gc_props.clj build/snabb
