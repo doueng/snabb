@@ -23,7 +23,8 @@ const Regex = value.Regex;
 const E = err.Error;
 const B = str.Builder;
 
-const reg_alloc = std.heap.smp_allocator;
+const raw = @import("raw.zig");
+const reg_alloc = raw.smp;
 
 const unset: usize = engine.unset;
 
@@ -47,12 +48,12 @@ pub var compiled_count: u32 = 0;
 var shared_ov: [2 * (limits.regex_groups_max + 1)]usize = undefined;
 
 const Interned = struct { prog: *anyopaque, groups: u32 };
-var interned: std.StringHashMapUnmanaged(Interned) = .empty;
+var interned: raw.StringHashMap(Interned) = .empty;
 
 fn release(rx: *Regex) void {
     if (rx.prog) |p| {
         const cp: *engine.Compiled = @ptrCast(@alignCast(p));
-        cp.deinit(reg_alloc);
+        cp.deinit(reg_alloc.stdAlloc());
         reg_alloc.destroy(cp);
     }
     rx.md = null;
@@ -113,7 +114,7 @@ pub fn compiled(rx: *Regex) E!void {
     var cerr: engine.CompileError = .{ .message = "invalid pattern", .offset = 0 };
     const cp = reg_alloc.create(engine.Compiled) catch return err.outOfMemory();
     errdefer reg_alloc.destroy(cp);
-    cp.* = engine.Compiled.compile(reg_alloc, src, flagsToOpts(rx.flags), limits.regex_groups_max, &cerr) catch |e| switch (e) {
+    cp.* = engine.Compiled.compile(reg_alloc.stdAlloc(), src, flagsToOpts(rx.flags), limits.regex_groups_max, &cerr) catch |e| switch (e) {
         error.OutOfMemory => return err.outOfMemory(),
         error.PatternSyntax => return err.throwf(.PatternSyntaxException, "{s} near index {d}\n{s}", .{ cerr.message, cerr.offset, src }),
     };

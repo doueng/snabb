@@ -154,6 +154,18 @@ if [ -x build/snabb ]; then
   # a second), then with each minor collection checked against a full trace.
   FBB_GC_STRESS=1 build/snabb test/runtime/gc_stress.clj
   FBB_GC_VERIFY=1 FBB_GC_STRESS=1 build/snabb test/runtime/gc_stress.clj
+  # -Dgc-stress binary: GC-root property test across facts, flat, zip, and core collections.
+  if [ "${FAST:-}" != 1 ]; then
+    zig build -Dgc-stress -p build --release
+    # The facts areas wait on factd's ready line (guix's desktop/build/factd);
+    # an installed factd from before that line would fail them, so it is skipped.
+    factd_bin=$(command -v factd || echo -)
+    if [ "$factd_bin" != - ] && ! "$factd_bin" --help 2>/dev/null | grep -q 'factd: ready'; then
+      echo "skip gc_roots_props facts areas: $factd_bin predates its ready line (make home in ~/guix)"
+      factd_bin=-
+    fi
+    build/snabb test/runtime/gc_roots_props.clj build/snabb-gc-stress "$factd_bin"
+  fi
   # At a real terminal, a Rex pane (guix's desktop/build/rexdrive): read-line
   # reads what is typed, Ctrl+C ends a script with 130, a shell child gets
   # the terminal. Exit 2 means no rexdrive was found: skipped.

@@ -336,7 +336,7 @@ const Glob = struct {
     hidden: bool,
     max_depth: i64,
     out: Value,
-    arena: std.mem.Allocator,
+    arena: @import("raw.zig").Allocator,
     buf: [posix.PATH_MAX + 1]u8 = undefined,
     len: usize = 0,
 
@@ -376,19 +376,19 @@ const Glob = struct {
             if (!g.hidden and hiddenName(g.path())) return;
             try g.match();
         }
-        var names: std.ArrayList([]const u8) = .empty;
+        var names: @import("raw.zig").List([]const u8) = .empty;
         var it = d.iterate();
         while (it.next(sys.io()) catch null) |e| {
-            if (names.items.len >= 1 << 24) return err.throwf(.IOException, "directory too large: {s}", .{g.path()});
+            if (names.items().len >= 1 << 24) return err.throwf(.IOException, "directory too large: {s}", .{g.path()});
             names.append(g.arena, g.arena.dupe(u8, e.name) catch return err.outOfMemory()) catch return err.outOfMemory();
         }
-        std.mem.sort([]const u8, names.items, {}, struct {
+        std.mem.sort([]const u8, names.items(), {}, struct {
             fn lt(_: void, a: []const u8, b: []const u8) bool {
                 return std.mem.order(u8, a, b) == .lt;
             }
         }.lt);
         const base = g.len;
-        for (names.items) |n| {
+        for (names.items()) |n| {
             const sep: usize = if (base == 1 and g.buf[0] == '/') 0 else 1;
             if (base + sep + n.len > posix.PATH_MAX) return err.throwf(.IOException, "path too long under {s}", .{g.buf[0..base]});
             if (sep == 1) g.buf[base] = '/';
@@ -409,7 +409,7 @@ fn globF(args: []Value) E!Value {
     if (!args[0].is(.string)) return err.throwf(.IllegalArgumentException, "path must be a string", .{});
     const root = str.bytesOf(args[0]);
     if (root.len == 0 or root.len > posix.PATH_MAX) return err.throwf(.IOException, "bad root path", .{});
-    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    var arena = @import("raw.zig").Arena.init(@import("raw.zig").page);
     defer arena.deinit();
     var g = Glob{
         .rx = try regex.regexArg(args[1], "file-glob*"),

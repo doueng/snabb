@@ -35,7 +35,8 @@ pub fn usingUring() bool {
     return uring.ready;
 }
 
-const gpa = std.heap.page_allocator;
+const raw = @import("raw.zig");
+const gpa = raw.page;
 
 pub fn errnoString(errnum: c_int) [*:0]const u8 {
     if (errnum < 0 or errnum > 133) return "Unknown error";
@@ -120,7 +121,7 @@ const Pump = struct {
     taking: bool = false,
     /// -1 once the pump has finished and closed its descriptor.
     fd: posix.fd_t = -1,
-    data: std.ArrayListUnmanaged(u8) = .empty,
+    data: raw.List(u8) = .empty,
     off: usize = 0,
     /// A capture that passed limits.capture_bytes_max.
     overflow: bool = false,
@@ -174,23 +175,23 @@ fn armPump(i: usize) void {
     const p = &pumps[i];
     if (!p.used or p.fd < 0 or p.inflight or p.polling) return;
     if (p.feed) {
-        if (p.off >= p.data.items.len) {
+        if (p.off >= p.data.items().len) {
             _ = finish(p);
             return;
         }
-        const end = @min(p.data.items.len, p.off + (1 << 16));
+        const end = @min(p.data.items().len, p.off + (1 << 16));
         const sqe = uring.getSqe() catch return;
-        sqe.prep_write(p.fd, p.data.items[p.off..end], std.math.maxInt(u64));
+        sqe.prep_write(p.fd, p.data.items()[p.off..end], std.math.maxInt(u64));
         sqe.user_data = (uring.Token{ .kind = .pump_write, .idx = @intCast(i), .gen = p.gen }).toU64();
         p.inflight = true;
     } else {
         const cap_limit = limits.capture_bytes_max + 1;
-        if (p.data.items.len >= cap_limit) {
+        if (p.data.items().len >= cap_limit) {
             p.overflow = true;
             _ = finish(p);
             return;
         }
-        const rem = cap_limit - p.data.items.len;
+        const rem = cap_limit - p.data.items().len;
         const min_room: usize = @min(rem, 16384);
         if (p.data.unusedCapacitySlice().len < min_room) {
             const want: usize = @min(rem, 1 << 16);
@@ -224,11 +225,11 @@ fn armPumpPoll(i: usize) void {
 /// much as the pipe takes or gives without blocking.
 fn service(p: *Pump) void {
     if (p.feed) {
-        if (p.off >= p.data.items.len) {
+        if (p.off >= p.data.items().len) {
             _ = finish(p);
             return;
         }
-        const n = sys.write(p.fd, p.data.items[p.off..]) catch |e| switch (e) {
+        const n = sys.write(p.fd, p.data.items()[p.off..]) catch |e| switch (e) {
             error.WouldBlock => return,
             // The child stopped reading: Java's copy fails and closes too.
             else => {
@@ -237,7 +238,7 @@ fn service(p: *Pump) void {
             },
         };
         p.off += n;
-        if (p.off >= p.data.items.len) _ = finish(p);
+        if (p.off >= p.data.items().len) _ = finish(p);
     } else {
         var buf: [1 << 16]u8 = undefined;
         const n = @import("rt.zig").readFd(p.fd, &buf) catch |e| switch (e) {
@@ -251,7 +252,7 @@ fn service(p: *Pump) void {
             _ = finish(p);
             return;
         }
-        if (p.data.items.len + n > limits.capture_bytes_max) {
+        if (p.data.items().len + n > limits.capture_bytes_max) {
             p.overflow = true;
             _ = finish(p);
             return;
@@ -554,8 +555,8 @@ fn handlePumpReadCqe(tok: uring.Token, res: i32) CqeEffect {
         return .{ .woke_fiber = finish(p), .pump_progress = true };
     }
     if (res > 0) {
-        p.data.items.len += @intCast(res);
-        if (p.data.items.len > limits.capture_bytes_max) {
+        p.data.extendLen(@intCast(res));
+        if (p.data.items().len > limits.capture_bytes_max) {
             p.overflow = true;
             return .{ .woke_fiber = finish(p), .pump_progress = true };
         }
@@ -592,7 +593,7 @@ fn handlePumpWriteCqe(tok: uring.Token, res: i32) CqeEffect {
         return .{ .woke_fiber = finish(p), .pump_progress = true };
     }
     p.off += @intCast(res);
-    if (p.off >= p.data.items.len) {
+    if (p.off >= p.data.items().len) {
         return .{ .woke_fiber = finish(p), .pump_progress = true };
     }
     armPump(tok.idx);
@@ -945,7 +946,7 @@ fn pumpFeed(args: []Value) E!Value {
         return .nil;
     }
     const i = try pumpSlot();
-    var data: std.ArrayListUnmanaged(u8) = .empty;
+    var data: raw.List(u8) = .empty;
     data.appendSlice(gpa, bytes) catch return err.throwf(.OutOfMemoryError, "Java heap space", .{});
     const next_gen = pumps[i].gen +% 1;
     active_pumps += 1;
@@ -998,7 +999,7 @@ fn pumpTake(args: []Value) E!Value {
         p.* = .{ .gen = next_gen };
     }
     if (p.overflow) return err.throwf(.OutOfMemoryError, "process output past limits.capture_bytes_max ({d} bytes)", .{limits.capture_bytes_max});
-    return lib_str.byteArray(p.data.items);
+    return lib_str.byteArray(p.data.items());
 }
 
 // ---------------------------------------------------------------- descriptors
@@ -1076,7 +1077,7 @@ fn fdDrain(args: []Value) E!Value {
     try arity(args, 1, "fd-drain*");
     const fd = try fdArg(args[0]);
     if (@import("lib_fiber.zig").waitsOn(fd)) return .nil;
-    var data: std.ArrayListUnmanaged(u8) = .empty;
+    var data: raw.List(u8) = .empty;
     defer data.deinit(gpa);
     var buf: [1 << 16]u8 = undefined;
     var rounds: usize = 0;
@@ -1089,7 +1090,7 @@ fn fdDrain(args: []Value) E!Value {
         data.appendSlice(gpa, buf[0..got]) catch return err.throwf(.OutOfMemoryError, "no memory to drain a pipe", .{});
     }
     @import("rt.zig").closeFd(fd);
-    return lib_str.byteArray(data.items);
+    return lib_str.byteArray(data.items());
 }
 
 fn fdClose(args: []Value) E!Value {
@@ -1189,7 +1190,7 @@ fn resolve(prog: []const u8, out: *[posix.PATH_MAX + 1]u8) ?[:0]const u8 {
     return null;
 }
 
-fn cStrings(a: std.mem.Allocator, v: Value) E![:null]?[*:0]const u8 {
+fn cStrings(a: raw.Allocator, v: Value) E![:null]?[*:0]const u8 {
     const items = try @import("rt.zig").seqToSlice(v);
     if (items.len > limits.proc_args_max) return err.throwf(.IOException, "more than {d} arguments or variables (limits.proc_args_max)", .{limits.proc_args_max});
     const out = a.allocSentinel(?[*:0]const u8, items.len, null) catch return err.throwf(.OutOfMemoryError, "Java heap space", .{});
@@ -1219,7 +1220,7 @@ fn procSpawn(args: []Value) E!Value {
     try arity(args, 6, "proc-spawn*");
     if (live_children >= limits.procs_max) return err.throwf(.IOException, "more than {d} child processes running (limits.procs_max)", .{limits.procs_max});
     ignoreSigpipe();
-    var arena = std.heap.ArenaAllocator.init(gpa);
+    var arena = raw.Arena.init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
     const argv = try cStrings(a, args[0]);
@@ -1424,7 +1425,7 @@ fn procKill(args: []Value) E!Value {
 /// (GraalVM's ProcessProperties/exec); returns only by throwing.
 fn procExec(args: []Value) E!Value {
     try arity(args, 3, "proc-exec*");
-    var arena = std.heap.ArenaAllocator.init(gpa);
+    var arena = raw.Arena.init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
     const path = a.dupeSentinel(u8, try strArg(args[0], "path"), 0) catch return err.throwf(.OutOfMemoryError, "Java heap space", .{});
@@ -1462,7 +1463,7 @@ fn ptySpawn(args: []Value) E!Value {
     try arity(args, 5, "pty-spawn*");
     if (live_children >= limits.procs_max) return err.throwf(.IOException, "more than {d} child processes running (limits.procs_max)", .{limits.procs_max});
     ignoreSigpipe();
-    var arena = std.heap.ArenaAllocator.init(gpa);
+    var arena = raw.Arena.init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
     const argv = try cStrings(a, args[0]);

@@ -12,6 +12,10 @@
 const std = @import("std");
 const sys = @import("sys");
 const value = @import("value.zig");
+const heap = @import("heap.zig");
+const gc = @import("gc.zig");
+const coll = @import("coll.zig");
+const raw = @import("raw.zig");
 const err = @import("err.zig");
 const num = @import("num.zig");
 const str = @import("str.zig");
@@ -21,7 +25,7 @@ const Value = value.Value;
 const E = err.Error;
 const posix = std.posix;
 const linux = std.os.linux;
-const gpa = std.heap.page_allocator;
+const gpa = raw.page;
 
 const magic = "FBBFLAT1".*;
 const header_bytes: usize = 64;
@@ -40,8 +44,6 @@ const kind_sym: u64 = 2;
 /// High bit on a queued object offset during writing means it lives in `leaves`.
 const leaf_tag: u64 = 1 << 63;
 
-const Pending = struct { slot: usize, v: Value };
-
 const MappedRegion = struct {
     ptr: [*]align(std.heap.page_size_min) u8,
     len: usize,
@@ -49,7 +51,7 @@ const MappedRegion = struct {
     data_hi: usize,
 };
 
-var mapped_regions: std.ArrayListUnmanaged(MappedRegion) = .empty;
+var mapped_regions: raw.List(MappedRegion) = .empty;
 var mapped_total_bytes: usize = 0;
 
 fn trackMapping(mem: []align(std.heap.page_size_min) u8, data_lo: usize, data_hi: usize) void {
@@ -63,14 +65,15 @@ fn trackMapping(mem: []align(std.heap.page_size_min) u8, data_lo: usize, data_hi
 }
 
 const Writer = struct {
-    data: std.ArrayListUnmanaged(u8) = .empty,
-    leaves: std.ArrayListUnmanaged(u8) = .empty,
-    relocs: std.ArrayListUnmanaged(u64) = .empty,
-    syms: std.ArrayListUnmanaged(u8) = .empty,
+    data: raw.List(u8) = .empty,
+    leaves: raw.List(u8) = .empty,
+    relocs: raw.List(u64) = .empty,
+    syms: raw.List(u8) = .empty,
     syms_n: u32 = 0,
-    sym_index: std.AutoHashMapUnmanaged(usize, u32) = .{},
-    copied: std.AutoHashMapUnmanaged(usize, u64) = .{},
-    work: std.ArrayListUnmanaged(Pending) = .empty,
+    sym_index: raw.AutoHashMap(usize, u32) = .{},
+    copied: raw.AutoHashMap(usize, u64) = .{},
+    work_slots: raw.List(usize) = .empty,
+    work_vals: coll.ValueList = .{},
 
     fn deinit(w: *Writer) void {
         w.data.deinit(gpa);
@@ -79,12 +82,12 @@ const Writer = struct {
         w.syms.deinit(gpa);
         w.sym_index.deinit(gpa);
         w.copied.deinit(gpa);
-        w.work.deinit(gpa);
+        w.work_slots.deinit(gpa);
     }
 
     fn put(w: *Writer, at: usize, word: u64, kind: u64) E!void {
-        std.debug.assert(at % 8 == 0 and at + 8 <= w.data.items.len);
-        std.mem.writeInt(u64, w.data.items[at..][0..8], word, .little);
+        std.debug.assert(at % 8 == 0 and at + 8 <= w.data.items().len);
+        std.mem.writeInt(u64, w.data.items()[at..][0..8], word, .little);
         w.relocs.append(gpa, (@as(u64, at / 8) << 2) | kind) catch return oom();
     }
 
@@ -108,7 +111,7 @@ const Writer = struct {
     /// Fill one slot of the data with v.
     fn slot(w: *Writer, at: usize, v: Value) E!void {
         if (!v.isObj()) {
-            std.mem.writeInt(u64, w.data.items[at..][0..8], v.bits(), .little);
+            std.mem.writeInt(u64, w.data.items()[at..][0..8], v.bits(), .little);
             return;
         }
         switch (v.obj().tag) {
@@ -223,18 +226,18 @@ const Writer = struct {
             else => return err.throwf(.IllegalArgumentException, "snabb.flat/write: a {s} is not plain data", .{@tagName(o.tag)}),
         }
         if (is_leaf) {
-            const at = std.mem.alignForward(usize, w.leaves.items.len, 8);
+            const at = std.mem.alignForward(usize, w.leaves.items().len, 8);
             const padded = std.mem.alignForward(usize, size, 8);
-            w.leaves.appendNTimes(gpa, 0, at + padded - w.leaves.items.len) catch return oom();
-            @memcpy(w.leaves.items[at..][0..size], base[0..size]);
+            w.leaves.appendNTimes(gpa, 0, at + padded - w.leaves.items().len) catch return oom();
+            @memcpy(w.leaves.items()[at..][0..size], base[0..size]);
             const tagged = leaf_tag | @as(u64, at);
             w.copied.put(gpa, v.bits(), tagged) catch return oom();
             return tagged;
         }
-        const at = std.mem.alignForward(usize, w.data.items.len, 8);
+        const at = std.mem.alignForward(usize, w.data.items().len, 8);
         const padded = std.mem.alignForward(usize, size, 8);
-        w.data.appendNTimes(gpa, 0, at + padded - w.data.items.len) catch return oom();
-        @memcpy(w.data.items[at..][0..size], base[0..size]);
+        w.data.appendNTimes(gpa, 0, at + padded - w.data.items().len) catch return oom();
+        @memcpy(w.data.items()[at..][0..size], base[0..size]);
         w.copied.put(gpa, v.bits(), at) catch return oom();
         for (fields[0..nf]) |f| try w.queue(at + f, base + f);
         for (0..trail_n) |i| try w.queue(at + trail_at + 8 * i, base + trail_at + 8 * i);
@@ -243,7 +246,8 @@ const Writer = struct {
 
     fn queue(w: *Writer, at: usize, src: [*]const u8) E!void {
         const v = Value.from(std.mem.readInt(u64, src[0..8], .little));
-        w.work.append(gpa, .{ .slot = at, .v = v }) catch return oom();
+        w.work_slots.append(gpa, at) catch return oom();
+        try w.work_vals.append(v);
     }
 
     /// Combine nodes + page-aligned leaves, fixing up leaf_tag offsets so leaf
@@ -251,18 +255,21 @@ const Writer = struct {
     fn encode(w: *Writer, v: Value) E!void {
         w.data.appendNTimes(gpa, 0, 8) catch return oom();
         try w.slot(0, v);
-        while (w.work.pop()) |job| try w.slot(job.slot, job.v);
-        if (w.leaves.items.len > 0) {
+        while (w.work_slots.pop()) |slot_at| {
+            const job_v = w.work_vals.pop().?;
+            try w.slot(slot_at, job_v);
+        }
+        if (w.leaves.items().len > 0) {
             const page = std.heap.pageSize();
-            const leaf_base = if (w.leaves.items.len >= page) blk: {
-                const aligned_total = std.mem.alignForward(usize, header_bytes + w.data.items.len, page);
+            const leaf_base = if (w.leaves.items().len >= page) blk: {
+                const aligned_total = std.mem.alignForward(usize, header_bytes + w.data.items().len, page);
                 break :blk aligned_total - header_bytes;
-            } else w.data.items.len;
-            if (leaf_base > w.data.items.len) {
-                w.data.appendNTimes(gpa, 0, leaf_base - w.data.items.len) catch return oom();
+            } else w.data.items().len;
+            if (leaf_base > w.data.items().len) {
+                w.data.appendNTimes(gpa, 0, leaf_base - w.data.items().len) catch return oom();
             }
-            const words: [*]u64 = @ptrCast(@alignCast(w.data.items.ptr));
-            for (w.relocs.items) |r| {
+            const words: [*]u64 = @ptrCast(@alignCast(w.data.items().ptr));
+            for (w.relocs.items()) |r| {
                 if ((r & 3) == kind_obj) {
                     const wi: usize = @intCast(r >> 2);
                     const x = words[wi];
@@ -271,7 +278,7 @@ const Writer = struct {
                     }
                 }
             }
-            w.data.appendSlice(gpa, w.leaves.items) catch return oom();
+            w.data.appendSlice(gpa, w.leaves.items()) catch return oom();
         }
     }
 };
@@ -297,17 +304,17 @@ fn writeAll(fd: posix.fd_t, part: []const u8, label: []const u8) E!void {
 }
 
 fn writeEncoded(fd: posix.fd_t, w: *const Writer, framed: bool, label: []const u8) E!usize {
-    const h = Header{ .magic = magic, .data_len = w.data.items.len, .relocs_n = w.relocs.items.len, .syms_len = w.syms.items.len, .syms_n = w.syms_n };
+    const h = Header{ .magic = magic, .data_len = w.data.items().len, .relocs_n = w.relocs.items().len, .syms_len = w.syms.items().len, .syms_n = w.syms_n };
     var head: [header_bytes]u8 = @splat(0);
     @memcpy(head[0..@sizeOf(Header)], std.mem.asBytes(&h));
-    const reloc_bytes = std.mem.sliceAsBytes(w.relocs.items);
-    const body_len: u64 = head.len + w.data.items.len + reloc_bytes.len + w.syms.items.len;
+    const reloc_bytes = std.mem.sliceAsBytes(w.relocs.items());
+    const body_len: u64 = head.len + w.data.items().len + reloc_bytes.len + w.syms.items().len;
     if (framed) {
         var len_buf: [8]u8 = undefined;
         std.mem.writeInt(u64, &len_buf, body_len, .little);
         try writeAll(fd, &len_buf, label);
     }
-    const parts = [_][]const u8{ &head, w.data.items, reloc_bytes, w.syms.items };
+    const parts = [_][]const u8{ &head, w.data.items(), reloc_bytes, w.syms.items() };
     for (parts) |part| try writeAll(fd, part, label);
     return @intCast(body_len + (if (framed) @as(u64, 8) else 0));
 }
@@ -321,8 +328,7 @@ fn relocateAndReturn(mem: []align(std.heap.page_size_min) u8, len: usize, label:
     if (h.data_len % 8 != 0 or syms_at + h.syms_len != len) return bad(label);
     const data = mem[header_bytes..][0..h.data_len];
     const words: [*]u64 = @ptrCast(@alignCast(data.ptr));
-    const names = gpa.alloc(*value.Symbol, h.syms_n) catch return oom();
-    defer gpa.free(names);
+    const names = try heap.slice(*value.Symbol, @intCast(h.syms_n));
     var s = mem[syms_at..][0..h.syms_len];
     for (names) |*n| {
         if (s.len < 8) return bad(label);
@@ -332,6 +338,7 @@ fn relocateAndReturn(mem: []align(std.heap.page_size_min) u8, len: usize, label:
         const nsl: usize = if (nl == std.math.maxInt(u32)) 0 else nl;
         if (s.len < nsl + ml) return bad(label);
         n.* = try ns.intern(if (nl == std.math.maxInt(u32)) null else s[0..nsl], s[nsl..][0..ml]);
+        gc.writeBarrier(@intFromPtr(names.ptr));
         s = s[nsl + ml ..];
     }
     const relocs: [*]align(1) const u64 = @ptrCast(mem[relocs_at..].ptr);
@@ -480,7 +487,7 @@ fn unmapF(args: []Value) E!Value {
     if (args.len != 1) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: snabb.flat/unmap!", .{args.len});
     if (!args[0].isObj()) return .false;
     const addr = args[0].bits();
-    for (mapped_regions.items, 0..) |r, i| {
+    for (mapped_regions.items(), 0..) |r, i| {
         if (addr >= r.data_lo and addr < r.data_hi) {
             posix.munmap(r.ptr[0..r.len]);
             mapped_total_bytes -|= r.len;
@@ -501,34 +508,34 @@ fn bad(p: []const u8) E {
 }
 
 /// Encodes plain EDN value `v` into an owned FBBFLAT1 byte slice (for virke.facts flat_blob).
-pub fn encodeToAlloc(alloc: std.mem.Allocator, v: Value) E![]u8 {
+pub fn encodeToAlloc(alloc: raw.Allocator, v: Value) E![]u8 {
     var w: Writer = .{};
     defer w.deinit();
     try w.encode(v);
     const h = Header{
         .magic = magic,
-        .data_len = w.data.items.len,
-        .relocs_n = w.relocs.items.len,
-        .syms_len = w.syms.items.len,
+        .data_len = w.data.items().len,
+        .relocs_n = w.relocs.items().len,
+        .syms_len = w.syms.items().len,
         .syms_n = w.syms_n,
     };
-    const reloc_bytes = std.mem.sliceAsBytes(w.relocs.items);
-    const total = header_bytes + w.data.items.len + reloc_bytes.len + w.syms.items.len;
+    const reloc_bytes = std.mem.sliceAsBytes(w.relocs.items());
+    const total = header_bytes + w.data.items().len + reloc_bytes.len + w.syms.items().len;
     const out = alloc.alloc(u8, total) catch return oom();
     @memset(out[0..header_bytes], 0);
     @memcpy(out[0..@sizeOf(Header)], std.mem.asBytes(&h));
     var p: usize = header_bytes;
-    @memcpy(out[p .. p + w.data.items.len], w.data.items);
-    p += w.data.items.len;
+    @memcpy(out[p .. p + w.data.items().len], w.data.items());
+    p += w.data.items().len;
     @memcpy(out[p .. p + reloc_bytes.len], reloc_bytes);
     p += reloc_bytes.len;
-    @memcpy(out[p .. p + w.syms.items.len], w.syms.items);
+    @memcpy(out[p .. p + w.syms.items().len], w.syms.items());
     return out;
 }
 
 /// Decodes a self-contained FBBFLAT1 frame from a read-only segment slice into an
 /// 8-byte-aligned buffer allocated from `arena_alloc` (creating 0 kernel VMAs!).
-pub fn decodeFromSlice(arena_alloc: std.mem.Allocator, blob: []const u8) E!Value {
+pub fn decodeFromSlice(arena_alloc: raw.Allocator, blob: []const u8) E!Value {
     if (blob.len < header_bytes + 8) return bad("facts-blob");
     const h = std.mem.bytesToValue(Header, blob[0..@sizeOf(Header)]);
     if (!std.mem.eql(u8, &h.magic, &magic)) return bad("facts-blob");
@@ -540,8 +547,7 @@ pub fn decodeFromSlice(arena_alloc: std.mem.Allocator, blob: []const u8) E!Value
     @memcpy(data, blob[header_bytes..][0..@intCast(h.data_len)]);
     const words: [*]u64 = @ptrCast(@alignCast(data.ptr));
 
-    const names = gpa.alloc(*value.Symbol, @intCast(h.syms_n)) catch return oom();
-    defer gpa.free(names);
+    const names = try heap.slice(*value.Symbol, @intCast(h.syms_n));
     var s = blob[@intCast(syms_at)..][0..@intCast(h.syms_len)];
     for (names) |*n| {
         if (s.len < 8) return bad("facts-blob");
@@ -551,6 +557,7 @@ pub fn decodeFromSlice(arena_alloc: std.mem.Allocator, blob: []const u8) E!Value
         const nsl: usize = if (nl == std.math.maxInt(u32)) 0 else nl;
         if (s.len < nsl + ml) return bad("facts-blob");
         n.* = try ns.intern(if (nl == std.math.maxInt(u32)) null else s[0..nsl], s[nsl..][0..ml]);
+        gc.writeBarrier(@intFromPtr(names.ptr));
         s = s[nsl + ml ..];
     }
 
@@ -574,26 +581,43 @@ pub fn decodeFromSlice(arena_alloc: std.mem.Allocator, blob: []const u8) E!Value
 /// outlives any temporary flat buffer or closed virke.facts segment mapping.
 pub fn cloneToHeap(v: Value) E!Value {
     if (!v.isObj()) return v;
-    const coll = @import("coll.zig");
     const seq = @import("seq.zig");
     switch (v.obj().tag) {
         .keyword, .symbol => return v, // interned in permanent heap
         .long => return num.makeLong(v.as(value.Long).v),
         .double => return num.makeDouble(v.as(value.Double).v),
+        .ratio => {
+            const r = v.as(value.Ratio);
+            const o = try heap.alloc(value.Ratio, 0);
+            o.n = r.n;
+            o.d = r.d;
+            return Value.fromObj(o);
+        },
+        .bigint => {
+            const b = v.as(value.BigInt);
+            const o = try heap.alloc(value.BigInt, 0);
+            o.lo = b.lo;
+            o.hi = b.hi;
+            return Value.fromObj(o);
+        },
         .string => return str.fromBytes(v.as(value.Str).bytes()),
+        .map_entry => {
+            const me = v.as(value.MapEntry);
+            return coll.mapEntry(try cloneToHeap(me.key), try cloneToHeap(me.val));
+        },
         .vector => {
             const n = coll.vecCount(v);
-            const items = gpa.alloc(Value, n) catch return oom();
-            defer gpa.free(items);
-            for (0..n) |i| items[i] = try cloneToHeap(coll.vecNth(v, @intCast(i)));
-            return coll.vectorFrom(items);
+            var items: coll.ValueList = .{};
+            try items.ensureCapacity(n);
+            for (0..n) |i| try items.append(try cloneToHeap(coll.vecNth(v, @intCast(i))));
+            return coll.vectorFrom(items.items());
         },
         .array_map, .shape_map, .hash_map, .sorted_map => {
             const kvs_in = try coll.mapKvs(v);
-            const kvs_out = gpa.alloc(Value, kvs_in.len) catch return oom();
-            defer gpa.free(kvs_out);
-            for (kvs_in, 0..) |x, i| kvs_out[i] = try cloneToHeap(x);
-            return coll.mapFromKvs(kvs_out, false);
+            var kvs_out: coll.ValueList = .{};
+            try kvs_out.ensureCapacity(kvs_in.len);
+            for (kvs_in) |x| try kvs_out.append(try cloneToHeap(x));
+            return coll.mapFromKvs(kvs_out.items(), false);
         },
         .hash_set, .sorted_set => {
             const sm = if (v.is(.hash_set)) v.as(value.HashSet).map else v.as(value.SortedSet).map;
@@ -621,10 +645,10 @@ pub fn cloneToHeap(v: Value) E!Value {
 /// Decodes a self-contained FBBFLAT1 frame directly onto snabb's Immix heap
 /// (0 kernel VMAs, 100% GC-managed, survives facts/close!).
 pub fn decodeToHeap(blob: []const u8) E!Value {
-    var tmp_arena = std.heap.ArenaAllocator.init(gpa);
+    var tmp_arena = raw.Arena.init(gpa);
     defer tmp_arena.deinit();
-    const raw = try decodeFromSlice(tmp_arena.allocator(), blob);
-    return cloneToHeap(raw);
+    const val = try decodeFromSlice(tmp_arena.allocator(), blob);
+    return cloneToHeap(val);
 }
 
 pub const entries = [_]Entry{

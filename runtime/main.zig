@@ -603,7 +603,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         memcap.reportTooSmall("sizing the heap");
         sys.exit(1);
     };
-    argv = init.args.toSlice(std.heap.page_allocator) catch {
+    argv = init.args.toSlice(@import("raw.zig").page.stdAlloc()) catch {
         memcap.reportTooSmall("reading the arguments");
         sys.exit(1);
     };
@@ -617,6 +617,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
 test {
     _ = @import("memcap.zig");
+    _ = @import("raw.zig");
     _ = @import("uring.zig");
     _ = @import("lib_crypto.zig");
     _ = @import("lib_facts.zig");

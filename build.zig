@@ -28,11 +28,17 @@ pub fn build(b: *std.Build) void {
     const tracy = b.option(bool, "tracy", "Tracy zones (virke's trace module)") orelse false;
     const sim_mode = b.option(bool, "sim", "Build snabb-sim linked with virke.sim and snabb.sim namespace (default false)") orelse false;
     const cdeps = b.option([]const u8, "cdeps", "prebuilt libsnabbc.a (zig build cdeps) to link instead of compiling SQLite");
+    // -Dgc-stress bakes FBB_GC_STRESS=1 and a 64 KB budget into the binary,
+    // so a child process a test spawns (snabb.facts' reader, a script's own
+    // snabb) collects at every allocation without the environment passing
+    // through (test/runtime/gc_roots_props.clj).
+    const gc_stress = b.option(bool, "gc-stress", "collect at every allocation, 64 KB budget (tests; default false)") orelse false;
     const link_libc = enable_sqlite;
 
     const build_opts = b.addOptions();
     build_opts.addOption(bool, "sqlite", enable_sqlite);
     build_opts.addOption(bool, "sim", sim_mode);
+    build_opts.addOption(bool, "gc_stress", gc_stress);
 
     // Public pure-Zig regex engine module for embedders (Tern's search).
     const regex_engine_mod = b.addModule("regex_engine", .{
@@ -65,7 +71,7 @@ pub fn build(b: *std.Build) void {
     mod.addImport("regex_engine", regex_engine_mod);
     mod.addOptions("build_options", build_opts);
     if (enable_sqlite) addCDeps(b, mod, sqlite_dir, cdeps);
-    const bin_name: []const u8 = if (sim_mode) "snabb-sim" else "snabb";
+    const bin_name: []const u8 = if (sim_mode) "snabb-sim" else if (gc_stress) "snabb-gc-stress" else "snabb";
     const exe = b.addExecutable(.{ .name = bin_name, .root_module = mod, .linkage = .static });
     // build/snabb is the runtime with its core image appended (runtime/image.zig):
     // the raw binary boots from core.clj and saves the image, which then

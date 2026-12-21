@@ -456,6 +456,56 @@ pub fn alloc(comptime T: type, extra: usize) err.Error!*T {
     return p;
 }
 
+/// A slice of n zeroed T elements stored in the collected Immix heap.
+/// Call `gc.writeBarrier(@intFromPtr(s.ptr))` when storing into it across allocations.
+pub fn slice(comptime T: type, n: usize) err.Error![]T {
+    comptime std.debug.assert(@alignOf(T) <= 8);
+    if (n == 0) return &.{};
+    const p: [*]T = @ptrCast(@alignCast(try bytes(n * @sizeOf(T))));
+    return p[0..n];
+}
+
+/// A growable list stored in the collected Immix heap, for native structs
+/// containing Values (e.g. Datalog BindingRow) that must be traced by GC.
+pub fn List(comptime T: type) type {
+    comptime std.debug.assert(@alignOf(T) <= 8);
+    return struct {
+        p: [*]T = undefined,
+        len: usize = 0,
+        cap: usize = 0,
+
+        pub fn ensureCapacity(self: *@This(), want: usize) err.Error!void {
+            if (want <= self.cap) return;
+            const ncap = @max(want, @max(16, self.cap * 2));
+            const np: [*]T = @ptrCast(@alignCast(try bytes(ncap * @sizeOf(T))));
+            if (self.len > 0) @memcpy(np[0..self.len], self.p[0..self.len]);
+            self.p = np;
+            self.cap = ncap;
+        }
+
+        pub fn append(self: *@This(), item: T) err.Error!void {
+            if (self.len == self.cap) try self.ensureCapacity(self.cap + 1);
+            self.p[self.len] = item;
+            gc.writeBarrier(@intFromPtr(self.p));
+            self.len += 1;
+        }
+
+        pub fn set(self: *@This(), idx: usize, item: T) void {
+            self.p[idx] = item;
+            gc.writeBarrier(@intFromPtr(self.p));
+        }
+
+        pub fn items(self: *const @This()) []T {
+            return if (self.len == 0) &.{} else self.p[0..self.len];
+        }
+
+        pub fn shrinkRetainingCapacity(self: *@This(), new_len: usize) void {
+            std.debug.assert(new_len <= self.len);
+            self.len = new_len;
+        }
+    };
+}
+
 /// Values that outlive a script's heap pressure: the code arena for nodes.
 /// The collector reads it as roots: what the image holds by its dirty
 /// pages, the rest whole.

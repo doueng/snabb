@@ -265,17 +265,26 @@ pub const ValueList = struct {
     len: usize = 0,
     cap: usize = 0,
 
+    pub fn ensureCapacity(self: *ValueList, want: usize) E!void {
+        if (want <= self.cap) return;
+        const ncap = @max(want, @max(16, self.cap * 2));
+        const np: [*]Value = @ptrCast(@alignCast(try heap.bytes(ncap * 8)));
+        if (self.len > 0) @memcpy(np[0..self.len], self.p[0..self.len]);
+        self.p = np;
+        self.cap = ncap;
+    }
+
     pub fn append(self: *ValueList, v: Value) E!void {
-        if (self.len == self.cap) {
-            const ncap = @max(16, self.cap * 2);
-            const np: [*]Value = @ptrCast(@alignCast(try heap.bytes(ncap * 8)));
-            if (self.len > 0) @memcpy(np[0..self.len], self.p[0..self.len]);
-            self.p = np;
-            self.cap = ncap;
-        }
+        if (self.len == self.cap) try self.ensureCapacity(self.cap + 1);
         self.p[self.len] = v;
         @import("gc.zig").writeBarrier(@intFromPtr(self.p));
         self.len += 1;
+    }
+
+    pub fn pop(self: *ValueList) ?Value {
+        if (self.len == 0) return null;
+        self.len -= 1;
+        return self.p[self.len];
     }
 
     pub fn items(self: *const ValueList) []const Value {

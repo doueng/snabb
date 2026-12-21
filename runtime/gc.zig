@@ -24,6 +24,7 @@ const limits = @import("limits.zig");
 const eval = @import("eval.zig");
 const memcap = @import("memcap.zig");
 const trace = @import("trace");
+const build_options = @import("build_options");
 
 pub var collections: u32 = 0;
 pub var minor_collections: u32 = 0;
@@ -163,12 +164,13 @@ fn clearRemset() void {
 pub fn enable() void {
     std.debug.assert(stack_hi != 0 and !on);
     findSegments();
+    if (build_options.gc_stress) budget_min = 64 << 10;
     if (sys.getenv("FBB_GC_BUDGET_KB")) |s| {
         const kb = std.fmt.parseInt(usize, s, 10) catch limits.gc_budget_bytes_min >> 10;
         budget_min = @max(kb, 1) << 10;
     }
     minor_budget_bytes = @min(budget_min, 8 << 20);
-    stress = sys.getenv("FBB_GC_STRESS") != null;
+    stress = build_options.gc_stress or sys.getenv("FBB_GC_STRESS") != null;
     trace_on = sys.getenv("FBB_GC_TRACE") != null;
     // Start with budget_min (128 MB by default, or FBB_GC_BUDGET_KB) so short
     // scripts stay collection-free; once a workload exceeds budget_min, the

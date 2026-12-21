@@ -111,7 +111,7 @@ fn simInitF(args: []Value) E!Value {
     const seed_i = try num.toLong(args[0]);
     const seed: u64 = @bitCast(seed_i);
     stopInternal();
-    const k = sim.SimKernel.init(std.heap.page_allocator, .{
+    const k = sim.SimKernel.init(@import("raw.zig").page.stdAlloc(), .{
         .root_seed = seed,
         .profile = sim.FaultProfile.defaultProfile(),
         .trace_capacity = 4096,

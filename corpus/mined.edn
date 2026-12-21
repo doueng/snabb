@@ -3807,12 +3807,12 @@
   :from "test/babashka/main_test.clj",
   :id :mined-96e8fc23}
  {:program
-  "\n(import 'java.io.RandomAccessFile)\n(import 'java.nio.channels.FileChannel$MapMode)\n(def raf (RandomAccessFile. \"/tmp/binf-example.dat\" \"r\"))\n;; DirectByteBuffer\n(def view (-> raf .getChannel (.map FileChannel$MapMode/READ_ONLY 0 4)))\n;; interop with DirectByteBufferR\n(.load view)\n(.force view)\ntrue",
+  "\n(import 'java.io.RandomAccessFile)\n(import 'java.nio.channels.FileChannel$MapMode)\n(spit \"binf-example.dat\" \"1234\")\n(def raf (RandomAccessFile. \"binf-example.dat\" \"r\"))\n;; DirectByteBuffer\n(def view (-> raf .getChannel (.map FileChannel$MapMode/READ_ONLY 0 4)))\n;; interop with DirectByteBufferR\n(.load view)\n(.force view)\ntrue",
   :expect-src "truthy",
   :from "test/babashka/main_test.clj",
   :id :mined-121e6582}
  {:program
-  "\n(import 'java.io.RandomAccessFile)\n(import 'java.nio.channels.FileChannel$MapMode)\n(def raf (RandomAccessFile. \"/tmp/binf-example.dat\" \"rw\"))\n;; DirectByteBuffer\n(def view (-> raf .getChannel (.map FileChannel$MapMode/READ_WRITE 0 4)))\n;; interop with DirectByteBuffer\n(.load view)\n(.force view)\ntrue",
+  "\n(import 'java.io.RandomAccessFile)\n(import 'java.nio.channels.FileChannel$MapMode)\n(def raf (RandomAccessFile. \"binf-example.dat\" \"rw\"))\n;; DirectByteBuffer\n(def view (-> raf .getChannel (.map FileChannel$MapMode/READ_WRITE 0 4)))\n;; interop with DirectByteBuffer\n(.load view)\n(.force view)\ntrue",
   :expect-src "truthy",
   :from "test/babashka/main_test.clj",
   :id :mined-9f4828c1}

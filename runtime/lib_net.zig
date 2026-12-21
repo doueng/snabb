@@ -22,19 +22,20 @@ const strArg = builtins.strArg;
 const Value = value.Value;
 const E = err.Error;
 
-const gpa = std.heap.page_allocator;
+const raw = @import("raw.zig");
+const gpa = raw.page;
 
 var client: ?std.http.Client = null;
 
 fn theClient() *std.http.Client {
     if (client == null) {
         const io = sys.threadedIo();
-        client = .{ .allocator = gpa, .io = io };
+        client = .{ .allocator = gpa.stdAlloc(), .io = io };
         // SSL_CERT_FILE names the bundle where the system's is elsewhere;
         // a client with `now` set does not rescan the system's.
         if (sys.getenv("SSL_CERT_FILE")) |p| {
             const now = std.Io.Clock.real.now(io);
-            client.?.ca_bundle.addCertsFromFilePathAbsolute(gpa, io, now, p) catch {};
+            client.?.ca_bundle.addCertsFromFilePathAbsolute(gpa.stdAlloc(), io, now, p) catch {};
             if (client.?.ca_bundle.map.count() > 0) client.?.now = now;
         }
     }
@@ -90,7 +91,7 @@ fn offThread(comptime f: anytype, job: anytype) E!void {
 }
 
 const Exchange = struct {
-    arena: std.heap.ArenaAllocator,
+    arena: raw.Arena,
     method: std.http.Method,
     uri: std.Uri,
     host: []const u8,
@@ -104,7 +105,7 @@ const Exchange = struct {
     // The response, in the arena.
     status: i64 = 0,
     version: std.http.Version = .@"HTTP/1.1",
-    head: std.ArrayListUnmanaged(std.http.Header) = .empty,
+    head: raw.List(std.http.Header) = .empty,
     resp: []u8 = &.{},
     fail: ?anyerror = null,
 };
@@ -188,14 +189,14 @@ fn exchangeOr(j: *Exchange) !void {
     const a = j.arena.allocator();
     var it = response.head.iterateHeaders();
     while (it.next()) |h| {
-        if (j.head.items.len == limits.http_headers_max) break;
+        if (j.head.items().len == limits.http_headers_max) break;
         try j.head.append(a, .{ .name = try a.dupe(u8, h.name), .value = try a.dupe(u8, h.value) });
     }
     j.status = @backingInt(response.head.status);
     j.version = response.head.version;
     var transfer: [64]u8 = undefined;
     const rd = bodyReader(&response, &transfer);
-    j.resp = rd.allocRemaining(a, .limited(limits.http_body_max)) catch |e| switch (e) {
+    j.resp = rd.allocRemaining(a.stdAlloc(), .limited(limits.http_body_max)) catch |e| switch (e) {
         error.ReadFailed => return response.bodyErr() orelse error.ReadFailed,
         else => return e,
     };
@@ -232,7 +233,7 @@ fn httpSend(args: []Value) E!Value {
         return err.throwf(.IllegalArgumentException, "invalid method: {s}", .{method_name});
     // Everything the thread reads is copied out of the heap first.
     var j: Exchange = .{
-        .arena = std.heap.ArenaAllocator.init(gpa),
+        .arena = raw.Arena.init(gpa),
         .method = method,
         .uri = undefined,
         .host = "",
@@ -282,7 +283,7 @@ fn httpSend(args: []Value) E!Value {
     if (j.fail) |e| return netError(e, j.host);
 
     var hv = coll.empty_vector;
-    for (j.head.items) |h| {
+    for (j.head.items()) |h| {
         hv = try coll.vecConj(hv, try str.fromBytes(h.name));
         hv = try coll.vecConj(hv, try str.fromBytes(h.value));
     }
@@ -420,8 +421,8 @@ const AddressList = struct {
 };
 
 /// The host's addresses with port, by std's resolver (/etc/hosts, then DNS).
-fn getAddressList(a: std.mem.Allocator, host: []const u8, port: u16) !AddressList {
-    var out: std.ArrayList(Address) = .empty;
+fn getAddressList(a: raw.Allocator, host: []const u8, port: u16) !AddressList {
+    var out: raw.List(Address) = .empty;
     errdefer out.deinit(a);
     if (IpAddress.parse(host, port)) |ip| {
         try out.append(a, .fromIp(ip));
@@ -439,7 +440,7 @@ fn getAddressList(a: std.mem.Allocator, host: []const u8, port: u16) !AddressLis
         error.Closed => {},
         error.Canceled => return e,
     }
-    if (out.items.len == 0) return error.UnknownHostName;
+    if (out.items().len == 0) return error.UnknownHostName;
     return .{ .addrs = try out.toOwnedSlice(a) };
 }
 

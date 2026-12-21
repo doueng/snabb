@@ -7,6 +7,7 @@ const sys = @import("sys");
 const posix = std.posix;
 const value = @import("value.zig");
 const heap = @import("heap.zig");
+const raw_alloc = @import("raw.zig");
 const err = @import("err.zig");
 const coll = @import("coll.zig");
 const num = @import("num.zig");
@@ -136,13 +137,13 @@ const DirStatCtx = struct {
     dir_fd: posix.fd_t,
     names: [][]const u8,
     results: []StatResult,
-    targets: std.ArrayListUnmanaged(u8) = .empty,
+    targets: raw_alloc.List(u8) = .empty,
     target_mu: sys.Mutex = .{},
 };
 
 fn dirStatWorker(raw: *anyopaque, start: usize, end: usize) void {
     const ctx: *DirStatCtx = @ptrCast(@alignCast(raw));
-    const gpa = std.heap.page_allocator;
+    const gpa = raw_alloc.page;
     var name_buf: [posix.PATH_MAX + 1]u8 = undefined;
     var link_buf: [posix.PATH_MAX]u8 = undefined;
     for (start..end) |i| {
@@ -173,10 +174,10 @@ fn dirStatWorker(raw: *anyopaque, start: usize, end: usize) void {
             if (sys.readlinkatZ(ctx.dir_fd, z, &link_buf)) |tgt| {
                 ctx.target_mu.lock();
                 defer ctx.target_mu.unlock();
-                const off = ctx.targets.items.len;
+                const off = ctx.targets.items().len;
                 if (off + tgt.len <= std.math.maxInt(u32)) {
                     ctx.targets.appendSlice(gpa, tgt) catch {};
-                    if (ctx.targets.items.len == off + tgt.len) {
+                    if (ctx.targets.items().len == off + tgt.len) {
                         res.target_off = @intCast(off);
                         res.target_len = @intCast(tgt.len);
                     }
@@ -201,33 +202,33 @@ fn dirStatF(args: []Value) E!Value {
     if (!args[0].is(.string)) return err.throwf(.IllegalArgumentException, "dir-stat: path must be a string", .{});
     const path = str.bytesOf(args[0]);
     const all = args.len >= 2 and args[1].truthy();
-    const gpa = std.heap.page_allocator;
+    const gpa = raw_alloc.page;
 
     var dir = std.Io.Dir.cwd().openDir(sys.io(), if (path.len == 0) "." else path, .{ .iterate = true }) catch |e| {
         return err.throwf(.IOException, "{s}: {s}", .{ path, @errorName(e) });
     };
     defer dir.close(sys.io());
 
-    var name_arena = std.ArrayListUnmanaged(u8).empty;
+    var name_arena = raw_alloc.List(u8).empty;
     defer name_arena.deinit(gpa);
-    var name_spans = std.ArrayListUnmanaged(struct { off: u32, len: u32 }).empty;
+    var name_spans = raw_alloc.List(struct { off: u32, len: u32 }).empty;
     defer name_spans.deinit(gpa);
 
     var it = dir.iterate();
     while (it.next(sys.io()) catch null) |e| {
         if (!all and e.name.len > 0 and e.name[0] == '.') continue;
-        const off: u32 = @intCast(name_arena.items.len);
+        const off: u32 = @intCast(name_arena.items().len);
         name_arena.appendSlice(gpa, e.name) catch return err.outOfMemory();
         name_spans.append(gpa, .{ .off = off, .len = @intCast(e.name.len) }) catch return err.outOfMemory();
     }
 
-    const n = name_spans.items.len;
+    const n = name_spans.items().len;
     if (n == 0) return coll.empty_vector;
 
     const names = gpa.alloc([]const u8, n) catch return err.outOfMemory();
     defer gpa.free(names);
-    for (name_spans.items, 0..) |sp, i| {
-        names[i] = name_arena.items[sp.off .. sp.off + sp.len];
+    for (name_spans.items(), 0..) |sp, i| {
+        names[i] = name_arena.items()[sp.off .. sp.off + sp.len];
     }
 
     std.mem.sort([]const u8, names, {}, struct {
@@ -282,7 +283,7 @@ fn dirStatF(args: []Value) E!Value {
         const ui_v = Value.makeFix(r.uid);
         const gi_v = Value.makeFix(r.gid);
         if (r.kind == 2 and r.target_len > 0) {
-            const tv = try str.fromBytes(ctx.targets.items[r.target_off .. r.target_off + r.target_len]);
+            const tv = try str.fromBytes(ctx.targets.items()[r.target_off .. r.target_off + r.target_len]);
             out_buf[count] = try coll.shapeMap(link_shape, &.{ nm_v, type_kws[r.kind], sz_v, ms_v, md_v, ui_v, gi_v, tv }, .nil);
         } else {
             out_buf[count] = try coll.shapeMap(base_shape, &.{ nm_v, type_kws[r.kind], sz_v, ms_v, md_v, ui_v, gi_v }, .nil);
@@ -300,11 +301,11 @@ const DuTotals = struct { bytes: i64 = 0, files: i64 = 0 };
 /// Iterative directory walk using a single open FD at a time and an explicit
 /// path stack on the heap, avoiding 512 KB worker-stack overflow and EMFILE.
 fn walkDuDir(root_fd: posix.fd_t, start_rel: []const u8) DuTotals {
-    const gpa = std.heap.page_allocator;
+    const gpa = raw_alloc.page;
     var total = DuTotals{};
-    var stack = std.ArrayListUnmanaged([]u8).empty;
+    var stack = raw_alloc.List([]u8).empty;
     defer {
-        for (stack.items) |p| gpa.free(p);
+        for (stack.items()) |p| gpa.free(p);
         stack.deinit(gpa);
     }
     const init_p = gpa.dupe(u8, start_rel) catch return total;
@@ -331,7 +332,7 @@ fn walkDuDir(root_fd: posix.fd_t, start_rel: []const u8) DuTotals {
             const st = sys.fstatatZ(dir_fd, z, posix.AT.SYMLINK_NOFOLLOW) catch continue;
             total.bytes += st.size;
             if ((st.mode & posix.S.IFMT) == posix.S.IFDIR) {
-                const child = std.fmt.allocPrint(gpa, "{s}/{s}", .{ rel, e.name }) catch continue;
+                const child = gpa.allocPrint("{s}/{s}", .{ rel, e.name }) catch continue;
                 stack.append(gpa, child) catch gpa.free(child);
             } else {
                 total.files += 1;
@@ -391,23 +392,23 @@ fn duF(args: []Value) E!Value {
     };
     defer dir.close(sys.io());
 
-    const gpa = std.heap.page_allocator;
-    var name_arena = std.ArrayListUnmanaged(u8).empty;
+    const gpa = raw_alloc.page;
+    var name_arena = raw_alloc.List(u8).empty;
     defer name_arena.deinit(gpa);
-    var spans = std.ArrayListUnmanaged(struct { off: u32, len: u32 }).empty;
+    var spans = raw_alloc.List(struct { off: u32, len: u32 }).empty;
     defer spans.deinit(gpa);
     var it = dir.iterate();
     while (it.next(sys.io()) catch null) |e| {
-        const off: u32 = @intCast(name_arena.items.len);
+        const off: u32 = @intCast(name_arena.items().len);
         name_arena.appendSlice(gpa, e.name) catch return err.outOfMemory();
         spans.append(gpa, .{ .off = off, .len = @intCast(e.name.len) }) catch return err.outOfMemory();
     }
-    const n = spans.items.len;
+    const n = spans.items().len;
     if (n == 0) return coll.vectorFrom(&.{ try num.makeLong(st.size), Value.makeFix(0) });
 
     const names = gpa.alloc([]const u8, n) catch return err.outOfMemory();
     defer gpa.free(names);
-    for (spans.items, 0..) |sp, i| names[i] = name_arena.items[sp.off .. sp.off + sp.len];
+    for (spans.items(), 0..) |sp, i| names[i] = name_arena.items()[sp.off .. sp.off + sp.len];
     const totals = gpa.alloc(DuTotals, n) catch return err.outOfMemory();
     defer gpa.free(totals);
     @memset(totals, .{});
@@ -433,11 +434,11 @@ const ReadFileCtx = struct {
 
 fn readFilesWorker(raw: *anyopaque, start: usize, end: usize) void {
     const ctx: *ReadFileCtx = @ptrCast(@alignCast(raw));
-    const gpa = std.heap.page_allocator;
+    const gpa = raw_alloc.page;
     for (start..end) |i| {
         const f = std.Io.Dir.cwd().openFile(sys.io(), ctx.paths[i], .{}) catch continue;
         defer f.close(sys.io());
-        ctx.outs[i] = sys.readToEndAlloc(f, gpa, 64 << 20) catch null;
+        ctx.outs[i] = sys.readToEndAlloc(f, gpa.stdAlloc(), 64 << 20) catch null;
     }
 }
 
@@ -447,7 +448,7 @@ fn slurpManyF(args: []Value) E!Value {
     if (args.len != 1) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: snabb.parallel/slurp-many", .{args.len});
     const items = try @import("seq.zig").toSlice(args[0]);
     if (items.len == 0) return coll.empty_vector;
-    const gpa = std.heap.page_allocator;
+    const gpa = raw_alloc.page;
     const paths = gpa.alloc([]const u8, items.len) catch return err.outOfMemory();
     defer gpa.free(paths);
     for (items, 0..) |it, i| {

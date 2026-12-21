@@ -70,7 +70,7 @@ fn allocFdop(extra_bytes: usize) ?*Fdop {
     if (builtin.link_libc) {
         return @ptrCast(@alignCast(std.c.malloc(total) orelse return null));
     }
-    const alloc = std.heap.smp_allocator;
+    const alloc = @import("raw.zig").smp;
     const raw = alloc.alignedAlloc(u8, .fromByteUnits(@alignOf(usize)), @sizeOf(usize) + total) catch return null;
     @as(*usize, @ptrCast(raw.ptr)).* = total;
     return @ptrCast(@alignCast(raw.ptr + @sizeOf(usize)));
@@ -83,7 +83,7 @@ fn freeFdop(op: *Fdop) void {
     }
     const base: [*]align(@alignOf(usize)) u8 = @alignCast(@as([*]u8, @ptrCast(op)) - @sizeOf(usize));
     const total = @as(*const usize, @ptrCast(base)).*;
-    std.heap.smp_allocator.free(base[0 .. @sizeOf(usize) + total]);
+    @import("raw.zig").smp.free(base[0 .. @sizeOf(usize) + total]);
 }
 
 fn add(fa: *Actions, cmd: c_int, fd: c_int) c_int {

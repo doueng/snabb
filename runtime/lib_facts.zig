@@ -16,6 +16,9 @@ const reader_mod = facts.reader;
 const wire_mod = facts.wire;
 
 const value = @import("value.zig");
+const heap = @import("heap.zig");
+const gc = @import("gc.zig");
+const raw = @import("raw.zig");
 const err = @import("err.zig");
 const num = @import("num.zig");
 const str = @import("str.zig");
@@ -27,7 +30,7 @@ const lib_flat = @import("lib_flat.zig");
 const Entry = @import("builtins.zig").Entry;
 const Value = value.Value;
 const E = err.Error;
-const gpa = std.heap.page_allocator;
+const gpa = raw.page;
 
 // Compile-time ABI parity proof between virke.facts and snabb/runtime/value.zig.
 comptime {
@@ -52,7 +55,6 @@ const MAX_RINGS: usize = 32;
 const ReaderHandle = struct {
     in_use: bool = false,
     rd: reader_mod.StoreReader = undefined,
-    blob_arena: std.heap.ArenaAllocator = undefined,
 };
 
 var handles: [MAX_HANDLES]ReaderHandle = @splat(.{});
@@ -71,9 +73,8 @@ fn oom() E {
 fn allocHandle(dir: []const u8) E!usize {
     for (&handles, 0..) |*h, i| {
         if (!h.in_use) {
-            h.rd = reader_mod.StoreReader.open(gpa, dir) catch |e|
+            h.rd = reader_mod.StoreReader.open(gpa.stdAlloc(), dir) catch |e|
                 return err.throwf(.IOException, "snabb.facts/open {s}: {s}", .{ dir, @errorName(e) });
-            h.blob_arena = std.heap.ArenaAllocator.init(gpa);
             h.in_use = true;
             return i;
         }
@@ -336,18 +337,19 @@ fn parseTerm(vt: *VarTable, v: Value) E!Term {
     return .{ .constant = v };
 }
 
-fn parseClauseList(alloc: std.mem.Allocator, vt: *VarTable, vec_v: Value) E![]Clause {
+fn parseClauseList(vt: *VarTable, vec_v: Value) E![]Clause {
     if (!vec_v.is(.vector)) return err.throwf(.IllegalArgumentException, "snabb.facts/q: :where must be a vector", .{});
     const n = coll.vecCount(vec_v);
-    var out = alloc.alloc(Clause, n) catch return oom();
+    const out = try heap.slice(Clause, n);
     for (0..n) |i| {
         const c = coll.vecNth(vec_v, @intCast(i));
-        out[i] = try parseClause(alloc, vt, c);
+        out[i] = try parseClause(vt, c);
+        gc.writeBarrier(@intFromPtr(out.ptr));
     }
     return out;
 }
 
-fn parseClause(alloc: std.mem.Allocator, vt: *VarTable, c: Value) E!Clause {
+fn parseClause(vt: *VarTable, c: Value) E!Clause {
     if (!c.is(.vector)) return err.throwf(.IllegalArgumentException, "snabb.facts/q: clause must be a vector", .{});
     const n = coll.vecCount(c);
     if (n == 0) return err.throwf(.IllegalArgumentException, "snabb.facts/q: empty clause", .{});
@@ -376,9 +378,10 @@ fn parseClause(alloc: std.mem.Allocator, vt: *VarTable, c: Value) E!Clause {
         const op_name = items[0].as(value.Symbol).name.as(value.Str).bytes();
 
         if (std.mem.eql(u8, op_name, "optional")) {
-            var sub = alloc.alloc(Clause, len - 1) catch return oom();
+            const sub = try heap.slice(Clause, len - 1);
             for (1..len) |si| {
-                sub[si - 1] = try parseClause(alloc, vt, items[si]);
+                sub[si - 1] = try parseClause(vt, items[si]);
+                gc.writeBarrier(@intFromPtr(sub.ptr));
             }
             return .{ .optional = sub };
         }
@@ -496,38 +499,29 @@ fn evalPred(row: *const BindingRow, p: PredClause) E!bool {
     }
 }
 
+const RowList = heap.List(BindingRow);
+
 const EvalCtx = struct {
     h: *ReaderHandle,
     since_ns: i64,
     until_ns: i64,
     as_of_ns: ?i64,
-    alloc: std.mem.Allocator,
-    /// The rows live in `alloc`, which the collector does not scan, so
-    /// each row's bound values are also kept here, in the collected heap,
-    /// for the query's lifetime (f117: decoded EDN values freed mid-query).
-    keep: coll.ValueList = .{},
 };
-
-fn keepRow(ectx: *EvalCtx, row: *const BindingRow) E!void {
-    for (row.vals, 0..) |v, i| {
-        if (row.isBound(i) and v.isObj()) try ectx.keep.append(v);
-    }
-}
 
 fn evalClauses(
     ectx: *EvalCtx,
     clauses: []const Clause,
-    rows: *std.ArrayListUnmanaged(BindingRow),
+    rows: *RowList,
 ) E!void {
     for (clauses, 0..) |cl, ci| {
-        if (rows.items.len == 0) return;
+        if (rows.len == 0) return;
 
         switch (cl) {
             .pred => |p| {
                 var kept: usize = 0;
-                for (rows.items) |row| {
+                for (rows.items()) |row| {
                     if (try evalPred(&row, p)) {
-                        rows.items[kept] = row;
+                        rows.set(kept, row);
                         kept += 1;
                     }
                 }
@@ -535,35 +529,32 @@ fn evalClauses(
             },
             .near => |nc| {
                 var kept: usize = 0;
-                for (rows.items) |row| {
+                for (rows.items()) |row| {
                     const t1v = evalTerm(&row, nc.t1) orelse continue;
                     const t2v = evalTerm(&row, nc.t2) orelse continue;
                     const t1 = try num.toLong(t1v);
                     const t2 = try num.toLong(t2v);
                     const diff = if (t1 >= t2) t1 - t2 else t2 - t1;
                     if (diff <= nc.window_ns) {
-                        rows.items[kept] = row;
+                        rows.set(kept, row);
                         kept += 1;
                     }
                 }
                 rows.shrinkRetainingCapacity(kept);
             },
             .optional => |sub| {
-                var next_rows: std.ArrayListUnmanaged(BindingRow) = .empty;
-                errdefer next_rows.deinit(ectx.alloc);
+                var next_rows: RowList = .{};
 
-                for (rows.items) |row| {
-                    var sub_rows: std.ArrayListUnmanaged(BindingRow) = .empty;
-                    defer sub_rows.deinit(ectx.alloc);
-                    sub_rows.append(ectx.alloc, row) catch return oom();
+                for (rows.items()) |row| {
+                    var sub_rows: RowList = .{};
+                    try sub_rows.append(row);
                     try evalClauses(ectx, sub, &sub_rows);
-                    if (sub_rows.items.len == 0) {
-                        next_rows.append(ectx.alloc, row) catch return oom();
+                    if (sub_rows.len == 0) {
+                        try next_rows.append(row);
                     } else {
-                        for (sub_rows.items) |sr| next_rows.append(ectx.alloc, sr) catch return oom();
+                        for (sub_rows.items()) |sr| try next_rows.append(sr);
                     }
                 }
-                rows.deinit(ectx.alloc);
                 rows.* = next_rows;
             },
             .pattern => |pat| {
@@ -622,10 +613,9 @@ fn evalClauses(
                     }
                 }
 
-                var next_rows: std.ArrayListUnmanaged(BindingRow) = .empty;
-                errdefer next_rows.deinit(ectx.alloc);
+                var next_rows: RowList = .{};
 
-                for (rows.items) |row| {
+                for (rows.items()) |row| {
                     var scan_since = ectx.since_ns;
                     var scan_until = ectx.until_ns;
                     if (near_window_opt) |nw| {
@@ -649,8 +639,7 @@ fn evalClauses(
                                 var r2 = row;
                                 const vv = try resolvedValToSnabb(ectx.h, res);
                                 if (try unifyTerm(&r2, pat.v, vv) and try unifyTerm(&r2, pat.t, try num.makeLong(res.datom.tx_ns))) {
-                                    try keepRow(ectx, &r2);
-                                    next_rows.append(ectx.alloc, r2) catch return oom();
+                                    try next_rows.append(r2);
                                 }
                             }
                             continue;
@@ -661,7 +650,7 @@ fn evalClauses(
                         ectx: *EvalCtx,
                         base_row: BindingRow,
                         pat: PatternClause,
-                        out: *std.ArrayListUnmanaged(BindingRow),
+                        out: *RowList,
                         failed: ?E = null,
                         scan_since: i64,
                         scan_until: i64,
@@ -709,12 +698,8 @@ fn evalClauses(
                                 return false;
                             })) return true;
 
-                            keepRow(self.ectx, &r2) catch |e| {
+                            self.out.append(r2) catch |e| {
                                 self.failed = e;
-                                return false;
-                            };
-                            self.out.append(self.ectx.alloc, r2) catch {
-                                self.failed = oom();
                                 return false;
                             };
                             return true;
@@ -752,7 +737,6 @@ fn evalClauses(
                     if (cc.failed) |fe| return fe;
                 }
 
-                rows.deinit(ectx.alloc);
                 rows.* = next_rows;
             },
         }
@@ -778,7 +762,6 @@ fn closeF(args: []Value) E!Value {
     if (args.len != 1) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: snabb.facts/close!", .{args.len});
     const h = try getHandle(args[0]);
     h.rd.close();
-    h.blob_arena.deinit();
     h.in_use = false;
     return .true;
 }
@@ -988,23 +971,17 @@ fn qF(args: []Value) E!Value {
     const aov = try coll.mapGet(qm, try makeKw("", "as-of"), .nil);
     if (aov != .nil) as_of_ns = try num.toLong(aov);
 
-    var q_arena = std.heap.ArenaAllocator.init(gpa);
-    defer q_arena.deinit();
-    const qa = q_arena.allocator();
-
     var vt: VarTable = .{};
-    const clauses = try parseClauseList(qa, &vt, where_v);
+    const clauses = try parseClauseList(&vt, where_v);
 
-    var rows: std.ArrayListUnmanaged(BindingRow) = .empty;
-    defer rows.deinit(qa);
-    rows.append(qa, .{}) catch return oom();
+    var rows: RowList = .{};
+    try rows.append(.{});
 
     var ectx = EvalCtx{
         .h = h,
         .since_ns = since_ns,
         .until_ns = until_ns,
         .as_of_ns = as_of_ns,
-        .alloc = qa,
     };
     try evalClauses(&ectx, clauses, &rows);
 
@@ -1024,7 +1001,7 @@ fn qF(args: []Value) E!Value {
     var results: coll.ValueList = .{};
     var kvs_buf: [MAX_VARS * 2]Value = undefined;
 
-    for (rows.items) |row| {
+    for (rows.items()) |row| {
         for (0..fn_count) |i| {
             kvs_buf[i * 2] = find_kws[i];
             kvs_buf[i * 2 + 1] = row.get(find_idxs[i]) orelse .nil;
@@ -1037,7 +1014,7 @@ fn qF(args: []Value) E!Value {
 
 /// Converts a Clojure map {:e :a :v :t :op :producer} into a store.InputDatom,
 /// serializing compound EDN values (maps/vectors/sets/lists) into FBBFLAT1 blobs.
-fn mapToInputDatom(alloc: std.mem.Allocator, m: Value) E!store_mod.InputDatom {
+fn mapToInputDatom(alloc: raw.Allocator, m: Value) E!store_mod.InputDatom {
     if (!coll.isMap(m)) return err.throwf(.IllegalArgumentException, "snabb.facts/emit-sync!: datom must be a map", .{});
     const ev = try coll.mapGet(m, try makeKw("", "e"), .nil);
     const av = try coll.mapGet(m, try makeKw("", "a"), .nil);
@@ -1123,7 +1100,7 @@ fn emitSyncF(args: []Value) E!Value {
     const vec = if (args.len == 2) args[1] else args[0];
     if (!vec.is(.vector)) return err.throwf(.IllegalArgumentException, "snabb.facts/emit-sync!: datoms must be a vector", .{});
 
-    var tmp_arena = std.heap.ArenaAllocator.init(gpa);
+    var tmp_arena = raw.Arena.init(gpa);
     defer tmp_arena.deinit();
     const ta = tmp_arena.allocator();
 
@@ -1132,7 +1109,7 @@ fn emitSyncF(args: []Value) E!Value {
     for (0..n) |i| {
         items[i] = try mapToInputDatom(ta, coll.vecNth(vec, @intCast(i)));
     }
-    const seq = wire_mod.clientCommitSync(ta, sock, items) catch |e|
+    const seq = wire_mod.clientCommitSync(ta.stdAlloc(), sock, items) catch |e|
         return err.throwf(.IOException, "snabb.facts/emit-sync!: {s}", .{@errorName(e)});
     return num.makeLong(@intCast(seq));
 }
@@ -1196,7 +1173,6 @@ fn watchF(args: []Value) E!Value {
     const hid = try allocHandle(dir);
     defer {
         handles[hid].rd.close();
-        handles[hid].blob_arena.deinit();
         handles[hid].in_use = false;
     }
     const h = &handles[hid];

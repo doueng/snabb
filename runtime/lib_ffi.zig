@@ -343,8 +343,8 @@ const FfiAllocHdr = struct {
 fn ffiAlloc(n: usize, al_in: usize) ?[*]u8 {
     const al = @max(al_in, @alignOf(FfiAllocHdr));
     const total = n + al + @sizeOf(FfiAllocHdr);
-    const raw = std.heap.smp_allocator.alloc(u8, total) catch return null;
-    const base = @intFromPtr(raw.ptr);
+    const buf = @import("raw.zig").smp.alloc(u8, total) catch return null;
+    const base = @intFromPtr(buf.ptr);
     const aligned = std.mem.alignForward(usize, base + @sizeOf(FfiAllocHdr), al);
     const hdr: *FfiAllocHdr = @ptrFromInt(aligned - @sizeOf(FfiAllocHdr));
     hdr.* = .{ .base = base, .total = total };
@@ -355,7 +355,7 @@ fn ffiFree(addr: usize) void {
     if (addr == 0) return;
     const hdr: *const FfiAllocHdr = @ptrFromInt(addr - @sizeOf(FfiAllocHdr));
     const base: [*]u8 = @ptrFromInt(hdr.base);
-    std.heap.smp_allocator.free(base[0..hdr.total]);
+    @import("raw.zig").smp.free(base[0..hdr.total]);
 }
 
 /// Pure-Zig POSIX shims for babashka.ffi when link_libc == false.
