@@ -21,6 +21,8 @@
 ;;   build/snabb test/runtime/gc_roots_props.clj STRESS_SNABB [FACTD|-] [SEED] [CASES]
 ;;
 ;; A FAIL line names the seed and the case; the same SEED replays the run.
+;; Without SEED it is fixed, so one commit gives one answer; `snabb soak`
+;; draws new ones.
 (require '[babashka.fs :as fs]
          '[babashka.process :as p]
          '[clojure.edn :as edn]
@@ -139,10 +141,10 @@
 
 (defn wait-ready
   "Blocks until `factd serve` prints its ready line (its socket listens by
-  then), for at most 5 s."
+  then) or ends."
   [daemon]
   (let [out (java.io.BufferedReader. (java.io.InputStreamReader. (:out daemon)))
-        line (deref (future (.readLine out)) 5000 ::timeout)]
+        line (.readLine out)]
     (when-not (= "factd: ready" line)
       (throw (ex-info "factd never printed its ready line (a factd older than the ready line?)" {:line line})))))
 
@@ -184,11 +186,11 @@
               (spit case-file (binding [*print-meta* true] (pr-str (merge c extra))))
               (when-let [z (:zip c)] (fs/write-bytes (str root "/zip.in") (zip-bytes z)))
               ;; A child whose heap a lost value corrupted can spin forever;
-              ;; past 120 s it counts as a failure (a passing case takes seconds).
+              ;; past 600 s it counts as a failure (a passing case takes seconds).
               (let [pr (p/process [stress child-file "--child" case-file root]
                                   {:out :string :err :string :extra-env {"FBB_STATS" "1"}})]
-                (or (deref pr 120000 nil)
-                    (do (p/destroy-tree pr) {:exit :timeout :err "child ran past 120 s"}))))]
+                (or (deref pr 600000 nil)
+                    (do (p/destroy-tree pr) {:exit :timeout :err "child ran past 600 s"}))))]
     (try
       (let [r (if-let [fc (:facts c)]
                 (with-factd factd root fc #(run {:facts-dir %}))
@@ -237,7 +239,7 @@
 
 (defn main [[stress factd seed cases]]
   (let [factd (when (and factd (not= factd "-") (fs/which factd)) factd)
-        seed (if seed (parse-long seed) (System/currentTimeMillis))
+        seed (if seed (parse-long seed) 707)
         n (if cases (parse-long cases) 12)
         r (java.util.Random. seed)
         failures (vec (for [i (range n)

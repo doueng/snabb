@@ -125,6 +125,13 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_regex_tests.step);
     test_step.dependOn(@import("virke").guard(b, virke, &.{"deps/virke"}));
 
+    const daemon_mod = b.createModule(.{ .root_source_file = b.path("test/runtime/facts_daemon.zig"), .target = target, .optimize = .safe, .link_libc = true });
+    daemon_mod.addImport("sys", virke.module("sys"));
+    daemon_mod.addImport("facts", virke.module("facts"));
+    const daemon = b.addExecutable(.{ .name = "facts-daemon", .root_module = daemon_mod, .linkage = .static });
+    b.step("facts-daemon", "install facts-daemon, the store writer the facts tests talk to")
+        .dependOn(&b.addInstallArtifact(daemon, .{ .dest_dir = .{ .override = .prefix } }).step);
+
     // The benchmarks (bench/main.zig) on the runtime as snabb ships it,
     // ReleaseSafe, with symbols and frame pointers: zig build bench, perf,
     // check-allocations and profile (virke's benchSteps). bench/baseline.json

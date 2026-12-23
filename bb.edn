@@ -5,6 +5,9 @@
          verify {:doc "Quint checks of model/quint: snabb verify [--quick|--mc] [MODEL...]"
                  :requires ([snabb.verify])
                  :task (apply snabb.verify/-main *command-line-args*)}
+         soak {:doc "Looks for flakes, N rounds: the property tests at new seeds, the effects cases under load: snabb soak [N]"
+               :requires ([snabb.soak])
+               :task (apply snabb.soak/-main *command-line-args*)}
          model {:doc "Generate core programs, bb's answers, and model/quint/generated.qnt"
                 :requires ([snabb.model.agree])
                 :task (apply snabb.model.agree/-main *command-line-args*)}

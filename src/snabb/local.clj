@@ -5,7 +5,7 @@
   $XDG_CONFIG_HOME/snabb or ~/.config/snabb, laid out like the repo:
 
     corpus/*.edn         more corpus cases (layer :real for your own code);
-                         corpus/golden.edn holds bb's outcomes for them
+                         each check records bb's outcomes for them anew
     bench/workloads.edn  more benchmark workloads
     bench/budgets.edn    their budgets, merged into bench/budgets.edn's
     config.edn           {:quint-src DIR :usage-roots [DIR ...]
@@ -60,7 +60,8 @@
          x)))
 
 (defn corpora
-  "The local corpus files, golden.edn aside."
+  "The local corpus files. golden.edn is not one: it held bb's outcomes
+  before each check recorded them."
   []
   (let [d (path "corpus")]
     (if (fs/directory? d)

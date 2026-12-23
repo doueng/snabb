@@ -1,9 +1,10 @@
 (ns snabb.compat
   "Compatibility runs over the corpora. snabb golden records bb's Outcome for
   every case, twice, and marks cases whose two runs differ as
-  nondeterministic. snabb diff RUNTIME runs every case on RUNTIME, compares with
-  the golden Outcomes and reports a percentage per layer, checked against
-  the stage's minimums in corpus/gates.edn."
+  nondeterministic; the local cases (snabb.local) are recorded anew in each
+  check, as the code they run is live. snabb diff RUNTIME runs every case on
+  RUNTIME, compares with the golden Outcomes and reports a percentage per
+  layer, checked against the stage's minimums in corpus/gates.edn."
   (:require [babashka.fs :as fs]
             [clojure.edn :as edn]
             [clojure.pprint :as pp]
@@ -12,8 +13,6 @@
             [snabb.local :as local]))
 
 (def corpora ["corpus/core.edn" "corpus/mined.edn" "corpus/generated.edn" "corpus/model.edn" "corpus/effects.edn"])
-
-(def local-golden "corpus/golden.edn")
 
 (def sci-core-files
   #{"test/sci/core_test.cljc" "test/sci/destructure_test.cljc" "test/sci/vars_test.cljc"
@@ -27,23 +26,27 @@
             (str/includes? (str (:from c)) "test/sci/") :interop
             :else :builtins)))
 
+;; run.sh's /tmp, so this lasts one check: every runtime of that check is held
+;; to the same copy of the local sources, and the next check copies them anew.
+(def ^:private run-dir "/tmp/snabb-local")
+
+(defn- snapshot
+  "Local case C with its :cp roots copied under run-dir. The originals are
+  live checkouts: an edit there, even mid-run, looked like a snabb failure."
+  [c]
+  (cond-> c
+    (:cp c) (update :cp (fn [cp]
+                          (str/join ":" (for [root (str/split cp #":")
+                                              :let [to (str run-dir "/cp" root)]]
+                                          (do (when-not (fs/exists? to) (fs/copy-tree root to)) to)))))))
+
 (defn cases
   "Every case: the repo's corpora, then the local ones (snabb.local), each
   of those marked :local."
   []
   (vec (concat
         (for [f corpora :when (fs/exists? f) c (edn/read-string (slurp f))] (assoc c :layer (layer-of c)))
-        (for [c (local/present (for [f (local/corpora) c (edn/read-string (slurp f))] c))] (assoc c :layer (layer-of c) :local true)))))
-
-(defn golden
-  "bb's Outcomes: the repo's corpus/golden.edn and the local one."
-  []
-  (merge (edn/read-string (slurp "corpus/golden.edn")) (local/read-edn local-golden {})))
-
-(defn- spit-golden! [f g]
-  (fs/create-dirs (fs/parent (fs/absolutize f)))
-  (spit f (str ";; bb's Outcome for every case, by snabb golden. A case with :skip is not counted.\n"
-               (with-out-str (pp/pprint g)))))
+        (for [c (local/present (for [f (local/corpora) c (edn/read-string (slurp f))] c))] (assoc (snapshot c) :layer (layer-of c) :local true)))))
 
 (defn- strip [o] (dissoc o :ms))
 
@@ -57,22 +60,47 @@
          (re-find #"Unable to resolve|Could not resolve" (str (:err-msg o1)))) :needs-suite-bindings
     :else nil))
 
+(defn- record
+  "bb's Outcome of each case, run twice, with :skip where it is no test.
+  RUN-AGAIN is diff/run-all or diff/run-all-loaded."
+  [cs run-again]
+  (let [rt (diff/runtime :bb)
+        a (diff/run-all rt cs) b (run-again rt cs)]
+    (into (sorted-map)
+          (for [c cs :let [id (:id c) o (strip (get a id))]]
+            [id (if-let [why (skip-reason c (get a id) (get b id))] (assoc o :skip why) o)]))))
+
+(defn- live-golden!
+  "bb's Outcomes for the local cases CS, recorded by the check's first run."
+  [cs]
+  (let [f (str run-dir "/golden.edn")]
+    (when-not (fs/exists? f)
+      (fs/create-dirs run-dir)
+      (let [g (record cs diff/run-all) skipped (update-vals (filter (comp :skip val) g) :skip)]
+        ;; A local source that no longer loads would else drop out unseen.
+        (when (seq skipped) (println "local cases skipped:" (count skipped) "of" (count g) (pr-str skipped)))
+        (spit f (pr-str g))))
+    (edn/read-string {:default (fn [_ v] v)} (slurp f))))
+
+(defn golden
+  "bb's Outcomes for CS: corpus/golden.edn's for the repo's cases, and for
+  the local ones bb's answers now."
+  [cs]
+  (merge (edn/read-string (slurp "corpus/golden.edn")) (live-golden! (filterv :local cs))))
+
 (defn golden!
   "bb's Outcomes into corpus/golden.edn: for every case, or with LAYER only
-  for that layer's cases, keeping the others' as they were."
+  for that layer's cases, keeping the others' as they were. The second run is
+  under load, so a new case that needs a fast machine is marked and not kept
+  as a test that fails now and then."
   [& [layer]]
-  (let [all (cases)
+  (let [all (vec (remove :local (cases)))
         cs (if layer (filterv #(= (keyword layer) (:layer %)) all) all)
-        old (if layer (golden) {})
-        rt (diff/runtime :bb)
-        a (diff/run-all rt cs) b (diff/run-all rt cs)
-        g (into (into (sorted-map) (select-keys old (map :id all)))
-                (for [c cs :let [id (:id c) o (strip (get a id))]]
-                  [id (if-let [why (skip-reason c (get a id) (get b id))] (assoc o :skip why) o)]))]
-    (let [mine (set (map :id (filter :local all)))]
-      (spit-golden! "corpus/golden.edn" (into (sorted-map) (remove (comp mine key)) g))
-      (when (seq mine)
-        (spit-golden! (local/path local-golden) (into (sorted-map) (filter (comp mine key)) g))))
+        old (if layer (edn/read-string (slurp "corpus/golden.edn")) {})
+        g (into (into (sorted-map) (select-keys old (map :id all))) (record cs diff/run-all-loaded))]
+    (spit "corpus/golden.edn"
+          (str ";; bb's Outcome for every case, by snabb golden. A case with :skip is not counted.\n"
+               (with-out-str (pp/pprint g))))
     (println "golden:" (count g) "cases," (count (filter :skip (vals g))) "skipped"
              (frequencies (keep :skip (vals g))))))
 
@@ -97,7 +125,7 @@
 
 (defn diff! [runtime-id]
   (let [cs (cases)
-        golden (golden)
+        golden (golden cs)
         gates (edn/read-string (slurp "corpus/gates.edn"))
         outcomes (diff/run-all (diff/runtime runtime-id) cs)
         r (report cs golden outcomes)
@@ -112,6 +140,11 @@
       (println (format "diff %-7s %-9s %4d/%-4d %5.1f%%" (name runtime-id) (name layer) same cases pct)))
     (doseq [b below] (println "diff FAIL" b))
     (when (seq (:failing r)) (println "failing:" (str/join " " (map name (take 20 (:failing r))))))
+    ;; The next run overwrites results/, and a rare failure may not come back.
+    (when (seq below)
+      (let [short-layer (set (for [[layer pct] mins :when (< (get-in r [:layers layer :pct] 100.0) pct)] layer))]
+        (doseq [c cs :when (and (short-layer (:layer c)) (some #{(:id c)} (:failing r)))]
+          (println "diff FAIL" (name (:id c)) "want" (pr-str (strip (get golden (:id c)))) "got" (pr-str (strip (get outcomes (:id c))))))))
     (empty? below)))
 
 (defn capped!
@@ -123,7 +156,7 @@
         plain (read "results/diff-snabb.edn")
         capped (read (str "results/diff-" (name runtime-id) ".edn"))
         allowed (get (edn/read-string (slurp "corpus/capped.edn")) runtime-id {})
-        golden (golden)
+        golden (golden (cases))
         verdict (fn [r id] (diff/verdict (get golden id) (get-in r [:outcomes id])))
         problems (concat
                   (for [id (sort (set (concat (:failing plain) (:failing capped))))
@@ -141,6 +174,7 @@
     (empty? problems)))
 
 (defn -main [& [cmd rt]]
+  (diff/hermetic! cmd rt)
   (case cmd
     "golden" (golden! rt)
     "diff" (when-not (diff! (keyword (or rt "bb"))) (System/exit 1))

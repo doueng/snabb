@@ -9,10 +9,14 @@
 ;; The reads run in a child snabb with a small collector budget, so
 ;; collections land mid-scan, and a crash there still stops the daemon:
 ;;
-;;   build/snabb test/runtime/facts_gc.clj build/snabb FACTD [SEED]
+;;   build/snabb test/runtime/facts_gc.clj build/snabb build/facts-daemon [SEED]
+;;
+;; The seed is fixed, so one commit gives one answer; `snabb soak` draws new
+;; ones.
 (require '[babashka.fs :as fs]
          '[babashka.process :as p]
-         '[clojure.edn :as edn])
+         '[clojure.edn :as edn]
+         '[clojure.java.io :as io])
 
 (defn eav [d] [(:e d) (:a d) (:v d)])
 
@@ -58,11 +62,13 @@
                    :v (gen-val rint)
                    :t (swap! t inc)}))))))
 
-(defn wait-sock [sock]
-  (loop [i 0]
-    (cond (fs/exists? sock) true
-          (> i 500) (throw (ex-info "factd never opened its socket" {:sock sock}))
-          :else (do (Thread/sleep 10) (recur (inc i))))))
+(defn wait-ready
+  "Blocks until factd prints its ready line. Its socket file exists before it
+  listens, so the file is no sign that a write will be answered."
+  [daemon]
+  (let [line (.readLine (io/reader (:out daemon)))]
+    (when-not (= "factd: ready" line)
+      (throw (ex-info "factd ended before its ready line" {:line line})))))
 
 (defn drive [snabb factd seed]
   (let [rnd (java.util.Random. seed)
@@ -76,9 +82,9 @@
         _ (fs/create-dirs run-dir)
         daemon (p/process [factd "serve"]
                           {:extra-env {"VIRKE_FACTS_DIR" state-dir "VIRKE_FACTS_RUNTIME_DIR" run-dir}
-                           :out :string :err :string})]
+                           :err :string})]
     (try
-      (wait-sock sock)
+      (wait-ready daemon)
       (let [batches (gen-batches rint)
             n-sealed (rint (count batches))]
         (doseq [[i b] (map-indexed vector batches)]
@@ -99,8 +105,8 @@
 (let [[a b c] *command-line-args*]
   (if (= a "--read")
     (read-back b c)
-    (let [r (drive (or a "build/snabb") (or b "factd")
-                   (if c (parse-long c) (System/currentTimeMillis)))
+    (let [r (drive (or a "build/snabb") (or b "build/facts-daemon")
+                   (if c (parse-long c) 117))
           ok (empty? (:bad r))]
       (println (if ok "ok  " "FAIL") "snabb.facts results survive collections" (pr-str r))
       (System/exit (if ok 0 1)))))

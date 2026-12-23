@@ -87,97 +87,11 @@ else
   echo 'skip: quint is not on PATH'
 fi
 
-echo '== differential harness'
-snabb diff bb
-if [ -x build/snabb ]; then
-  # Namespace images (runtime/ns_image.zig) in a directory of this run's
-  # own, built as each case first loads: the run under pressure below
-  # then maps them, so the two runs also compare loading with mapping.
-  FBB_NS_IMAGE_DIR=$(mktemp -d /tmp/snabb-ns-images.XXXXXX)
-  export FBB_NS_IMAGE_DIR FBB_NS_IMAGE_SYNC=1
-  trap 'rm -rf "$FBB_NS_IMAGE_DIR"' EXIT
-  snabb diff snabb | tee /tmp/snabb-diff.txt
-  echo "ns images: $(find "$FBB_NS_IMAGE_DIR" -name 'ns-*.img' | wc -l) built"
-  # Under address-space caps (runtime/memcap.zig): 2 GB and
-  # 512 MB give snabb's results but for corpus/capped.edn's cases; snabb
-  # starts, runs daemon-like work and fails cleanly under 2 GB, 512 MB, 128 MB.
-  for rt in snabb-2g snabb-512m; do
-    snabb diff "$rt" > "/tmp/snabb-diff-$rt.txt"
-    snabb capped "$rt"
-  done
-  test/runtime/memcap.sh
-  # What a long-running snabb gives back: dead regexes, children's pipes.
-  FBB_GC_BUDGET_KB=4096 build/snabb test/runtime/leaks.clj
-  # io_uring scheduler and proactive I/O edge cases (and poll fallback parity).
-  build/snabb test/runtime/uring.clj
-  FBB_NO_URING=1 build/snabb test/runtime/uring.clj
-  # snabb.pty: programs on a pseudo-terminal of their own (T404).
-  build/snabb test/runtime/pty.clj >/dev/null
-  FBB_NO_URING=1 build/snabb test/runtime/pty.clj >/dev/null
-  # snabb tasks lists bb.edn's tasks in the file's order, as bb does.
-  build/snabb test/runtime/tasks_order.clj build/snabb
-  # A dead server's keep-alive connection is not handed out again.
-  build/snabb test/runtime/http_pool.clj build/snabb
-  # gzip and deflate responses of every shape, as Java inflates them (T316).
-  build/snabb test/runtime/http_gzip.clj
-  # fs/create-dirs from several processes at once.
-  build/snabb test/runtime/mkdirs_race.clj build/snabb
-  # The collector under pressure: a 256 KB budget collects thousands of
-  # times a run, so a root it misses shows as a case that fails only here.
-  if [ "${FAST:-}" != 1 ]; then
-    FBB_GC_BUDGET_KB=256 snabb diff snabb > /tmp/snabb-diff-gc.txt
-    if ! diff <(grep -E '^(diff|failing)' /tmp/snabb-diff.txt) <(grep -E '^(diff|failing)' /tmp/snabb-diff-gc.txt); then
-      echo 'diff snabb: results differ when the collector runs often'; exit 1
-    fi
-    echo 'gc stress: same results with FBB_GC_BUDGET_KB=256, namespace images mapped'
-    # Arena mode (FBB_ARENA=1, heap.zig): nothing collected, the same results.
-    FBB_ARENA=1 snabb diff snabb > /tmp/snabb-diff-arena.txt
-    if ! diff <(grep -E '^(diff|failing)' /tmp/snabb-diff.txt) <(grep -E '^(diff|failing)' /tmp/snabb-diff-arena.txt); then
-      echo 'diff snabb: results differ in arena mode'; exit 1
-    fi
-    echo 'arena: same results with FBB_ARENA=1'
-  fi
-  # Flat values (lib_flat.zig) round-trip, and survive collections.
-  build/snabb test/runtime/flat.clj
-  FBB_GC_BUDGET_KB=256 build/snabb test/runtime/flat.clj
-  # snabb.facts reads hold their results across collections (f117), from a
-  # scratch factd; a FAIL line names the seed to replay.
-  if command -v factd >/dev/null; then
-    build/snabb test/runtime/facts_gc.clj build/snabb factd
-  else
-    echo 'skip facts_gc: no factd on PATH'
-  fi
-  # Property tests for VM/JIT parity, minor-GC write barriers, HostIC, flat and parallel.
-  build/snabb test/runtime/vm_jit_gc_props.clj build/snabb
-  FBB_GC_VERIFY=1 FBB_GC_BUDGET_KB=64 build/snabb test/runtime/vm_jit_gc_props.clj build/snabb
-  # The collector at every allocation (FBB_GC_STRESS, ~11k collections in
-  # a second), then with each minor collection checked against a full trace.
-  FBB_GC_STRESS=1 build/snabb test/runtime/gc_stress.clj
-  FBB_GC_VERIFY=1 FBB_GC_STRESS=1 build/snabb test/runtime/gc_stress.clj
-  # -Dgc-stress binary: GC-root property test across facts, flat, zip, and core collections.
-  if [ "${FAST:-}" != 1 ]; then
-    zig build -Dgc-stress -p build --release
-    # The facts areas wait on factd's ready line (guix's desktop/build/factd);
-    # an installed factd from before that line would fail them, so it is skipped.
-    factd_bin=$(command -v factd || echo -)
-    if [ "$factd_bin" != - ] && ! "$factd_bin" --help 2>/dev/null | grep -q 'factd: ready'; then
-      echo "skip gc_roots_props facts areas: $factd_bin predates its ready line (make home in ~/guix)"
-      factd_bin=-
-    fi
-    build/snabb test/runtime/gc_roots_props.clj build/snabb-gc-stress "$factd_bin"
-  fi
-  # At a real terminal, a Rex pane (guix's desktop/build/rexdrive): read-line
-  # reads what is typed, Ctrl+C ends a script with 130, a shell child gets
-  # the terminal. Exit 2 means no rexdrive was found: skipped.
-  status=0; snabb test/rex_cli.clj build/snabb || status=$?
-  if [ $status = 2 ]; then echo 'skip rex_cli: no rexdrive (REXDRIVE)'; elif [ $status != 0 ]; then exit $status; fi
-else
-  echo 'diff snabb: not built (stage 1)'
-fi
-# The harness must catch a runtime that is wrong on purpose (bench/mutant.clj).
-if snabb diff mutant > /tmp/snabb-mutant.txt; then
-  echo 'diff mutant: the harness passed a broken runtime'; exit 1
-fi
-grep -E '^diff mutant' /tmp/snabb-mutant.txt | sed 's/^/caught: /'
+echo '== build/snabb, from this checkout'
+zig build -p build --release
+zig build facts-daemon -p build
+if [ "${FAST:-}" != 1 ]; then zig build -Dgc-stress -p build --release; fi
+
+test/hermetic/run.sh test/runtimes.sh
 
 echo 'check.sh: all gates hold'

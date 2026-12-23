@@ -637,12 +637,12 @@
   :layer :effects,
   :tags #{:streams :proc},
   :program
-  "(require '[babashka.process :as p])\n(def self (.get (.command (.info (java.lang.ProcessHandle/current)))))\n(defn first-line [code] (let [pr (p/process [self \"-e\" code] {:err :inherit}) rd (java.io.BufferedReader. (java.io.InputStreamReader. (:out pr))) line (deref (future (.readLine rd)) 1500 :not-yet)] (p/destroy-tree pr) line))\n(mapv first-line [\"(println :println) (Thread/sleep 10000)\" \"(prn :prn) (Thread/sleep 10000)\" \"(.println System/out \\\"system-out\\\") (Thread/sleep 10000)\" \"(binding [*flush-on-newline* false] (println :held)) (Thread/sleep 10000)\" \"(print \\\"held\\\") (newline) (Thread/sleep 10000)\"])"}
+  "(require '[babashka.process :as p])\n(def self (.get (.command (.info (java.lang.ProcessHandle/current)))))\n;; What the child has let out by the time it says on stderr that it wrote.\n(defn seen [code] (let [pr (p/process [self \"-e\" (str code \" (with-open [w (clojure.java.io/writer \\\"/dev/stderr\\\")] (.write w \\\"wrote\\\\n\\\")) (read-line)\")]) in (:out pr)] (.readLine (java.io.BufferedReader. (java.io.InputStreamReader. (:err pr)))) (let [r (if (pos? (.available in)) (let [buf (byte-array 16)] (String. buf 0 (int (.read in buf)))) :not-yet)] (p/destroy-tree pr) r)))\n(mapv #(let [r (seen %)] (if (string? r) (clojure.string/trim-newline r) r)) [\"(println :println)\" \"(prn :prn)\" \"(.println System/out \\\"system-out\\\")\" \"(binding [*flush-on-newline* false] (println :held))\" \"(print \\\"held\\\") (newline)\"])"}
  {:id :effects-system-out-unbuffered,
   :layer :effects,
   :tags #{:streams :proc},
   :program
-  "(require '[babashka.process :as p])\n(def self (.get (.command (.info (java.lang.ProcessHandle/current)))))\n(defn first-bytes [code] (let [pr (p/process [self \"-e\" code] {:err :inherit}) in (:out pr) buf (byte-array 16) n (deref (future (.read in buf)) 1500 :not-yet)] (p/destroy-tree pr) (if (number? n) (String. buf 0 (int n)) n)))\n(mapv first-bytes [\"(.print System/out \\\"sys\\\") (Thread/sleep 10000)\" \"(print \\\"held\\\") (Thread/sleep 10000)\" \"(print (apply str (repeat 9000 \\\\a))) (Thread/sleep 10000)\"])"}
+  "(require '[babashka.process :as p])\n(def self (.get (.command (.info (java.lang.ProcessHandle/current)))))\n;; What the child has let out by the time it says on stderr that it wrote.\n(defn seen [code] (let [pr (p/process [self \"-e\" (str code \" (with-open [w (clojure.java.io/writer \\\"/dev/stderr\\\")] (.write w \\\"wrote\\\\n\\\")) (read-line)\")]) in (:out pr)] (.readLine (java.io.BufferedReader. (java.io.InputStreamReader. (:err pr)))) (let [r (if (pos? (.available in)) (let [buf (byte-array 16)] (String. buf 0 (int (.read in buf)))) :not-yet)] (p/destroy-tree pr) r)))\n(mapv seen [\"(.print System/out \\\"sys\\\")\" \"(print \\\"held\\\")\" \"(print (apply str (repeat 9000 \\\\a)))\"])"}
  {:id :effects-byte-array-streams-large,
   :layer :effects,
   :tags #{:streams},
@@ -732,7 +732,7 @@
   :layer :effects,
   :tags #{:threads},
   :program
-  "(let [t (System/currentTimeMillis) r (doall (pmap (fn [x] (Thread/sleep 100) x) (range 8)))] [r (< (- (System/currentTimeMillis) t) 400)])"}
+  "(let [all (java.util.concurrent.CountDownLatch. 8) r (doall (pmap (fn [x] (.countDown all) [x (.await all 60 java.util.concurrent.TimeUnit/SECONDS)]) (range 8)))] [(map first r) (every? second r)])"}
  {:id :effects-threads-promise-timeout,
   :layer :effects,
   :tags #{:threads},
@@ -742,7 +742,7 @@
   :layer :effects,
   :tags #{:threads},
   :program
-  "(let [ex (java.util.concurrent.Executors/newScheduledThreadPool 1) n (atom 0) f (.scheduleAtFixedRate ex #(swap! n inc) 0 20 java.util.concurrent.TimeUnit/MILLISECONDS)] (Thread/sleep 110) (.cancel f true) (.shutdown ex) (<= 4 @n 7))"}
+  "(let [ex (java.util.concurrent.Executors/newScheduledThreadPool 1) n (atom 0) four (java.util.concurrent.CountDownLatch. 4) ms java.util.concurrent.TimeUnit/MILLISECONDS t (System/nanoTime) f (.scheduleAtFixedRate ex #(do (swap! n inc) (.countDown four)) 0 20 ms) ran (.await four 60 java.util.concurrent.TimeUnit/SECONDS) took (quot (- (System/nanoTime) t) 1000000)] (.cancel f true) (let [at-cancel @(.schedule ex ^Callable (fn [] @n) 0 ms) later @(.schedule ex ^Callable (fn [] @n) 60 ms)] (.shutdown ex) (and ran (<= 60 took) (= at-cancel later))))"}
  {:id :effects-threads-future-binding,
   :layer :effects,
   :tags #{:threads},
@@ -762,7 +762,7 @@
   :layer :effects,
   :tags #{:threads :net},
   :program
-  "(require '[org.httpkit.server :as hk] '[babashka.http-client :as http]) (let [stop (hk/run-server (fn [_] (Thread/sleep 200) {:status 200 :body \"ok\"}) {:port 18741}) t (System/currentTimeMillis) rs (mapv (fn [_] (future (:body (http/get \"http://127.0.0.1:18741/\")))) (range 3)) bodies (mapv deref rs)] (stop) [bodies (< (- (System/currentTimeMillis) t) 500)])"}
+  "(require '[org.httpkit.server :as hk] '[babashka.http-client :as http]) (let [all (java.util.concurrent.CountDownLatch. 3) met (atom []) stop (hk/run-server (fn [_] (.countDown all) (swap! met conj (.await all 60 java.util.concurrent.TimeUnit/SECONDS)) {:status 200 :body \"ok\"}) {:port 18741}) rs (mapv (fn [_] (future (:body (http/get \"http://127.0.0.1:18741/\")))) (range 3)) bodies (mapv deref rs)] (stop) [bodies (= [true true true] @met)])"}
  {:id :effects-threads-socket-self,
   :layer :effects,
   :tags #{:threads :net},
@@ -797,7 +797,7 @@
   :layer :effects,
   :tags #{:threads},
   :program
-  "(require '[babashka.process :as p]) (let [f (future (dotimes [_ 5] (p/sh \"true\")) :child-done) n (loop [i 0] (if (future-done? f) i (recur (inc i))))] [@f (pos? n)])"}
+  "(require '[babashka.process :as p]) (let [spinning (promise) f (future @spinning (dotimes [_ 5] (p/sh \"true\")) :child-done) n (loop [i 0] (when (= i 1) (deliver spinning true)) (if (future-done? f) i (recur (inc i))))] [@f (pos? n)])"}
  {:id :effects-unix-server-channel,
   :layer :effects,
   :tags #{:net :threads},
@@ -964,7 +964,7 @@
 {:id :effects-scheduled-executor,
  :layer :effects,
  :program
- "(import '[java.util.concurrent ScheduledThreadPoolExecutor TimeUnit]) (let [s (doto (ScheduledThreadPoolExecutor. 1) (.setRemoveOnCancelPolicy true)) a (atom []) f1 (.schedule s ^Runnable (fn [] (swap! a conj :cancelled-ran)) 50 TimeUnit/MILLISECONDS) _ (.cancel f1 false) f2 (.schedule s ^Runnable (fn [] (swap! a conj :ran)) 20 TimeUnit/MILLISECONDS) p (.scheduleAtFixedRate s ^Runnable (fn [] (swap! a conj :tick)) 0 30 TimeUnit/MILLISECONDS)] (Thread/sleep 100) (.cancel p false) (Thread/sleep 100) (.shutdown s) [(.isCancelled f1) (.isDone f2) (count (filter #{:ran} @a)) (count (filter #{:cancelled-ran} @a)) (<= 3 (count (filter #{:tick} @a)) 5)])",
+ "(import '[java.util.concurrent CountDownLatch ScheduledThreadPoolExecutor TimeUnit]) (let [s (doto (ScheduledThreadPoolExecutor. 1) (.setRemoveOnCancelPolicy true)) a (atom []) ran (CountDownLatch. 1) three (CountDownLatch. 3) t (System/nanoTime) f1 (.schedule s ^Runnable (fn [] (swap! a conj :cancelled-ran)) 50 TimeUnit/MILLISECONDS) _ (.cancel f1 false) f2 (.schedule s ^Runnable (fn [] (swap! a conj :ran) (.countDown ran)) 20 TimeUnit/MILLISECONDS) p (.scheduleAtFixedRate s ^Runnable (fn [] (swap! a conj :tick) (.countDown three)) 0 30 TimeUnit/MILLISECONDS)] (.await ran 60 TimeUnit/SECONDS) (.await three 60 TimeUnit/SECONDS) (.cancel p false) (.shutdown s) (.awaitTermination s 60 TimeUnit/SECONDS) (let [ms (quot (- (System/nanoTime) t) 1000000)] [(.isCancelled f1) (.isDone f2) (count (filter #{:ran} @a)) (count (filter #{:cancelled-ran} @a)) (<= 3 (count (filter #{:tick} @a)) (inc (quot ms 30)))]))",
  :tags #{:threads}}
 {:id :effects-buffered-writers,
  :layer :effects,

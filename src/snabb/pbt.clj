@@ -5,10 +5,12 @@
   bb must agree with bb."
   (:require [clojure.test.check :as tc]
             [clojure.test.check.properties :as prop]
+            [snabb.diff :as diff]
             [snabb.gens.builtins :as gens]
             [snabb.props.diff :as props]))
 
 (defn -main [& [candidate trials]]
+  (diff/hermetic! "pbt" candidate trials)
   (let [candidate (keyword (or candidate "bb"))
         n (if trials (parse-long trials) 50)
         r (tc/quick-check n (prop/for-all [p gens/program] (empty? (props/check :bb candidate p))) :seed 249)]

@@ -74,7 +74,7 @@
 (let [proc (p/process ["sh" "-c" "for i in 1 2 3; do echo $i; sleep 0.05; done"])
       lines (future (vec (line-seq (clojure.java.io/reader (:out proc)))))]
   @proc
-  (check "a reader fiber keeps its pipe" (= ["1" "2" "3"] (deref lines 5000 :timeout)) @lines))
+  (check "a reader fiber keeps its pipe" (= ["1" "2" "3"] (deref lines 60000 :timeout)) @lines))
 
 ;; Its own: what an older parent leaked may be inherited from further up.
 (let [mine (str "/proc/" (.pid (ProcessHandle/current)) "/pagemap")

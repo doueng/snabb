@@ -3,7 +3,8 @@
   process and returns an Outcome: the printed value of its last form or the
   exception it threw, and what it wrote. Compares a candidate's Outcome with
   the oracle's (bb) and gives a Verdict. Nothing inside a runtime is trusted:
-  the boundary is argv, files and exit status."
+  the boundary is argv, files and exit status. Cases run only inside
+  test/hermetic/run.sh, so nothing outside the run can change an Outcome."
   (:require [babashka.fs :as fs]
             [babashka.process :as p]
             [clojure.edn :as edn]
@@ -11,18 +12,30 @@
             [edamame.core :as e]
             [snabb.bench :as bench]))
 
-(def timeout-ms 10000)
-;; A case that names a URL may wait on the network: badssl.com's TLS alone
-;; takes 2 s a request on some days.
-(def network-timeout-ms 30000)
+;; Ends a case that hangs. It is no limit on speed: a case that takes 1 s
+;; alone took over 10 s on a loaded machine and failed the check.
+(def hang-ms 120000)
 (def parallelism 4)
 (def out-max-chars 20000)
+
+(defn hermetic!
+  "Runs the snabb task ARGS again inside test/hermetic/run.sh, in place of this
+  process, unless this process is already inside it."
+  [& args]
+  (when-not (System/getenv "SNABB_HERMETIC")
+    (apply p/exec "test/hermetic/run.sh" "snabb" (remove nil? args))))
+
+;; Java reads its trust store's path from a property; snabb and curl
+;; take theirs from run.sh's SSL_CERT_FILE.
+(def ^:private trust-prelude
+  (str "(System/setProperty \"javax.net.ssl.trustStore\" (System/getenv \"SNABB_TRUST_STORE\"))\n"
+       "(System/setProperty \"javax.net.ssl.trustStorePassword\" \"changeit\")\n"))
 
 (defn- wrapper
   "The program every runtime runs: load PROG, print its value under fixed
   print limits, or catch what it throws, and write the Outcome to OUT."
   [prog out]
-  (str "(let [r (try (let [v (load-file " (pr-str prog) ")]\n"
+  (str trust-prelude "(let [r (try (let [v (load-file " (pr-str prog) ")]\n"
        "                {:value (binding [*print-length* 100 *print-level* 12] (pr-str v))})\n"
        "              (catch Throwable e {:err-class (.getName (class e)) :err-msg (ex-message e)}))]\n"
        "  (flush)\n"
@@ -33,6 +46,7 @@
 (defn run-case
   "The Outcome of CASE's :program on RUNTIME (a runtimes.edn entry)."
   [runtime {:keys [program cp]}]
+  (assert (System/getenv "SNABB_HERMETIC") "corpus cases run only inside test/hermetic/run.sh")
   (let [dir (fs/create-temp-dir {:prefix "snabb-case"})
         prog (str (fs/path dir "prog.clj"))
         out (str (fs/path dir "outcome.edn"))
@@ -40,11 +54,10 @@
     (try
       (spit prog program)
       (spit wrap (wrapper prog out))
-      (let [limit (if (re-find #"https?://" program) network-timeout-ms timeout-ms)
-            t0 (System/nanoTime)
+      (let [t0 (System/nanoTime)
             proc (apply p/process {:dir (str dir) :out :string :err :string :in ""}
                         (concat (:cmd runtime) (when cp ["-cp" cp]) [wrap]))
-            done (deref proc limit ::timeout)
+            done (deref proc hang-ms ::timeout)
             ms (/ (- (System/nanoTime) t0) 1e6)]
         (if (= ::timeout done)
           (do (p/destroy-tree proc) {:crash :timeout :ms ms})
@@ -91,6 +104,15 @@
       (let [futs (mapv (fn [c] [(:id c) (.submit pool ^java.util.concurrent.Callable (fn [] (run-case runtime c)))]) cases)]
         (into {} (map (fn [[id f]] [id (.get ^java.util.concurrent.Future f)])) futs))
       (finally (.shutdown pool)))))
+
+(defn run-all-loaded
+  "run-all with every process held to two cores that 8 busy loops share: a
+  case whose Outcome differs from run-all's depends on how fast it runs."
+  [runtime cases]
+  (let [pin ["taskset" "-c" "0,1"]
+        busy (vec (repeatedly 8 #(apply p/process (conj pin "sh" "-c" "while :; do :; done"))))]
+    (try (run-all (update runtime :cmd #(into pin %)) cases)
+         (finally (run! p/destroy busy)))))
 
 (defn runtime
   "Runtime ID from bench/runtimes.edn, with paths in its command made

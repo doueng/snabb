@@ -13,6 +13,9 @@
 (def failures (atom []))
 (def checks (atom 0))
 
+;; Ends a wait that would hang; load decides how long a passing one takes.
+(def hang-ms 60000)
+
 (defn check! [label ok detail]
   (swap! checks inc)
   (when-not ok
@@ -300,7 +303,7 @@
         (p2 (str "woken-" (apply str (repeat 64 "w"))))
         (churn! r)
         (check! "promise-call-unparks-and-survives-gc"
-                (and (string? (:payload @p1)) (= 70 (count (deref waiter 2000 :timeout))))
+                (and (string? (:payload @p1)) (= 70 (count (deref waiter hang-ms :timeout))))
                 [@p1 @waiter]))
       (.reset m (str "v-999-" (apply str (repeat 64 "r"))))
       (churn! r)
@@ -320,7 +323,7 @@
                                                        :extra (str "e-" % "-" (apply str (repeat 40 "g"))))
                                                (range 80)))]
                           [(count xs) (:extra (first xs))]))))
-          outs (mapv #(deref % 10000 :timeout) futs)]
+          outs (mapv #(deref % hang-ms :timeout) futs)]
       (churn! r)
       (check! "concurrent-fiber-sort-by-records-survives-gc"
               (every? #(and (vector? %) (= 80 (first %)) (string? (second %))) outs)

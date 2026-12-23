@@ -45,7 +45,10 @@ Babashka, the Quint models and memory caps (`FAST=1` skips the slow
 ones). The timed gates, the benchmark budgets of bench/budgets.edn and the
 microbenchmarks against bench/baseline.json, fail on a machine loaded by other
 work, so they are not in it: run `./check.sh --perf` by hand on a quiet
-machine. Machine-specific additions, such as a
+machine. The parts that run programs do so inside `test/hermetic/run.sh`,
+with a network and a /tmp of their own, so nothing else on the machine can
+change a result. `snabb soak [N]` looks for flakes: new property-test seeds,
+and cases that fail under load. Machine-specific additions, such as a
 corpus of your own scripts, live outside the repo; see
 src/snabb/local.clj.
 

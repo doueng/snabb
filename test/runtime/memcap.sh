@@ -44,8 +44,9 @@ run hello 256 1 'needs at least' -e '(println :hi)'
 # memory.max: the heap is kept to 3/4 of it, not under the 160 MB floor.
 cg=$(sed -n 's/^0:://p' /proc/self/cgroup)
 mkdir -p "$tmp/cg$cg"
-echo 536870912 > "$tmp/cg$cg/memory.max"
+# The root's file first: in the root cgroup both paths are the same file.
 echo max > "$tmp/cg/memory.max"
+echo 536870912 > "$tmp/cg$cg/memory.max"
 out=$(FBB_STATS=1 FBB_CGROUP_ROOT="$tmp/cg" "$snabb" -e '(println :hi)' 2>&1)
 if grep -q 'snabb sizes: heap 384 MB' <<<"$out" && grep -q 'memory.max 512 MB' <<<"$out"; then
   echo 'ok   memory.max 512 MB: heap 384 MB'

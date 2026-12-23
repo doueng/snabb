@@ -10,6 +10,10 @@
 
 (def failures (atom 0))
 
+;; Ends a wait that would hang; how long a passing one takes is the machine's
+;; load, not a result.
+(def hang-ms 60000)
+
 (defn check [what ok? detail]
   (if ok?
     (println "ok  " what)
@@ -45,7 +49,7 @@
 ;; 2. Small pump-feed* closes child stdin promptly even when parent polls
 ;;    without parking in uringRound, and big bidirectional pipes transfer whole.
 (let [proc (p/process ["cat"] {:in "instant-eof\n" :out :string})
-      deadline (+ (System/currentTimeMillis) 2000)]
+      deadline (+ (System/currentTimeMillis) hang-ms)]
   ;; Busy poll .isAlive without calling Thread/sleep or waitFor first.
   (loop []
     (when (and (.isAlive ^java.lang.Process (:proc proc))
@@ -64,16 +68,18 @@
          {:exit (:exit res) :len (count (:out res))}))
 
 ;; 3. Proactive sock-read* timeout cancellation and lossless subsequent reads.
+;;    The writer waits for the timeout itself, not for a longer time: a process
+;;    stopped past both saw the bytes before its read could time out.
 (let [ss (java.net.ServerSocket. 0 16 (java.net.InetAddress/getByName "127.0.0.1"))
       port (.getLocalPort ss)
+      timed-out-once (promise)
       srv-f (future
               (let [s (.accept ss)]
                 (try
-                  (Thread/sleep 60)
+                  @timed-out-once
                   (let [out (.getOutputStream s)]
                     (.write out (.getBytes "after-timeout"))
                     (.flush out))
-                  (Thread/sleep 20)
                   (finally (.close s)))))]
   (try
     (let [c (java.net.Socket. "127.0.0.1" port)]
@@ -83,14 +89,15 @@
               buf (byte-array 64)
               timed-out (try (.read in buf) false
                              (catch java.net.SocketTimeoutException _ true))]
-          (.setSoTimeout c 2000)
+          (deliver timed-out-once true)
+          (.setSoTimeout c hang-ms)
           (let [n (.read in buf)
                 got (when (pos? n) (String. buf 0 n "UTF-8"))]
             (check "sock-read* timeout cancels cleanly and preserves next bytes"
                    (and timed-out (= "after-timeout" got))
                    {:timed-out timed-out :got got})))
         (finally (.close c))))
-    (deref srv-f 2000 :timeout)
+    (deref srv-f hang-ms :timeout)
     (finally (.close ss))))
 
 ;; 4. Cancel race stress: writer sends right near the reader's timeout boundary;
@@ -118,7 +125,7 @@
             (let [r (try (.read in buf)
                          (catch java.net.SocketTimeoutException _ :timeout))]
               (cond
-                (= r :timeout) (when (< timeouts 2000) (recur (inc timeouts)))
+                (= r :timeout) (when (< timeouts (quot hang-ms 4)) (recur (inc timeouts)))
                 (neg? r) nil
                 :else (do (.append sb (String. buf 0 r "UTF-8"))
                           (recur timeouts)))))
@@ -126,7 +133,7 @@
                  (= expected (str sb))
                  {:expected-len (count expected) :got-len (.length sb)}))
         (finally (.close c))))
-    (deref srv-f 5000 :timeout)
+    (deref srv-f hang-ms :timeout)
     (finally (.close ss))))
 
 ;; 5. Closing socket from another fiber while a fiber is parked in sock-read*.
@@ -146,12 +153,12 @@
                      (catch java.net.SocketException e (.getMessage e))))]
       (Thread/sleep 25)
       (.close c)
-      (let [res (deref reader 2000 :timeout)]
+      (let [res (deref reader hang-ms :timeout)]
         (check "closing socket wakes fiber parked in sock-read*"
                (and (string? res) (str/includes? (str/lower-case res) "closed"))
                res)))
     (deliver hold true)
-    (deref srv-f 2000 :timeout)
+    (deref srv-f hang-ms :timeout)
     (finally (.close ss))))
 
 ;; 6. Concurrent fibers echoing 64 KB over 16 TCP connections simultaneously.
@@ -182,7 +189,7 @@
                                         (.write out bs)
                                         (.flush out))
                                       (finally (.close s)))))))]
-                (run! #(deref % 10000 :timeout) handlers)))]
+                (run! #(deref % hang-ms :timeout) handlers)))]
   (try
     (let [clients (doall
                    (for [_ (range n)]
@@ -194,11 +201,11 @@
                              (.flush out))
                            (String. (read-exact (.getInputStream c) plen) "UTF-8")
                            (finally (.close c)))))))
-          results (mapv #(deref % 10000 :timeout) clients)]
+          results (mapv #(deref % hang-ms :timeout) clients)]
       (check "16 concurrent 64 KB TCP echoes"
              (every? #(= payload %) results)
              (mapv #(if (string? %) (count %) %) results)))
-    (deref srv-f 10000 :timeout)
+    (deref srv-f hang-ms :timeout)
     (finally (.close ss))))
 
 ;; 7. BufferedReader (lib_io.pull) over a pipe with sibling fibers active.
@@ -209,7 +216,7 @@
   @proc
   (check "BufferedReader over pipe with live sibling fiber"
          (and (= ["line-1" "line-2" "line-3" "line-4" "line-5"] lines)
-              (= :bg-done (deref bg 2000 :timeout)))
+              (= :bg-done (deref bg hang-ms :timeout)))
          {:lines lines :bg @bg}))
 
 (when (pos? @failures) (System/exit 1))
