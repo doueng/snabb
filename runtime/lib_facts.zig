@@ -5,6 +5,11 @@
 //! from PROT_READ mappings into snabb with 0% COW and 0 allocations. Compound
 //! EDN values (FBBFLAT1 blobs) are relocated into a handle-owned bump arena
 //! without creating per-blob kernel VMAs.
+//!
+//! A leaf points into its segment's mapping for as long as the program holds
+//! it, past the refresh! that drops the segment (sealed, compacted) and past
+//! close!: the reader hands such a mapping to gc.retireMapping, which unmaps
+//! it once nothing points into it.
 const std = @import("std");
 const sys = @import("sys");
 const facts = @import("facts");
@@ -57,6 +62,18 @@ const ReaderHandle = struct {
     rd: reader_mod.StoreReader = undefined,
 };
 
+/// The real file system, but for the unmaps (see the top of the file).
+const reader_fs: facts.fs.Fs = .{ .ctx = null, .vt = &reader_vt };
+const reader_vt: facts.fs.Fs.VTable = blk: {
+    var vt = facts.fs.real.vt.*;
+    vt.unmap = retireSegment;
+    break :blk vt;
+};
+
+fn retireSegment(_: ?*anyopaque, mem: []align(facts.fs.PAGE_SIZE) u8) void {
+    gc.retireMapping(mem);
+}
+
 var handles: [MAX_HANDLES]ReaderHandle = @splat(.{});
 var default_handle_id: ?usize = null;
 
@@ -73,13 +90,21 @@ fn oom() E {
 fn allocHandle(dir: []const u8) E!usize {
     for (&handles, 0..) |*h, i| {
         if (!h.in_use) {
-            h.rd = reader_mod.StoreReader.open(gpa.stdAlloc(), dir) catch |e|
+            h.rd = reader_mod.StoreReader.openFs(gpa.stdAlloc(), dir, reader_fs) catch |e|
                 return err.throwf(.IOException, "snabb.facts/open {s}: {s}", .{ dir, @errorName(e) });
             h.in_use = true;
             return i;
         }
     }
     return err.throwf(.IllegalStateException, "snabb.facts: too many open handles", .{});
+}
+
+fn closeHandle(h: *ReaderHandle) void {
+    h.rd.close();
+    // The collector scans this table. Its freed memory's addresses may be a
+    // later segment's, which a stale pointer here would keep mapped.
+    @memset(std.mem.asBytes(&h.rd), 0);
+    h.in_use = false;
 }
 
 fn getHandle(v: Value) E!*ReaderHandle {
@@ -761,8 +786,7 @@ fn openF(args: []Value) E!Value {
 fn closeF(args: []Value) E!Value {
     if (args.len != 1) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: snabb.facts/close!", .{args.len});
     const h = try getHandle(args[0]);
-    h.rd.close();
-    h.in_use = false;
+    closeHandle(h);
     return .true;
 }
 
@@ -1172,8 +1196,7 @@ fn watchF(args: []Value) E!Value {
 
     const hid = try allocHandle(dir);
     defer {
-        handles[hid].rd.close();
-        handles[hid].in_use = false;
+        closeHandle(&handles[hid]);
     }
     const h = &handles[hid];
     var last_tx_seq: u64 = 0;

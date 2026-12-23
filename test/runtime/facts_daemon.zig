@@ -38,7 +38,14 @@ fn answer(arena: std.mem.Allocator, w: *Writer, conn: sys.socket_t) !void {
         },
         .seal => {
             try w.sealCurrentHot();
+            // factd rolls finished days up on its own clock; here it follows
+            // each seal, so a test decides when segments go away.
+            _ = try w.compactFinishedDays(@intCast(sys.nanoTimestamp()));
             rep.val0 = w.manifest.seg_count;
+        },
+        .forget_entity => {
+            if (frame.body.len != 8) return error.BadForget;
+            rep.val0 = try w.forgetEntity(std.mem.readInt(u64, frame.body[0..8], .little));
         },
         else => return error.NotServedHere,
     }

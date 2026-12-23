@@ -1218,6 +1218,7 @@ fn execFailed(prog: []const u8, dir: Value, code: i32) E {
 /// ERR are redirect codes. IOException Cannot run program, as Java's.
 fn procSpawn(args: []Value) E!Value {
     try arity(args, 6, "proc-spawn*");
+    try @import("lib_sim.zig").guardSyscall("proc-spawn*");
     if (live_children >= limits.procs_max) return err.throwf(.IOException, "more than {d} child processes running (limits.procs_max)", .{limits.procs_max});
     ignoreSigpipe();
     var arena = raw.Arena.init(gpa);
@@ -1461,6 +1462,7 @@ fn setWinsize(fd: posix.fd_t, rows: i32, cols: i32) bool {
 /// proc-spawn* takes them. IOException Cannot run program, as Java's.
 fn ptySpawn(args: []Value) E!Value {
     try arity(args, 5, "pty-spawn*");
+    try @import("lib_sim.zig").guardSyscall("pty-spawn*");
     if (live_children >= limits.procs_max) return err.throwf(.IOException, "more than {d} child processes running (limits.procs_max)", .{limits.procs_max});
     ignoreSigpipe();
     var arena = raw.Arena.init(gpa);

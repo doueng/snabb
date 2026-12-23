@@ -4,7 +4,9 @@
 #   2. the core model computes bb's answer for every generated program
 #   3. the differential harness: bb against its golden outcomes, then every
 #      built runtime against them, held to corpus/gates.edn
-#   4. the microbenchmarks (bench/main.zig): no case allocates past its
+#   4. snabb-sim (zig build -Dsim=true): a simulated run depends on its seed
+#      alone (test/runtime/sim.clj)
+#   5. the microbenchmarks (bench/main.zig): no case allocates past its
 #      max (zig build check-allocations: counts, not times)
 # FAST=1 skips TLC and the collector stress runs.
 # --fast (Tier 1): implies FAST=1, Debug build + zig build test + core model +
@@ -157,6 +159,12 @@ fi
 echo '== zig build test (runtime invariants; virke-guard: no reach into another project)'
 zig build test "${CDEPS_DBG_ARG[@]}"
 
+# No other gate compiles or runs the -Dsim=true code. Debug, so its asserts
+# are on.
+echo '== build/snabb-sim (-Dsim=true): seeded clock and randomness, no real syscalls'
+zig build -Dsim=true -p build "${CDEPS_DBG_ARG[@]}"
+timeout -k 5 120 build/snabb-sim test/runtime/sim.clj
+
 # Zig's bundled musl defines these names; a second strong one in the binary
 # breaks the link (T400: runtime/memchr.zig and Tern's src/memchr.zig).
 echo '== no libc names exported (test/libc_exports.bb; it flags test/libc_exports/bad)'
@@ -188,6 +196,7 @@ if [ "$FAST_MODE" = 1 ]; then
 
   echo '== build/snabb (Debug, --fast), from this checkout'
   zig build -p build "${CDEPS_DBG_ARG[@]}"
+  zig build facts-daemon -p build
 
   test/hermetic/run.sh test/runtimes.sh
   echo 'check.sh --fast: all fast gates hold'

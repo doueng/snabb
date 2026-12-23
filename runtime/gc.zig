@@ -73,6 +73,15 @@ var block_lines: [*]u16 = undefined;
 /// The top of the evaluator thread's stack, set where that thread starts.
 pub var stack_hi: usize = 0;
 
+/// Read-only mappings that hold objects the program may still point at
+/// (snabb.facts segments), handed over by retireMapping when their owner is
+/// done with them. Sorted by address and disjoint. In page_allocator
+/// memory, which no scan reads, so the list keeps nothing alive itself.
+const Retired = struct { mem: []align(std.heap.page_size_min) const u8, live: bool = false };
+var retired: std.ArrayListUnmanaged(Retired) = .empty;
+/// Set for a major collection's scans while mappings are retired.
+var mark_retired = false;
+
 /// Objects marked and not yet scanned, memcap.markSlots of them: fewer
 /// than a heap can hold, so a full stack drops the push and sets
 /// mark_overflowed, and drain then rescans every marked object until none
@@ -220,6 +229,60 @@ pub fn resetPauses() void {
     pause_cpu_max_ns = 0;
 }
 
+/// Unmaps MEM once a major collection finds no word pointing into it: the
+/// caller's munmap, for a mapping whose objects were handed out as Values.
+/// Its first byte is never an object (a segment's header is there), so a
+/// pointer to exactly that, as the owner's records keep, holds nothing.
+///
+/// The bytes count as allocated, as a large object's do, and a minor
+/// collection cannot free them, so the next collection is a major one:
+/// a program that retires much and allocates little still gives them back.
+pub fn retireMapping(mem: []align(std.heap.page_size_min) const u8) void {
+    const lo = @intFromPtr(mem.ptr);
+    const at = retiredIndex(lo);
+    std.debug.assert(at == retired.items.len or lo + mem.len <= @intFromPtr(retired.items[at].mem.ptr));
+    // Without room for the record the mapping stays for the process's life:
+    // memory lost, where an unmap could leave a Value pointing at nothing.
+    retired.insert(std.heap.page_allocator, at, .{ .mem = mem }) catch return;
+    gen_minor_ok = false;
+    heap.allocated_bytes += mem.len;
+}
+
+/// How many retired mappings start at or below w.
+fn retiredIndex(w: usize) usize {
+    var lo: usize = 0;
+    var hi: usize = retired.items.len;
+    while (lo < hi) {
+        const mid = lo + (hi - lo) / 2;
+        if (@intFromPtr(retired.items[mid].mem.ptr) <= w) lo = mid + 1 else hi = mid;
+    }
+    return lo;
+}
+
+noinline fn markRetired(words: []const usize) void {
+    const items = retired.items;
+    const lo = @intFromPtr(items[0].mem.ptr);
+    const last = items[items.len - 1].mem;
+    const span = @intFromPtr(last.ptr) + last.len - lo;
+    for (words) |w| {
+        if (w -% lo >= span) continue;
+        const r = &items[retiredIndex(w) - 1];
+        const off = w - @intFromPtr(r.mem.ptr);
+        if (off != 0 and off < r.mem.len) r.live = true;
+    }
+}
+
+fn sweepRetired() void {
+    var kept: usize = 0;
+    for (retired.items) |r| {
+        if (r.live) {
+            retired.items[kept] = .{ .mem = r.mem };
+            kept += 1;
+        } else std.posix.munmap(r.mem);
+    }
+    retired.shrinkRetainingCapacity(kept);
+}
+
 pub fn enabled() bool {
     return on;
 }
@@ -278,6 +341,7 @@ noinline fn collectKind(major: bool) void {
     var regs: [16]usize = @splat(0);
     spillRegisters(&regs);
     if (major) clearMarks();
+    mark_retired = major and retired.items.len > 0;
     const sp = @intFromPtr(&regs);
     std.debug.assert(sp < stack_hi);
     scanRange(sp, stack_hi);
@@ -296,6 +360,8 @@ noinline fn collectKind(major: bool) void {
     if (!major and verify_on) verifyMinor(&regs, @frameAddress());
     if (major) {
         const live = sweepMajor();
+        if (mark_retired) sweepRetired();
+        mark_retired = false;
         trace.plot("gc live bytes", live);
         old_live_after_major = live;
         minor_live_added = 0;
@@ -518,6 +584,7 @@ fn scanRange(lo: usize, hi: usize) void {
     const a = std.mem.alignForward(usize, lo, 8);
     const words: [*]const usize = @ptrFromInt(a);
     const n = (hi - a) / 8;
+    if (mark_retired) markRetired(words[0..n]);
     const clo = heap.coll_lo;
     const span = heap.frontier - clo;
     // Most words are not pointers into the collectable region: test four
@@ -660,6 +727,7 @@ fn unpackMark(e: usize) Found {
 /// pointers, where scanRange's four-wide test only adds work.
 fn scanObject(lo: usize, hi: usize) void {
     const words: [*]const usize = @ptrFromInt(lo);
+    if (mark_retired) markRetired(words[0 .. (hi - lo) / 8]);
     const clo = heap.coll_lo;
     const span = heap.frontier - clo;
     for (words[0 .. (hi - lo) / 8]) |w| {
