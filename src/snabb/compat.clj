@@ -83,6 +83,7 @@
   "bb's Outcome of each case, run twice, returning {:outcomes map :flaky vec}.
   RUN-AGAIN is diff/run-all or diff/run-all-loaded."
   [cs run-again]
+  (assert (System/getenv "SNABB_HERMETIC") "corpus cases run only inside test/hermetic/run.sh")
   (let [rt (diff/runtime :bb)
         a (diff/run-all rt cs)
         b (run-again rt cs)
@@ -182,6 +183,7 @@
      :failing (vec (sort (map :id (remove #(= :same (:verdict %)) rows))))}))
 
 (defn diff! [runtime-id]
+  (assert (System/getenv "SNABB_HERMETIC") "corpus cases run only inside test/hermetic/run.sh")
   (let [cs (snapshot-cases (cases))
         local-cs (filterv :local cs)
         repo-cs (filterv (complement :local) cs)

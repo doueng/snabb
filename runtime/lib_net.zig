@@ -26,17 +26,35 @@ const raw = @import("raw.zig");
 const gpa = raw.page;
 
 var client: ?std.http.Client = null;
+var cert_file_err: ?anyerror = null;
 
 fn theClient() *std.http.Client {
     if (client == null) {
         const io = sys.threadedIo();
         client = .{ .allocator = gpa.stdAlloc(), .io = io };
         // SSL_CERT_FILE names the bundle where the system's is elsewhere;
-        // a client with `now` set does not rescan the system's.
+        // a client with `now` set does not rescan the system's. Surface any
+        // load failure on TLS connections instead of silently falling back to
+        // system CAs.
         if (sys.getenv("SSL_CERT_FILE")) |p| {
-            const now = std.Io.Clock.real.now(io);
-            client.?.ca_bundle.addCertsFromFilePathAbsolute(gpa.stdAlloc(), io, now, p) catch {};
-            if (client.?.ca_bundle.map.count() > 0) client.?.now = now;
+            if (p.len > 0) {
+                const now = std.Io.Clock.real.now(io);
+                const add_res = if (std.fs.path.isAbsolute(p))
+                    client.?.ca_bundle.addCertsFromFilePathAbsolute(gpa.stdAlloc(), io, now, p)
+                else
+                    client.?.ca_bundle.addCertsFromFilePath(gpa.stdAlloc(), io, now, std.Io.Dir.cwd(), p);
+                if (add_res) |_| {
+                    if (client.?.ca_bundle.map.count() > 0) {
+                        client.?.now = now;
+                    } else {
+                        std.debug.print("snabb: SSL_CERT_FILE '{s}' contained no usable certificates\n", .{p});
+                        cert_file_err = error.CertificateBundleLoadFailure;
+                    }
+                } else |e| {
+                    std.debug.print("snabb: failed to load SSL_CERT_FILE '{s}': {s}\n", .{ p, @errorName(e) });
+                    cert_file_err = error.CertificateBundleLoadFailure;
+                }
+            }
         }
     }
     return &client.?;
@@ -300,6 +318,9 @@ fn httpSend(args: []Value) E!Value {
 /// host name. On the exchange's thread, so its errors are plain.
 fn connect(c: *std.http.Client, uri: std.Uri, host: []const u8) !*std.http.Client.Connection {
     const protocol = std.http.Client.Protocol.fromUri(uri) orelse return error.UnsupportedUriScheme;
+    if (protocol == .tls) {
+        if (cert_file_err) |e| return e;
+    }
     const port: u16 = uri.port orelse switch (protocol) {
         .plain => 80,
         .tls => 443,

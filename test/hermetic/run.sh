@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# run.sh CMD [ARG...]: runs CMD with a network and a /tmp of its own, so that
-# no other process, earlier run or outside server can change its result:
+# run.sh CMD [ARG...]: runs CMD with a network, PID namespace, and tmpfs /tmp
+# of its own, so that no other process, earlier run or outside server can
+# change its result, and the kernel cleans up /tmp and child servers on SIGKILL:
 #   - only loopback, with every port free: a case may use a fixed port, two
 #     checks may run at once, and nothing reaches the internet;
 #   - the hosts the corpus names answer from internet.mjs, over TLS;
-#   - /tmp starts empty and is deleted afterwards;
+#   - /tmp is a private tmpfs, empty at start and reclaimed automatically on exit;
 #   - signals start at their defaults: a check started in the background (cmd &)
 #     inherits SIGINT ignored, and a program under test then never sees it.
 # Needs unprivileged user namespaces, ip (iproute2), env (coreutils 8.31) and node.
@@ -12,33 +13,39 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 
 if [ "${1:-}" != --inside ]; then
-  tmp=$(mktemp -d /tmp/snabb-hermetic.XXXXXX)
-  trap 'rm -rf "$tmp"' EXIT
-  unshare --user --map-root-user --net --mount --propagation private -- \
-    "$here/run.sh" --inside "$tmp" "$(id -u)" "$(id -g)" "$@"
-  exit
+  exec unshare --user --map-root-user --net --mount --pid --fork --mount-proc --kill-child --propagation private -- \
+    "$here/run.sh" --inside "$(id -u)" "$(id -g)" "$@"
 fi
 
-tmp=$2 uid=$3 gid=$4
-shift 4
+uid=$2 gid=$3
+shift 3
 ip link set lo up
 
-hosts=$tmp/hosts
+# Private tmpfs for /tmp; preserve a checkout under /tmp if PWD lives there.
+case $PWD/ in
+  /tmp/*)
+    mount -t tmpfs -o mode=1777 none /var/tmp
+    mkdir -p "/var/tmp${PWD#/tmp}"
+    mount --bind "$PWD" "/var/tmp${PWD#/tmp}"
+    mount --move /var/tmp /tmp
+    ;;
+  *)
+    mount -t tmpfs -o mode=1777 none /tmp
+    ;;
+esac
+
+mkdir /tmp/.hermetic
 { echo '127.0.0.1 localhost'; echo '::1 localhost'
   echo '127.0.0.1 clojure.org www.clojure.org www.postman-echo.com raw.githubusercontent.com'
-  echo '127.0.0.1 expired.badssl.com self-signed.badssl.com untrusted-root.badssl.com'; } > "$hosts"
-mount --bind "$hosts" /etc/hosts
-echo 'nameserver 127.0.0.1' > "$tmp/resolv.conf"
-mount --bind "$tmp/resolv.conf" /etc/resolv.conf
+  echo '127.0.0.1 expired.badssl.com self-signed.badssl.com untrusted-root.badssl.com'; } > /tmp/.hermetic/hosts
+mount --bind /tmp/.hermetic/hosts /etc/hosts
+echo 'nameserver 127.0.0.1' > /tmp/.hermetic/resolv.conf
+mount --bind /tmp/.hermetic/resolv.conf /etc/resolv.conf
+rm -rf /tmp/.hermetic
 # nscd answers over a unix socket, which a network namespace does not cut off.
 if [ -d /var/run/nscd ]; then mount -t tmpfs none /var/run/nscd; fi
 
-# A checkout under /tmp stays where it was.
-mkdir "$tmp/tmp"
-case $PWD/ in /tmp/*) mkdir -p "$tmp$PWD"; mount --bind "$PWD" "$tmp$PWD";; esac
-mkfifo "$tmp/tmp/ready"
-mount --rbind "$tmp/tmp" /tmp
-
+mkfifo /tmp/ready
 node "$here/internet.mjs" /tmp/ready &
 internet=$!
 trap 'kill $internet 2>/dev/null || true' EXIT

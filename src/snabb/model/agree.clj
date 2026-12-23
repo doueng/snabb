@@ -16,7 +16,6 @@
 (def fuel 3000)
 
 (defn -main [& [n]]
-  (diff/hermetic! "model" n)
   (let [n (if n (parse-long n) 60)
         forms (distinct (generate/sample-at gcore/program n seed))
         cases (vec (map-indexed (fn [i f] {:id (keyword (format "model-%03d" i)) :layer :model :form f :program (pr-str f)}) forms))

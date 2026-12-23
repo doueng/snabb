@@ -19,11 +19,14 @@ const text = (body) => [200, { 'content-type': 'text/plain' }, body];
 const json = (value, headers = {}) => [200, { 'content-type': 'application/json', ...headers }, JSON.stringify(value)];
 
 function answer(req, body) {
+  const host = (req.headers.host ?? '').replace(/:\d+$/, '').toLowerCase();
+  const url = new URL(req.url ?? '/', 'https://localhost');
   const charset = /charset=([\w-]+)/i.exec(req.headers['content-type'] ?? '')?.[1] ?? 'utf-8';
-  switch (`${req.method} ${req.headers.host}${req.url}`) {
+  switch (`${req.method} ${host}${url.pathname}`) {
     case 'GET www.clojure.org/': return text('Clojure');
     case 'GET raw.githubusercontent.com/babashka/babashka/master/README.md': return text('# babashka');
-    case 'GET www.postman-echo.com/get': return json({ args: {} }, { 'set-cookie': 'sails.sid=s; Path=/; HttpOnly' });
+    case 'GET www.postman-echo.com/get':
+      return json({ args: Object.fromEntries(url.searchParams) }, { 'set-cookie': 'sails.sid=s; Path=/; HttpOnly' });
     case 'POST www.postman-echo.com/post':
       // Java's UTF-16 encoder writes big-endian after a byte-order mark.
       return json({ data: new TextDecoder(/^utf-16$/i.test(charset) ? 'utf-16be' : charset).decode(body) });
@@ -31,7 +34,7 @@ function answer(req, body) {
       return req.headers.authorization === `Basic ${btoa('postman:password')}`
         ? json({ authenticated: true })
         : [401, { 'www-authenticate': 'Basic realm="Users"' }, 'Unauthorized'];
-    default: return badssl[req.headers.host] ? text('ok') : [404, {}, `internet.mjs has no ${req.method} ${req.headers.host}${req.url}`];
+    default: return badssl[host] ? text('ok') : [404, {}, `internet.mjs has no ${req.method} ${host}${url.pathname}`];
   }
 }
 
@@ -45,9 +48,13 @@ createServer({ ...pem('site'), SNICallback: (host, done) => done(null, badssl[ho
 }).listen(443, '127.0.0.1', () => {
   const dns = createSocket('udp4');
   dns.on('message', (query, from) => {
-    const end = query.indexOf(0, 12) + 5;
-    const header = Buffer.from([query[0], query[1], 0x81, 0x83, 0, 1, 0, 0, 0, 0, 0, 0]);
-    dns.send(Buffer.concat([header, query.subarray(12, end)]), from.port, from.address);
+    if (query.length < 12) return;
+    const nul = query.indexOf(0, 12);
+    const qend = nul >= 0 && nul + 5 <= query.length ? nul + 5 : -1;
+    const qdcount = qend > 0 ? 1 : 0;
+    const header = Buffer.from([query[0], query[1], 0x81, 0x83, 0, qdcount, 0, 0, 0, 0, 0, 0]);
+    const reply = qend > 0 ? Buffer.concat([header, query.subarray(12, qend)]) : header;
+    dns.send(reply, from.port, from.address);
   });
   dns.bind(53, '127.0.0.1', () => writeFileSync(process.argv[2], 'ready\n'));
 });

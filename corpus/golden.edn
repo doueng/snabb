@@ -425,7 +425,7 @@
   :out "",
   :exit 0},
  :effects-classpath-add
- {:value "[42 \"/tmp/snabb-case1495327238/lib\"]", :out "", :exit 0},
+ {:value "[42 \"/tmp/snabb-case807556974/lib\"]", :out "", :exit 0},
  :effects-cli-system-property
  {:value "\"[\\\"yes=1\\\" \\\"/tmp\\\"]\\n\"", :out "", :exit 0},
  :effects-cli-tasks
@@ -490,14 +490,15 @@
   "[true \"java.nio.channels.OverlappingFileLockException\" \"false\" \"true\" true false]",
   :out "",
   :exit 0},
- :effects-file-space {:value "[true true 0 0 true]", :out "", :exit 0},
+ :effects-file-space
+ {:value "[true true 0 0 false]", :out "", :exit 0},
  :effects-file-streams-on-devices
  {:value
   "[[[0 0 0 0 0] 0 [4 [0 0 0 0]] 3] :wrote [10 0] \"Stream Closed\" [-1 []]]",
   :out "",
   :exit 0},
  :effects-fs-absolute
- {:value "[true false true \"/tmp/snabb-case1354949093/x/y\" false]",
+ {:value "[true false true \"/tmp/snabb-case171254144/x/y\" false]",
   :out "",
   :exit 0},
  :effects-fs-attrs
@@ -539,7 +540,7 @@
   :exit 0},
  :effects-fs-delete-on-exit {:value "\"doe\"", :out "", :exit 0},
  :effects-fs-delete-tree
- {:value "[#object[sun.nio.fs.UnixPath 0x2b75582f \"t\"] false nil]",
+ {:value "[#object[sun.nio.fs.UnixPath 0x7ed0c260 \"t\"] false nil]",
   :out "",
   :exit 0},
  :effects-fs-executable
@@ -977,6 +978,11 @@
  :effects-threads-semaphore {:value "1", :out "", :exit 0},
  :effects-threads-socket-self {:value "\"echo hi\"", :out "", :exit 0},
  :effects-threads-swap-contended {:value "160000", :out "", :exit 0},
+ :effects-tls-rejects-bad-certs
+ {:value
+  "{:http [\"javax.net.ssl.SSLHandshakeException\" \"javax.net.ssl.SSLHandshakeException\" \"javax.net.ssl.SSLHandshakeException\"], :sock [\"javax.net.ssl.SSLHandshakeException\" \"javax.net.ssl.SSLHandshakeException\" \"javax.net.ssl.SSLHandshakeException\"]}",
+  :out "",
+  :exit 0},
  :effects-two-fibers-accept-one-socket
  {:value "(7 9)", :out "", :exit 0},
  :effects-unix-server-channel

@@ -10,7 +10,6 @@
             [snabb.props.diff :as props]))
 
 (defn -main [& [candidate trials seed]]
-  (diff/hermetic! "pbt" candidate trials seed)
   (let [candidate (keyword (or candidate "bb"))
         n (if trials (parse-long trials) 50)
         s (if seed (parse-long seed) 249)

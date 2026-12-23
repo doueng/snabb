@@ -28,8 +28,9 @@
 ;; Java reads its trust store's path from a property; snabb and curl
 ;; take theirs from run.sh's SSL_CERT_FILE.
 (def ^:private trust-prelude
-  (str "(System/setProperty \"javax.net.ssl.trustStore\" (System/getenv \"SNABB_TRUST_STORE\"))\n"
-       "(System/setProperty \"javax.net.ssl.trustStorePassword\" \"changeit\")\n"))
+  (str "(when-let [ts (System/getenv \"SNABB_TRUST_STORE\")]\n"
+       "  (System/setProperty \"javax.net.ssl.trustStore\" ts)\n"
+       "  (System/setProperty \"javax.net.ssl.trustStorePassword\" \"changeit\"))\n"))
 
 (defn- wrapper
   "The program every runtime runs: load PROG, print its value under fixed
@@ -46,7 +47,6 @@
 (defn run-case
   "The Outcome of CASE's :program on RUNTIME (a runtimes.edn entry)."
   [runtime {:keys [program cp]}]
-  (assert (System/getenv "SNABB_HERMETIC") "corpus cases run only inside test/hermetic/run.sh")
   (let [dir (fs/create-temp-dir {:prefix "snabb-case"})
         prog (str (fs/path dir "prog.clj"))
         out (str (fs/path dir "outcome.edn"))
