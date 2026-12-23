@@ -34,12 +34,18 @@
   [port]
   (let [url (str "http://127.0.0.1:" port "/")
         a (serve port "a")]
-    (hit url)
-    (p/destroy a)
-    (dorun (take-while #(= "a" %) (repeatedly #(hit url))))
+    (try
+      (hit url)
+      (p/destroy a)
+      (dorun (take-while #(= "a" %) (repeatedly #(hit url))))
+      (finally
+        (p/destroy a)
+        @a))
     (let [b (serve port "b")]
       (try (vec (repeatedly 3 #(hit url)))
-           (finally (p/destroy b))))))
+           (finally
+             (p/destroy b)
+             @b)))))
 
 (let [rounds (vec (map round (range 21000 21005)))
       ok? (every? #(= ["b" "b" "b"] %) rounds)]

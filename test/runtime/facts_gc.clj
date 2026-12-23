@@ -16,7 +16,8 @@
 (require '[babashka.fs :as fs]
          '[babashka.process :as p]
          '[clojure.edn :as edn]
-         '[clojure.java.io :as io])
+         '[clojure.java.io :as io]
+         '[clojure.string :as str])
 
 (defn eav [d] [(:e d) (:a d) (:v d)])
 
@@ -63,12 +64,19 @@
                    :t (swap! t inc)}))))))
 
 (defn wait-ready
-  "Blocks until factd prints its ready line. Its socket file exists before it
-  listens, so the file is no sign that a write will be answered."
+  "Blocks until factd prints its ready line, ends, or 30 s pass. Its socket
+  file exists before it listens, so the file is no sign that a write will be
+  answered."
   [daemon]
-  (let [line (.readLine (io/reader (:out daemon)))]
+  (let [rd (io/reader (:out daemon))
+        line (deref (future (.readLine rd)) 30000 ::timeout)]
     (when-not (= "factd: ready" line)
-      (throw (ex-info "factd ended before its ready line" {:line line})))))
+      (p/destroy daemon)
+      (let [done (deref daemon 2000 nil)]
+        (throw (ex-info (if (= ::timeout line)
+                          "factd did not print its ready line within 30 s"
+                          "factd ended before its ready line")
+                        {:line line :exit (:exit done) :err (:err done)}))))))
 
 (defn drive [snabb factd seed]
   (let [rnd (java.util.Random. seed)
@@ -97,6 +105,12 @@
                     (edn/read-string (:out r))
                     [{:exit (:exit r) :err (subs (:err r) 0 (min 2000 (count (:err r))))}])]
           {:seed seed :datoms (reduce + (map count batches)) :sealed-batches n-sealed :bad bad}))
+      (catch Throwable e
+        (p/destroy daemon)
+        (let [err (:err (deref daemon 2000 nil))]
+          (when-not (str/blank? err)
+            (binding [*out* *err*] (println "factd stderr:" err))))
+        (throw e))
       (finally
         (p/destroy daemon)
         @daemon

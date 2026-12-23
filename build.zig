@@ -125,7 +125,7 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_regex_tests.step);
     test_step.dependOn(@import("virke").guard(b, virke, &.{"deps/virke"}));
 
-    const daemon_mod = b.createModule(.{ .root_source_file = b.path("test/runtime/facts_daemon.zig"), .target = target, .optimize = .safe, .link_libc = true });
+    const daemon_mod = b.createModule(.{ .root_source_file = b.path("test/runtime/facts_daemon.zig"), .target = target, .optimize = .safe });
     daemon_mod.addImport("sys", virke.module("sys"));
     daemon_mod.addImport("facts", virke.module("facts"));
     const daemon = b.addExecutable(.{ .name = "facts-daemon", .root_module = daemon_mod, .linkage = .static });

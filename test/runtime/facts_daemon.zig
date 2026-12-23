@@ -27,14 +27,12 @@ fn append(w: *Writer, items: []const facts.store.InputDatom) !u64 {
     };
 }
 
-fn answer(gpa: std.mem.Allocator, w: *Writer, conn: sys.socket_t) !void {
-    const frame = try wire.recvFrame(conn, gpa);
-    defer gpa.free(frame.body);
+fn answer(arena: std.mem.Allocator, w: *Writer, conn: sys.socket_t) !void {
+    const frame = try wire.recvFrame(conn, arena);
     var rep = wire.WireReply{ .magic = wire.WIRE_MAGIC, .status = 0, .val0 = 0, .val1 = 0 };
     switch (frame.hdr.op) {
         .commit_batch => {
-            const items = try wire.decodeBatch(gpa, frame.body);
-            defer gpa.free(items);
+            const items = try wire.decodeBatch(arena, frame.body);
             rep.val0 = try append(w, items);
             rep.val1 = items.len;
         },
@@ -55,16 +53,28 @@ pub fn main() !void {
     const sock_path = try std.fmt.bufPrint(&path_buf, "{s}/factd.sock", .{run});
 
     var writer = try Writer.open(gpa, state, .{ .fsync_enabled = false });
+    defer writer.close();
+
+    sys.unlink(sock_path) catch |e| switch (e) {
+        error.FileNotFound => {},
+        else => return e,
+    };
     const addr = try wire.makeUnixAddr(sock_path);
     const listener = try sys.socket(posix.AF.UNIX, posix.SOCK.STREAM | posix.SOCK.CLOEXEC, 0);
+    defer sys.close(listener);
     try sys.bind(listener, @ptrCast(&addr), @sizeOf(posix.sockaddr.un));
+    defer sys.unlink(sock_path) catch {};
     try sys.listen(listener, 32);
     _ = try sys.write(1, "factd: ready\n");
+
+    var req_arena = std.heap.ArenaAllocator.init(gpa);
+    defer req_arena.deinit();
 
     while (true) {
         const conn = try sys.accept(listener, null, null, posix.SOCK.CLOEXEC);
         defer sys.close(conn);
+        defer _ = req_arena.reset(.{ .retain_with_limit = 256 * 1024 });
         // The client sees a hang-up and fails its test; the reason is here.
-        answer(gpa, &writer, conn) catch |e| std.debug.print("facts-daemon: {s}\n", .{@errorName(e)});
+        answer(req_arena.allocator(), &writer, conn) catch |e| std.debug.print("facts-daemon: {s}\n", .{@errorName(e)});
     }
 }

@@ -141,12 +141,17 @@
 
 (defn wait-ready
   "Blocks until `factd serve` prints its ready line (its socket listens by
-  then) or ends."
+  then), ends, or 30 s pass."
   [daemon]
   (let [out (java.io.BufferedReader. (java.io.InputStreamReader. (:out daemon)))
-        line (.readLine out)]
+        line (deref (future (.readLine out)) 30000 ::timeout)]
     (when-not (= "factd: ready" line)
-      (throw (ex-info "factd never printed its ready line (a factd older than the ready line?)" {:line line})))))
+      (p/destroy daemon)
+      (let [done (deref daemon 2000 nil)]
+        (throw (ex-info (if (= ::timeout line)
+                          "factd did not print its ready line within 30 s (a factd older than the ready line?)"
+                          "factd ended before its ready line")
+                        {:line line :exit (:exit done) :err (:err done)}))))))
 
 (defn with-factd
   "Commits the case's batches to a scratch factd, sealing the first
@@ -163,6 +168,12 @@
         (snabb.facts/emit-sync! sock b)
         (when (= (inc i) sealed) (snabb.facts/seal! sock)))
       (f state-dir)
+      (catch Throwable e
+        (p/destroy daemon)
+        (let [err (:err (deref daemon 2000 nil))]
+          (when-not (str/blank? err)
+            (binding [*out* *err*] (println "factd stderr:" err))))
+        (throw e))
       (finally (p/destroy daemon) @daemon))))
 
 (defn widest [v]
@@ -238,7 +249,7 @@
       (finally (fs/delete-tree root)))))
 
 (defn main [[stress factd seed cases]]
-  (let [factd (when (and factd (not= factd "-") (fs/which factd)) factd)
+  (let [factd (when (and factd (not= factd "-") (or (fs/exists? factd) (fs/which factd))) factd)
         seed (if seed (parse-long seed) 707)
         n (if cases (parse-long cases) 12)
         r (java.util.Random. seed)
