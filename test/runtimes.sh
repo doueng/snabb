@@ -8,14 +8,79 @@ cd "$(dirname "$0")/.."
 if [ -z "${SNABB_HERMETIC:-}" ]; then echo 'run it as: test/hermetic/run.sh test/runtimes.sh'; exit 2; fi
 
 echo '== differential harness'
-snabb diff bb
+# Cache golden oracle outcomes per (corpus files + local corpus + oracle binary realpath).
+# Bypassed when FRESH=1.
+VARV_CACHE="${VARV_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/varv}"
+oracle_bin="${SNABB_ORACLE:-bb}"
+oracle_real=$(command -v "$oracle_bin" >/dev/null 2>&1 && realpath "$(command -v "$oracle_bin")" || echo "$oracle_bin")
+oracle_key=$({
+  printf 'v1\n%s\n' "$oracle_real"
+  for f in corpus/core.edn corpus/mined.edn corpus/generated.edn corpus/model.edn corpus/effects.edn \
+           corpus/golden.edn corpus/divergences.edn corpus/gates.edn \
+           src/snabb/compat.clj src/snabb/diff.clj src/snabb/local.clj bench/runtimes.edn; do
+    if [ -f "$f" ]; then printf '%s ' "$f"; sha256sum < "$f"; fi
+  done
+  local_dir="${SNABB_LOCAL:-${XDG_CONFIG_HOME:-$HOME/.config}/snabb}/corpus"
+  if [ -d "$local_dir" ]; then
+    local_files=()
+    for lf in "$local_dir"/*.edn; do
+      [ -f "$lf" ] || continue
+      [ "$(basename "$lf")" = "golden.edn" ] && continue
+      local_files+=("$lf")
+      printf '%s ' "$lf"; sha256sum < "$lf"
+    done
+    if [ "${#local_files[@]}" -gt 0 ]; then
+      # Hash referenced local :cp roots so edits to live checkouts invalidate the oracle cache.
+      grep -hoE ':cp[[:space:]]+"[^"]+"' "${local_files[@]}" 2>/dev/null |
+        sed -n 's/^:cp[[:space:]]*"\([^"]*\)"$/\1/p' | tr ':' '\n' | LC_ALL=C sort -u |
+        while IFS= read -r cpdir; do
+          [ -d "$cpdir" ] || continue
+          find "$cpdir" -type f \( -name '*.clj' -o -name '*.cljc' -o -name '*.edn' \) 2>/dev/null |
+            LC_ALL=C sort | while IFS= read -r sf; do
+              printf '%s ' "$sf"; sha256sum < "$sf"
+            done
+        done
+    fi
+  fi
+} | sha256sum | cut -d' ' -f1)
+
+oracle_cache="$VARV_CACHE/cas/snabb-oracle-$oracle_key"
+if [ "${FRESH:-0}" != 1 ] && [ -f "$oracle_cache/ok" ]; then
+  cat "$oracle_cache/summary.txt"
+  echo "(oracle cached: snabb-oracle-${oracle_key:0:12})"
+  if [ -f "$oracle_cache/local-golden.edn" ]; then
+    mkdir -p /tmp/snabb-local
+    cp -f "$oracle_cache/local-golden.edn" /tmp/snabb-local/golden.edn
+  fi
+  if [ -f "$oracle_cache/diff-bb.edn" ]; then
+    mkdir -p results
+    cp -f "$oracle_cache/diff-bb.edn" results/diff-bb.edn
+  fi
+else
+  tmp_oracle=$(mktemp -d)
+  snabb diff bb | tee "$tmp_oracle/summary.txt"
+  if [ -f /tmp/snabb-local/golden.edn ]; then cp -f /tmp/snabb-local/golden.edn "$tmp_oracle/local-golden.edn"; fi
+  if [ -f results/diff-bb.edn ]; then cp -f results/diff-bb.edn "$tmp_oracle/diff-bb.edn"; fi
+  touch "$tmp_oracle/ok"
+  mkdir -p "$VARV_CACHE/cas"
+  rm -rf "$oracle_cache.tmp.$$"
+  cp -r "$tmp_oracle" "$oracle_cache.tmp.$$"
+  rm -rf "$tmp_oracle"
+  if [ "${FRESH:-0}" = 1 ]; then rm -rf "$oracle_cache"; fi
+  mv -T "$oracle_cache.tmp.$$" "$oracle_cache" 2>/dev/null || rm -rf "$oracle_cache.tmp.$$"
+fi
+
 # Namespace images (runtime/ns_image.zig), built as each case first
 # loads: the run under pressure below then maps them, so the two runs also
 # compare loading with mapping.
-mkdir /tmp/ns-images
+mkdir -p /tmp/ns-images
 export FBB_NS_IMAGE_DIR=/tmp/ns-images FBB_NS_IMAGE_SYNC=1
 snabb diff snabb | tee /tmp/diff.txt
 echo "ns images: $(find "$FBB_NS_IMAGE_DIR" -name 'ns-*.img' | wc -l) built"
+
+if [ "${SNABB_FAST:-0}" = 1 ]; then
+  exit 0
+fi
 # Under address-space caps (runtime/memcap.zig): 2 GB and
 # 512 MB give snabb's results but for corpus/capped.edn's cases; snabb
 # starts, runs daemon-like work and fails cleanly under 2 GB, 512 MB, 128 MB.
