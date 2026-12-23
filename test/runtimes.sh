@@ -11,16 +11,21 @@ echo '== differential harness'
 # Cache golden oracle outcomes per (corpus files + local corpus + oracle binary realpath).
 # Bypassed when FRESH=1.
 VARV_CACHE="${VARV_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/varv}"
-oracle_bin="${SNABB_ORACLE:-bb}"
-oracle_real=$(command -v "$oracle_bin" >/dev/null 2>&1 && realpath "$(command -v "$oracle_bin")" || echo "$oracle_bin")
+oracle_real=$(snabb -e '(require (quote [snabb.bench :as b])) (print (b/verify-oracle! (b/oracle-bin)))')
+oracle_real=$(realpath "$oracle_real" 2>/dev/null || echo "$oracle_real")
 oracle_key=$({
-  printf 'v1\n%s\n' "$oracle_real"
+  printf 'v2\n%s\n' "$oracle_real"
   for f in corpus/core.edn corpus/mined.edn corpus/generated.edn corpus/model.edn corpus/effects.edn \
            corpus/golden.edn corpus/divergences.edn corpus/gates.edn \
-           src/snabb/compat.clj src/snabb/diff.clj src/snabb/local.clj bench/runtimes.edn; do
+           src/snabb/compat.clj src/snabb/diff.clj src/snabb/local.clj src/snabb/bench.clj bench/runtimes.edn \
+           test/hermetic/run.sh test/hermetic/internet.mjs test/hermetic/certs/*; do
     if [ -f "$f" ]; then printf '%s ' "$f"; sha256sum < "$f"; fi
   done
-  local_dir="${SNABB_LOCAL:-${XDG_CONFIG_HOME:-$HOME/.config}/snabb}/corpus"
+  local_root="${SNABB_LOCAL:-${XDG_CONFIG_HOME:-$HOME/.config}/snabb}"
+  if [ -f "$local_root/config.edn" ]; then
+    printf '%s ' "$local_root/config.edn"; sha256sum < "$local_root/config.edn"
+  fi
+  local_dir="$local_root/corpus"
   if [ -d "$local_dir" ]; then
     local_files=()
     for lf in "$local_dir"/*.edn; do
@@ -63,11 +68,15 @@ else
   if [ -f results/diff-bb.edn ]; then cp -f results/diff-bb.edn "$tmp_oracle/diff-bb.edn"; fi
   touch "$tmp_oracle/ok"
   mkdir -p "$VARV_CACHE/cas"
-  rm -rf "$oracle_cache.tmp.$$"
-  cp -r "$tmp_oracle" "$oracle_cache.tmp.$$"
+  tmp_stage=$(mktemp -d "$VARV_CACHE/cas/.snabb-oracle-$oracle_key.tmp.XXXXXX")
+  cp -a "$tmp_oracle/." "$tmp_stage/"
   rm -rf "$tmp_oracle"
-  if [ "${FRESH:-0}" = 1 ]; then rm -rf "$oracle_cache"; fi
-  mv -T "$oracle_cache.tmp.$$" "$oracle_cache" 2>/dev/null || rm -rf "$oracle_cache.tmp.$$"
+  if [ "${FRESH:-0}" = 1 ] && [ -e "$oracle_cache" ]; then
+    old_stage="$VARV_CACHE/cas/.snabb-oracle-$oracle_key.old.$$.$RANDOM"
+    mv "$oracle_cache" "$old_stage" 2>/dev/null || true
+    rm -rf "$old_stage" 2>/dev/null || true
+  fi
+  mv -T "$tmp_stage" "$oracle_cache" 2>/dev/null || rm -rf "$tmp_stage"
 fi
 
 # Namespace images (runtime/ns_image.zig), built as each case first

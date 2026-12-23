@@ -117,14 +117,17 @@ ensure_cdeps() {
   lib="$cache_dir/lib/libsnabbc.a"
   if [ "$FRESH" = 1 ] || [ ! -f "$lib" ]; then
     mkdir -p "$VARV_CACHE/cdeps"
-    tmp_dir="$VARV_CACHE/cdeps/snabb-$key.tmp.$$"
-    rm -rf "$tmp_dir"
+    tmp_dir=$(mktemp -d "$VARV_CACHE/cdeps/.snabb-$key.tmp.XXXXXX")
     if [ "$mode" = release ]; then
-      zig build cdeps -p "$tmp_dir" --release -Dsqlite="$sqlite_dir"
+      zig build cdeps -p "$tmp_dir" --release -Dsqlite="$sqlite_dir" >&2
     else
-      zig build cdeps -p "$tmp_dir" -Dsqlite="$sqlite_dir"
+      zig build cdeps -p "$tmp_dir" -Dsqlite="$sqlite_dir" >&2
     fi
-    if [ "$FRESH" = 1 ]; then rm -rf "$cache_dir"; fi
+    if [ "$FRESH" = 1 ] && [ -e "$cache_dir" ]; then
+      local old_dir="$VARV_CACHE/cdeps/.snabb-$key.old.$$.$RANDOM"
+      mv "$cache_dir" "$old_dir" 2>/dev/null || true
+      rm -rf "$old_dir" 2>/dev/null || true
+    fi
     mv -T "$tmp_dir" "$cache_dir" 2>/dev/null || rm -rf "$tmp_dir"
   fi
   if [ -f "$lib" ]; then
