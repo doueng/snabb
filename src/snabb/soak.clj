@@ -7,14 +7,31 @@
   check.sh builds: build/snabb, build/snabb-gc-stress and build/facts-daemon."
   (:require [babashka.fs :as fs]
             [babashka.process :as p]
+            [clojure.edn :as edn]
+            [clojure.string :as str]
             [snabb.compat :as compat]
             [snabb.diff :as diff]))
 
+(def ^:private required-bins
+  ["build/snabb" "build/snabb-gc-stress" "build/facts-daemon"])
+
 (def daemon (str (fs/absolutize "build/facts-daemon")))
+
+(defn- check-prereqs! []
+  (let [missing (vec (remove fs/exists? required-bins))]
+    (when (seq missing)
+      (binding [*out* *err*]
+        (println "soak: missing required binaries:" (str/join ", " missing))
+        (println "  build them with: zig build -p build --release && zig build facts-daemon -p build && zig build -Dgc-stress -p build --release"))
+      (System/exit 1)))
+  ;; Fail fast if SNABB_ORACLE is missing or resolves to snabb (needed by snabb pbt).
+  (diff/runtime :bb))
 
 (defn- commands [seed]
   [["build/snabb" "test/runtime/facts_gc.clj" "build/snabb" daemon (str seed)]
-   ["build/snabb" "test/runtime/gc_roots_props.clj" "build/snabb-gc-stress" daemon (str seed)]])
+   ["build/snabb" "test/runtime/gc_roots_props.clj" "build/snabb-gc-stress" daemon (str seed)]
+   ["build/snabb" "test/runtime/vm_jit_gc_props.clj" "build/snabb" (str seed)]
+   ["snabb" "pbt" "snabb" "20" (str seed)]])
 
 (defn- loaded-failures
   "The effects cases CS that differ from GOLDEN on build/snabb under load."
@@ -23,10 +40,11 @@
 
 (defn -main [& [n]]
   (diff/hermetic! "soak" n)
+  (check-prereqs!)
   (let [n (if n (parse-long n) 20)
         start (System/currentTimeMillis)
-        cs (filterv #(= :effects (:layer %)) (compat/cases))
-        golden (compat/golden cs)
+        cs (compat/repo-cases :effects)
+        golden (edn/read-string (slurp "corpus/golden.edn"))
         failed (vec (for [i (range n)
                           cmd (commands (+ start i))
                           :when (not (zero? (:exit (apply p/shell {:continue true} cmd))))]

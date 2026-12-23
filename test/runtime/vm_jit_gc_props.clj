@@ -2,14 +2,16 @@
 ;; barriers, transient edit-token isolation, HostIC invalidation, snabb.flat
 ;; and snabb.parallel.
 ;;
-;;   build/snabb test/runtime/vm_jit_gc_props.clj build/snabb
-;;   FBB_GC_BUDGET_KB=64 build/snabb test/runtime/vm_jit_gc_props.clj build/snabb
+;;   build/snabb test/runtime/vm_jit_gc_props.clj build/snabb [SEED]
+;;   FBB_GC_BUDGET_KB=64 build/snabb test/runtime/vm_jit_gc_props.clj build/snabb [SEED]
 (require '[babashka.fs :as fs]
          '[babashka.process :as p]
          '[cheshire.core :as json]
          '[clojure.string :as str])
 
 (def snabb-bin (or (first *command-line-args*) "build/snabb"))
+(def base-seed (some-> (second *command-line-args*) parse-long))
+(defn seed-for [default] (if base-seed (+ base-seed default) default))
 (def failures (atom []))
 (def checks (atom 0))
 
@@ -97,7 +99,7 @@
                             'acc)))))))))
 
 (defn run-jit-oracle! []
-  (let [progs (gen-jit-programs 42 50)
+  (let [progs (gen-jit-programs (seed-for 42) 50)
         ;; Run in-process (JIT on)
         jit-results (mapv eval progs)
         ;; Run under FBB_NO_JIT=1 as oracle
@@ -139,7 +141,7 @@
 (defrecord GcRec [x])
 
 (defn run-gc-transient-props! []
-  (let [r (java.util.Random. 101)]
+  (let [r (java.util.Random. (seed-for 101))]
     ;; 2a. Transient vectors + persistent immutability + GC write barriers
     (dotimes [trial 25]
       (let [init-len (+ 5 (rand-int-n r 40))
@@ -338,7 +340,7 @@
 (defn call-host-site [o] (.toString o))
 
 (defn run-host-ic-props! []
-  (let [r (java.util.Random. 202)
+  (let [r (java.util.Random. (seed-for 202))
         classes [RecA RecB RecC]
         ctors [->RecA ->RecB ->RecC]
         versions (atom [0 0 0])]
@@ -379,7 +381,7 @@
       4 {:a (gen-plain-val r (dec depth)) :b (gen-plain-val r (dec depth))}))) ; ShapeMap
 
 (defn run-flat-props! []
-  (let [r (java.util.Random. 303)
+  (let [r (java.util.Random. (seed-for 303))
         tmp-dir (str (fs/create-temp-dir {:prefix "snabb-flat-prop"}))]
     (try
       ;; 4a. Random values round-trip via write/read, memfd/read-fd, and framed file write-fd/read-fd
@@ -482,7 +484,7 @@
 (run-parallel-props!)
 
 (if (seq @failures)
-  (do (println "FAIL vm_jit_gc_props:" (count @failures) "of" @checks "checks failed")
+  (do (println "FAIL vm_jit_gc_props:" (count @failures) "of" @checks "checks failed" (when base-seed (str "(seed " base-seed ")")))
       (doseq [f (take 5 @failures)] (prn f))
       (System/exit 1))
-  (println "ok   vm/jit/gc/flat/parallel properties (" @checks "checks)"))
+  (println "ok   vm/jit/gc/flat/parallel properties (" @checks "checks" (if base-seed (str ", seed " base-seed) "") ")"))

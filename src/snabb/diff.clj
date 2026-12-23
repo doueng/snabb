@@ -105,19 +105,51 @@
         (into {} (map (fn [[id f]] [id (.get ^java.util.concurrent.Future f)])) futs))
       (finally (.shutdown pool)))))
 
+(defn- allowed-cpus
+  "CPU ids in this process's current affinity mask, from /proc/self/status."
+  []
+  (try
+    (when-let [[_ spec] (re-find #"(?m)^Cpus_allowed_list:\s*(\S+)" (slurp "/proc/self/status"))]
+      (vec (mapcat (fn [part]
+                     (if-let [[_ a b] (re-matches #"(\d+)-(\d+)" part)]
+                       (range (parse-long a) (inc (parse-long b)))
+                       (when-let [n (parse-long part)] [n])))
+                   (str/split spec #","))))
+    (catch Exception _ nil)))
+
+(defn- load-pin
+  "taskset prefix pinning to up to 2 CPUs from the current affinity mask,
+  or [] when taskset is unavailable or no CPUs could be read."
+  []
+  (let [cpus (allowed-cpus)]
+    (if (and (fs/which "taskset") (seq cpus))
+      ["taskset" "-c" (str/join "," (take 2 cpus))]
+      [])))
+
 (defn run-all-loaded
-  "run-all with every process held to two cores that 8 busy loops share: a
-  case whose Outcome differs from run-all's depends on how fast it runs."
+  "run-all with every process held to up to two allowed cores that busy loops
+  share: a case whose Outcome differs from run-all's depends on how fast it runs."
   [runtime cases]
-  (let [pin ["taskset" "-c" "0,1"]
-        busy (vec (repeatedly 8 #(apply p/process (conj pin "sh" "-c" "while :; do :; done"))))]
-    (try (run-all (update runtime :cmd #(into pin %)) cases)
-         (finally (run! p/destroy busy)))))
+  (let [pin (load-pin)
+        n-busy (max 4 (* 4 (min 2 (max 1 (count (allowed-cpus))))))
+        busy (atom [])]
+    (try
+      (dotimes [_ n-busy]
+        (swap! busy conj (apply p/process {:out :discard :err :discard}
+                                (conj pin "sh" "-c" "while :; do :; done"))))
+      (run-all (if (seq pin) (update runtime :cmd #(into pin %)) runtime) cases)
+      (finally
+        (doseq [b @busy]
+          (p/destroy b))
+        (doseq [b @busy]
+          (when (= ::timeout (deref b 2000 ::timeout))
+            (p/destroy-tree b)
+            (deref b 2000 nil)))))))
 
 (defn runtime
   "Runtime ID from bench/runtimes.edn, with paths in its command made
-  absolute, since each case runs in its own temporary folder."
+  absolute, since each case runs in its own temporary folder. Verifies that
+  :bb and :mutant are a real Babashka, never snabb itself."
   [id]
-  (let [rt (get (bench/runtimes) id)]
-    (assert rt (str "unknown runtime " id))
+  (let [rt (bench/runtime id)]
     (update rt :cmd (fn [cmd] (mapv #(if (and (str/includes? % "/") (fs/exists? %)) (str (fs/absolutize %)) %) cmd)))))

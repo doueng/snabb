@@ -14,16 +14,73 @@
 
 (defn read-edn [path] (edn/read-string (slurp path)))
 
+(def ^:private checked-oracles (atom #{}))
+(def ^:private resolved-oracle (atom ::unset))
+
+(defn- binary-exists? [bin]
+  (and (not (str/blank? bin))
+       (or (fs/exists? bin) (some? (fs/which bin)))))
+
+(defn- snabb-binary?
+  "True when BIN executes as snabb itself rather than Babashka."
+  [bin]
+  (let [r (p/shell {:out :discard :err :discard :continue true}
+                   bin "-e" "(System/exit (if (or (find-ns 'snabb.impl) (find-ns 'fastbb.impl)) 0 1))")]
+    (zero? (:exit r))))
+
+(defn verify-oracle!
+  "Verifies that BIN exists and is a real Babashka, never snabb itself.
+  Fails loudly otherwise so snabb can never silently judge itself."
+  [bin]
+  (when-not (@checked-oracles bin)
+    (when-not (binary-exists? bin)
+      (throw (ex-info (str "oracle binary not found: " bin
+                           " (set SNABB_ORACLE to a real Babashka)")
+                      {:bin bin})))
+    (when (snabb-binary? bin)
+      (throw (ex-info (str "the oracle (" bin ") is snabb, not Babashka: "
+                           "set SNABB_ORACLE to a real Babashka (or source "
+                           (local/path "env.sh") ")")
+                      {:bin bin})))
+    (swap! checked-oracles conj bin))
+  bin)
+
+(defn oracle-bin
+  "Resolves the Babashka oracle binary from SNABB_ORACLE, snabb.local's
+  config.edn (:oracle), or bb/bb-real on PATH."
+  []
+  (let [env (System/getenv "SNABB_ORACLE")]
+    (cond
+      (not (str/blank? env)) env
+      (not= ::unset @resolved-oracle) @resolved-oracle
+      :else
+      (let [cfg (local/config :oracle nil)
+            cand (cond
+                   (not (str/blank? cfg)) cfg
+                   (and (binary-exists? "bb") (not (snabb-binary? "bb"))) "bb"
+                   (binary-exists? "bb-real") (str (fs/which "bb-real"))
+                   :else "bb")]
+        (reset! resolved-oracle cand)
+        cand))))
+
 (defn runtimes
   "bench/runtimes.edn, with the oracle's bb, there and in :mutant, replaced
-  by SNABB_ORACLE when it is set: where bb is snabb, it names Babashka."
+  by the resolved Babashka oracle."
   []
   (let [rs (read-edn "bench/runtimes.edn")
-        oracle (System/getenv "SNABB_ORACLE")]
-    (if (str/blank? oracle)
-      rs
-      (reduce (fn [rs id] (-> rs (assoc-in [id :cmd 0] oracle) (assoc-in [id :bin] oracle)))
-              rs [:bb :mutant]))))
+        oracle (oracle-bin)]
+    (reduce (fn [rs id] (-> rs (assoc-in [id :cmd 0] oracle) (assoc-in [id :bin] oracle)))
+            rs [:bb :mutant])))
+
+(defn runtime
+  "Entry ID from (runtimes). For :bb and :mutant, verifies the binary is a
+  real Babashka, never snabb itself."
+  [id]
+  (let [rt (get (runtimes) id)]
+    (assert rt (str "unknown runtime " id))
+    (when (#{:bb :mutant} id)
+      (verify-oracle! (:bin rt)))
+    rt))
 
 (defn available?
   [{:keys [bin]}]
@@ -136,8 +193,7 @@
 (defn measure
   "Results for RUNTIME-ID over WORKLOADS, keyed by workload id."
   [runtime-id workloads {:keys [runs] :or {runs 10}}]
-  (let [rt (get (runtimes) runtime-id)]
-    (assert rt (str "unknown runtime " runtime-id))
+  (let [rt (runtime runtime-id)]
     (assert (available? rt) (str "runtime not built: " runtime-id))
     (into {:idle (idle-memory rt)}
           (for [w workloads
@@ -156,7 +212,8 @@
   hardly slows; fib is CPU-bound, so it shows when the performance cores are
   taken."
   [baseline]
-  (let [ratio (fn [id file] (/ (:median-ms (wall-ms [(first (:cmd (:bb (runtimes)))) file] "." 10)) (get-in baseline [id :median-ms])))]
+  (let [bb (first (:cmd (runtime :bb)))
+        ratio (fn [id file] (/ (:median-ms (wall-ms [bb file] "." 10)) (get-in baseline [id :median-ms])))]
     (max 1.0 (ratio :hello "bench/programs/hello.clj") (ratio :fib "bench/programs/fib.clj"))))
 
 (defn check-budgets
@@ -192,7 +249,7 @@
         (write "bench/baseline-bb.edn"
                (assoc (into {} (remove (comp mine key)) res)
                       :measured-at (str (java.time.LocalDate/now))
-                      :bb-version (str/trim (:out (p/shell {:out :string} (first (:cmd (:bb (runtimes)))) "--version")))))
+                      :bb-version (str/trim (:out (p/shell {:out :string} (first (:cmd (runtime :bb))) "--version")))))
         (when (seq mine)
           (write (local/path "bench/baseline-bb.edn") (into {} (filter (comp mine key)) res)))
         (println "wrote bench/baseline-bb.edn"))

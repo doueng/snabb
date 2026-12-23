@@ -40,13 +40,32 @@
                                               :let [to (str run-dir "/cp" root)]]
                                           (do (when-not (fs/exists? to) (fs/copy-tree root to)) to)))))))
 
+(defn repo-cases
+  "The repo's corpus cases, with no local cases and no filesystem side effects.
+  With LAYER, only cases belonging to that layer."
+  ([]
+   (vec (for [f corpora :when (fs/exists? f) c (edn/read-string (slurp f))]
+          (assoc c :layer (layer-of c)))))
+  ([layer]
+   (let [layer (keyword layer)]
+     (filterv #(= layer (:layer %)) (repo-cases)))))
+
+(defn local-cases
+  "The local corpus cases (snabb.local), marked :local, without copying trees."
+  []
+  (vec (for [c (local/present (for [f (local/corpora) c (edn/read-string (slurp f))] c))]
+         (assoc c :layer (layer-of c) :local true))))
+
+(defn snapshot-cases
+  "Snapshots any :local cases in CS by copying their :cp roots under run-dir."
+  [cs]
+  (mapv #(if (:local %) (snapshot %) %) cs))
+
 (defn cases
   "Every case: the repo's corpora, then the local ones (snabb.local), each
-  of those marked :local."
+  of those marked :local. Pure: call snapshot-cases before running local cases."
   []
-  (vec (concat
-        (for [f corpora :when (fs/exists? f) c (edn/read-string (slurp f))] (assoc c :layer (layer-of c)))
-        (for [c (local/present (for [f (local/corpora) c (edn/read-string (slurp f))] c))] (assoc (snapshot c) :layer (layer-of c) :local true)))))
+  (vec (concat (repo-cases) (local-cases))))
 
 (defn- strip [o] (dissoc o :ms))
 
@@ -61,48 +80,87 @@
     :else nil))
 
 (defn- record
-  "bb's Outcome of each case, run twice, with :skip where it is no test.
+  "bb's Outcome of each case, run twice, returning {:outcomes map :flaky vec}.
   RUN-AGAIN is diff/run-all or diff/run-all-loaded."
   [cs run-again]
   (let [rt (diff/runtime :bb)
-        a (diff/run-all rt cs) b (run-again rt cs)]
-    (into (sorted-map)
-          (for [c cs :let [id (:id c) o (strip (get a id))]]
-            [id (if-let [why (skip-reason c (get a id) (get b id))] (assoc o :skip why) o)]))))
+        a (diff/run-all rt cs)
+        b (run-again rt cs)
+        flaky (volatile! [])
+        outcomes (into (sorted-map)
+                       (for [c cs
+                             :let [id (:id c)
+                                   o1 (strip (get a id))
+                                   o2 (strip (get b id))
+                                   why (skip-reason c (get a id) (get b id))]]
+                         (do
+                           (when (#{:nondeterministic :bb-crashed} why)
+                             (vswap! flaky conj {:id id :layer (:layer c) :reason why :run1 o1 :run2 o2}))
+                           [id (if why (assoc o1 :skip why) o1)])))]
+    {:outcomes outcomes :flaky @flaky}))
 
 (defn- live-golden!
-  "bb's Outcomes for the local cases CS, recorded by the check's first run."
+  "bb's Outcomes for the local cases CS (already snapshotted), recorded by the
+  check's first run. Returns {:golden map :fresh? bool}; does nothing when CS
+  is empty."
   [cs]
-  (let [f (str run-dir "/golden.edn")]
-    (when-not (fs/exists? f)
-      (fs/create-dirs run-dir)
-      (let [g (record cs diff/run-all) skipped (update-vals (filter (comp :skip val) g) :skip)]
-        ;; A local source that no longer loads would else drop out unseen.
-        (when (seq skipped) (println "local cases skipped:" (count skipped) "of" (count g) (pr-str skipped)))
-        (spit f (pr-str g))))
-    (edn/read-string {:default (fn [_ v] v)} (slurp f))))
+  (if (empty? cs)
+    {:golden {} :fresh? false}
+    (let [f (str run-dir "/golden.edn")]
+      (if (fs/exists? f)
+        {:golden (edn/read-string {:default (fn [_ v] v)} (slurp f)) :fresh? false}
+        (do
+          (fs/create-dirs run-dir)
+          (let [{:keys [outcomes]} (record cs diff/run-all)
+                skipped (update-vals (filter (comp :skip val) outcomes) :skip)]
+            ;; A local source that no longer loads would else drop out unseen.
+            (when (seq skipped) (println "local cases skipped:" (count skipped) "of" (count outcomes) (pr-str skipped)))
+            (spit f (pr-str outcomes))
+            {:golden outcomes :fresh? true}))))))
+
+(defn read-golden
+  "Reads corpus/golden.edn (and cached local golden if present) with no side effects."
+  []
+  (let [repo (edn/read-string (slurp "corpus/golden.edn"))
+        f (str run-dir "/golden.edn")]
+    (if (fs/exists? f)
+      (merge repo (edn/read-string {:default (fn [_ v] v)} (slurp f)))
+      repo)))
 
 (defn golden
   "bb's Outcomes for CS: corpus/golden.edn's for the repo's cases, and for
-  the local ones bb's answers now."
+  any :local cases in CS, bb's answers now."
   [cs]
-  (merge (edn/read-string (slurp "corpus/golden.edn")) (live-golden! (filterv :local cs))))
+  (let [repo (edn/read-string (slurp "corpus/golden.edn"))
+        local-cs (filterv :local cs)]
+    (if (seq local-cs)
+      (merge repo (:golden (live-golden! (snapshot-cases local-cs))))
+      repo)))
 
 (defn golden!
-  "bb's Outcomes into corpus/golden.edn: for every case, or with LAYER only
+  "bb's Outcomes into corpus/golden.edn: for every repo case, or with LAYER only
   for that layer's cases, keeping the others' as they were. The second run is
-  under load, so a new case that needs a fast machine is marked and not kept
-  as a test that fails now and then."
+  under load; any nondeterminism or bb crash is a hard failure so flaky cases
+  are never silently dropped from corpus/golden.edn."
   [& [layer]]
-  (let [all (vec (remove :local (cases)))
+  (let [all (repo-cases)
         cs (if layer (filterv #(= (keyword layer) (:layer %)) all) all)
         old (if layer (edn/read-string (slurp "corpus/golden.edn")) {})
-        g (into (into (sorted-map) (select-keys old (map :id all))) (record cs diff/run-all-loaded))]
-    (spit "corpus/golden.edn"
-          (str ";; bb's Outcome for every case, by snabb golden. A case with :skip is not counted.\n"
-               (with-out-str (pp/pprint g))))
-    (println "golden:" (count g) "cases," (count (filter :skip (vals g))) "skipped"
-             (frequencies (keep :skip (vals g))))))
+        {:keys [outcomes flaky]} (record cs diff/run-all-loaded)]
+    (if (seq flaky)
+      (do
+        (binding [*out* *err*]
+          (println "golden FAIL:" (count flaky) "case(s) nondeterministic or crashed under load; corpus/golden.edn NOT updated")
+          (doseq [{:keys [id layer reason run1 run2]} flaky]
+            (println "  " (name id) (name layer) (name reason) "\n    run1:" (pr-str run1) "\n    run2:" (pr-str run2))))
+        false)
+      (let [g (into (into (sorted-map) (select-keys old (map :id all))) outcomes)]
+        (spit "corpus/golden.edn"
+              (str ";; bb's Outcome for every case, by snabb golden. A case with :skip is not counted.\n"
+                   (with-out-str (pp/pprint g))))
+        (println "golden:" (count g) "cases," (count (filter :skip (vals g))) "skipped"
+                 (frequencies (keep :skip (vals g))))
+        true))))
 
 (defn excluded
   "The ids corpus/divergences.edn leaves out of the comparison: those that
@@ -124,10 +182,17 @@
      :failing (vec (sort (map :id (remove #(= :same (:verdict %)) rows))))}))
 
 (defn diff! [runtime-id]
-  (let [cs (cases)
-        golden (golden cs)
+  (let [cs (snapshot-cases (cases))
+        local-cs (filterv :local cs)
+        repo-cs (filterv (complement :local) cs)
+        repo-golden (edn/read-string (slurp "corpus/golden.edn"))
+        {local-golden :golden fresh-local? :fresh?} (live-golden! local-cs)
+        golden (merge repo-golden local-golden)
         gates (edn/read-string (slurp "corpus/gates.edn"))
-        outcomes (diff/run-all (diff/runtime runtime-id) cs)
+        ;; Avoid running bb a third time on local cases live-golden! just recorded.
+        outcomes (if (and (= :bb runtime-id) fresh-local? (seq local-cs))
+                   (merge local-golden (diff/run-all (diff/runtime runtime-id) repo-cs))
+                   (diff/run-all (diff/runtime runtime-id) cs))
         r (report cs golden outcomes)
         mins (get-in gates [:min runtime-id] {})
         ;; A layer with no cases here, such as :real without a local
@@ -156,7 +221,7 @@
         plain (read "results/diff-snabb.edn")
         capped (read (str "results/diff-" (name runtime-id) ".edn"))
         allowed (get (edn/read-string (slurp "corpus/capped.edn")) runtime-id {})
-        golden (golden (cases))
+        golden (read-golden)
         verdict (fn [r id] (diff/verdict (get golden id) (get-in r [:outcomes id])))
         problems (concat
                   (for [id (sort (set (concat (:failing plain) (:failing capped))))
@@ -176,7 +241,7 @@
 (defn -main [& [cmd rt]]
   (diff/hermetic! cmd rt)
   (case cmd
-    "golden" (golden! rt)
+    "golden" (when-not (golden! rt) (System/exit 1))
     "diff" (when-not (diff! (keyword (or rt "bb"))) (System/exit 1))
     "capped" (when-not (capped! (keyword rt)) (System/exit 1))
     (do (println "usage: snabb golden [LAYER] | snabb diff [RUNTIME] | snabb capped RUNTIME") (System/exit 2))))
