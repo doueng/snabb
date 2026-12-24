@@ -19,7 +19,8 @@ fi
 
 uid=$2 gid=$3
 shift 3
-ip link set lo up
+# A service's PATH may lack sbin, where ip lives (varv super runs the merge check).
+PATH=$PATH:/run/current-system/profile/sbin:/usr/sbin:/sbin ip link set lo up
 
 # Private tmpfs for /tmp; preserve a checkout under /tmp if PWD lives there.
 case $PWD/ in
